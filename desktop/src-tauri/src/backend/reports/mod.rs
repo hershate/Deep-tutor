@@ -403,6 +403,29 @@ fn finish_focus<R: Runtime>(
     if updated == 0 {
         return Err(BackendError::new("no_active_focus", "当前没有进行中的专注"));
     }
+    // 激励层：仅「完成」的专注按实际秒每满 30 分钟发能量，当日上限收敛
+    if status == "completed" && actual > 0 {
+        let today = crate::backend::store::now_local().date().to_string();
+        let already: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE source_type = 'focus_reward' AND ref_id LIKE ?1",
+            params![format!("focus-reward-{today}-%")],
+            |row| row.get(0),
+        )?;
+        let amount = crate::backend::game::focus_reward_vitality(
+            actual,
+            already,
+            crate::backend::game::config::FOCUS_DAILY_CAP_VITALITY,
+        );
+        if amount > 0 {
+            crate::backend::game::grant(
+                &tx,
+                "vitality",
+                amount,
+                "focus_reward",
+                &format!("focus-reward-{today}-{id}"),
+            )?;
+        }
+    }
     let event = Store::event(
         &tx,
         &format!("focus.{status}"),

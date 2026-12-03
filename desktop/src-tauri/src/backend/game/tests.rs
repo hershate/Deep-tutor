@@ -67,15 +67,15 @@ fn ipc(
 #[test]
 fn overview_seeds_nine_pets_with_first_active_and_zero_balances() {
     let (app, learning) = setup();
-    let overview = ipc(&app, "get_game_overview", json!({})).unwrap();
-    let pets = overview["pets"].as_array().unwrap();
+    let snapshot = ipc(&app, "get_game_overview", json!({})).unwrap();
+    let pets = snapshot["pets"].as_array().unwrap();
     assert_eq!(pets.len(), config::ATTRIBUTE_LINES.len());
     assert_eq!(pets[0]["line"], "chinese");
     assert_eq!(pets[0]["active"], true);
     assert_eq!(pets[1]["active"], false);
     assert_eq!(pets[0]["level"], 1);
-    assert_eq!(overview["currencies"]["essence"], 0);
-    assert_eq!(overview["currencies"]["vitality"], 0);
+    assert_eq!(snapshot["currencies"]["essence"], 0);
+    assert_eq!(snapshot["currencies"]["vitality"], 0);
     // 播种落库：另开连接读同一库结果一致
     let again = overview(&GameState::new(&learning)).unwrap();
     assert_eq!(again.pets.len(), config::ATTRIBUTE_LINES.len());
@@ -84,8 +84,8 @@ fn overview_seeds_nine_pets_with_first_active_and_zero_balances() {
 #[test]
 fn activate_pet_switches_active_line_persistently() {
     let (app, learning) = setup();
-    let overview = ipc(&app, "activate_pet", json!({ "line": "math" })).unwrap();
-    let active: Vec<&Value> = overview["pets"]
+    let snapshot = ipc(&app, "activate_pet", json!({ "line": "math" })).unwrap();
+    let active: Vec<&Value> = snapshot["pets"]
         .as_array()
         .unwrap()
         .iter()
@@ -122,10 +122,10 @@ fn level_up_consumes_essence_and_rejects_insufficient_balance() {
         let store = learning.store().unwrap();
         grant(&store.conn, "essence", 100, "test", "t1").unwrap();
     }
-    let overview = ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
-    assert_eq!(overview["pets"][0]["level"], 2);
+    let snapshot = ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
+    assert_eq!(snapshot["pets"][0]["level"], 2);
     // 1→2 消耗 30，余额 70
-    assert_eq!(overview["currencies"]["essence"], 70);
+    assert_eq!(snapshot["currencies"]["essence"], 70);
     // 另开连接验证账本持久化
     let reloaded = overview(&GameState::new(&learning)).unwrap();
     assert_eq!(reloaded.pets[0].level, 2);
@@ -146,15 +146,17 @@ fn level_up_is_idempotent_per_target_level_against_replay() {
         grant(&store.conn, "essence", 100, "test", "t1").unwrap();
         grant(&store.conn, "essence", 100, "test", "t2").unwrap();
     }
-    let overview = ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
-    assert_eq!(overview["pets"][0]["level"], 3);
+    let snapshot = ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
+    assert_eq!(snapshot["pets"][0]["level"], 3);
     // 2→3 消耗 40：100 + 100（新入账）− 30 − 40 = 130
-    assert_eq!(overview["currencies"]["essence"], 130);
+    assert_eq!(snapshot["currencies"]["essence"], 130);
 }
 
 #[test]
 fn level_up_stops_at_pre_university_cap() {
     let (app, learning) = setup();
+    // 图鉴播种先行：空表上的 UPDATE 不生效，等级改写必须发生在 ensure 之后
+    overview(&GameState::new(&learning)).unwrap();
     {
         let store = learning.store().unwrap();
         store
@@ -192,4 +194,15 @@ fn clear_all_wipes_game_tables() {
         assert_eq!(pets, 0);
         assert_eq!(ledger, 0);
     }
+}
+
+#[test]
+fn focus_reward_respects_per30_granularity_and_daily_cap() {
+    assert_eq!(focus_reward_vitality(0, 0, 20), 0);
+    assert_eq!(focus_reward_vitality(1799, 0, 20), 0);
+    assert_eq!(focus_reward_vitality(1800, 0, 20), 1);
+    assert_eq!(focus_reward_vitality(5400, 0, 20), 3);
+    assert_eq!(focus_reward_vitality(7200, 18, 20), 2);
+    assert_eq!(focus_reward_vitality(7200, 20, 20), 0);
+    assert_eq!(focus_reward_vitality(7200, 25, 20), 0);
 }

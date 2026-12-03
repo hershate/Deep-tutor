@@ -69,9 +69,8 @@ fn now() -> Result<OffsetDateTime> {
 }
 
 fn timestamp(time: OffsetDateTime) -> Result<String> {
-    time.format(&Rfc3339).map_err(|_| {
-        BackendError::new("internal_error", "激励层时间格式化失败")
-    })
+    time.format(&Rfc3339)
+        .map_err(|_| BackendError::new("internal_error", "激励层时间格式化失败"))
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -144,13 +143,14 @@ fn read_pets(conn: &Connection) -> Result<Vec<GamePet>> {
 }
 
 fn read_currencies(conn: &Connection) -> Result<GameCurrencies> {
-    let mut statement = conn.prepare(
-        "SELECT kind, COALESCE(SUM(amount), 0) FROM game_currency_ledger GROUP BY kind",
-    )?;
+    let mut statement = conn
+        .prepare("SELECT kind, COALESCE(SUM(amount), 0) FROM game_currency_ledger GROUP BY kind")?;
     let mut essence = 0;
     let mut vitality = 0;
     let rows = statement
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for (kind, amount) in rows {
         match kind.as_str() {
@@ -278,4 +278,10 @@ pub(crate) fn grant(
         params![kind, amount, source_type, ref_id, timestamp(now()?)?],
     )?;
     Ok(())
+}
+
+/// 专注奖励：实际秒数每满 30 分钟一档，受当日已发额度与上限约束，不为负
+pub(crate) fn focus_reward_vitality(actual_seconds: i64, already_today: i64, cap: i64) -> i64 {
+    let earned = actual_seconds.div_euclid(1800);
+    (cap - already_today).min(earned).max(0)
 }
