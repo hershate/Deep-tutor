@@ -1,0 +1,39 @@
+//! 激励层取值配置——数值唯一取值处，登记表见 note/游戏化体系设计.md。
+//! 调整数值时本文件与登记表两处同步。
+
+/// 9 大学习领域（预大学宠物属性线），顺序即初始图鉴顺序
+pub const ATTRIBUTE_LINES: [&str; 9] = [
+    "chinese",
+    "math",
+    "english",
+    "physics",
+    "chemistry",
+    "biology",
+    "politics",
+    "history",
+    "geography",
+];
+
+/// 宠物初始状态值（饱食/清洁/心情）
+pub const INITIAL_HUNGER: i64 = 80;
+pub const INITIAL_CLEANLINESS: i64 = 80;
+pub const INITIAL_MOOD: i64 = 80;
+
+/// 预大学等级上限（转职资格线，Phase 5/6 开放转职）
+pub const PRE_UNIVERSITY_LEVEL_CAP: i64 = 60;
+
+/// 升级消耗：从 n 级升到 n+1 级消耗 20 + n*10 源能（消费制，账本为余额唯一来源）
+pub fn level_up_cost(current_level: i64) -> i64 {
+    20 + current_level * 10
+}
+
+/// 发币数值（水龙头，见登记表第三节）：单位点奖励，全部经账本幂等入账
+pub const GRANT_LECTURE_UNIT_ESSENCE: i64 = 10;
+pub const GRANT_LECTURE_UNIT_VITALITY: i64 = 2;
+pub const GRANT_REVIEW_REWARD_VITALITY: i64 = 2;
+pub const GRANT_PRACTICE_SET_VITALITY: i64 = 8;
+pub const GRANT_SUBJECTIVE_SHORT_VITALITY: i64 = 12;
+pub const GRANT_SUBJECTIVE_ESSAY_VITALITY: i64 = 15;
+pub const GRANT_EXAM_VITALITY: i64 = 30;
+pub const GRANT_MISTAKE_MASTERED_VITALITY: i64 = 10;
+pub const GRANT_CHECKIN_VITALITY: i64 = 5;

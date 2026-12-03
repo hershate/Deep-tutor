@@ -116,6 +116,7 @@ const moduleGroups = {
   '材料、笔记与网页导入': ['materials', 'notes', 'web'],
   '学习、讲义、知识与排期': ['learning', 'knowledge', 'planning'],
   '练习、复习与项目': ['practice', 'review', 'projects'],
+  '游戏（激励）': ['game'],
   'Agent': ['agent'],
   '备份、分享、同步与运维': ['backup', 'sharing', 'sync', 'maintenance'],
   '社区、插件、导出、报告与搜索': ['community', 'plugins', 'export', 'reports', 'engagement'],

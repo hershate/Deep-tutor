@@ -4,7 +4,7 @@ mod backend;
 mod startup;
 
 use backend::{
-    agent, backup, commands, community, engagement, export, knowledge, learning, maintenance,
+    agent, backup, commands, community, engagement, export, game, knowledge, learning, maintenance,
     materials, notes, planning, plugins, practice, projects, providers, reports, review, security,
     sharing, sync, web, BackendState,
 };
@@ -456,6 +456,9 @@ fn main() {
             agent::commands::delete_agent_session,
             agent::commands::approve_agent_request,
             agent::commands::cancel_agent_approval,
+            game::commands::get_game_overview,
+            game::commands::activate_pet,
+            game::commands::level_up,
         ]));
     if verify_native {
         context.config_mut().app.windows.clear();

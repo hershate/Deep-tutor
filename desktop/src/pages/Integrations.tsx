@@ -8,7 +8,7 @@ import UsagePanel from '../components/UsagePanel'
 
 // 61#1/117#3：与后端 EVENT_NAMESPACES 白名单同步（后端一致性测试校验两侧一致；
 // state.changed 为高频内部状态同步，不开放订阅）
-const namespaces = ['plan', 'practice', 'review', 'material', 'agent', 'knowledge', 'community', 'provider', 'plugin', 'share', 'content', 'backup', 'sync', 'maintenance', 'focus', 'study', 'lecture', 'report', 'security', 'notifications', 'usage', 'project']
+const namespaces = ['plan', 'practice', 'review', 'material', 'agent', 'knowledge', 'community', 'provider', 'plugin', 'share', 'content', 'backup', 'sync', 'maintenance', 'focus', 'game', 'study', 'lecture', 'report', 'security', 'notifications', 'usage', 'project']
 
 // P-140/P-024：投递判定与分页缓存判据下沉到 pluginEventScope.ts——原先内联
 // 在页面里，后端 plugins::matches 已对 state/draft/application 提前返回

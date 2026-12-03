@@ -24,7 +24,8 @@ pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
 /// v5（P-113）：resources 快照新增 status 字段——快照由 materials 表派生，
 /// 存量库的旧快照缺该字段（前端只能退回 progress===100 判定，把「已取消」
 /// 显示成「已解析」）；递增版本使 materials::migrate 重建一次快照
-const SCHEMA_VERSION: i64 = 5;
+/// v6（游戏化激励层 v2.1 计划 Phase 1）：新增 game_pets 与 game_currency_ledger
+const SCHEMA_VERSION: i64 = 6;
 static STORE_OPEN_LOCK: Mutex<()> = Mutex::new(());
 // 107#5：每路径一次性的「schema 已就绪」登记——首开（迁移/schema 建立/
 // user1 整库迁移段）持全局锁，同路径后续打开跳锁；原实现无条件持锁，
@@ -498,6 +499,7 @@ impl Store {
             super::reports::migrate(&conn)?;
             super::security::migrate(&conn)?;
             super::sync::migrate(&conn)?;
+            super::game::migrate(&conn)?;
             let verified = Self::schema_fingerprint(&conn)?;
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES ('schema_fingerprint', ?1)
