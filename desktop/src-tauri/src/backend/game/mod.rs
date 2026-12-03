@@ -10,8 +10,8 @@ use super::store::Store;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::Serialize;
 use serde_json::json;
-use tauri::Runtime;
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use tauri::{AppHandle, Runtime};
+use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
 
 pub struct GameState {
     learning: LearningState,
@@ -40,6 +40,8 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             cleanliness INTEGER NOT NULL DEFAULT 80,
             mood INTEGER NOT NULL DEFAULT 80,
             career TEXT,
+            last_settled_at TEXT NOT NULL DEFAULT '',
+            weakened_since TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
@@ -83,6 +85,7 @@ pub struct GamePet {
     pub cleanliness: i64,
     pub mood: i64,
     pub career: Option<String>,
+    pub weakened_since: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -124,7 +127,7 @@ fn ensure_pets(conn: &Connection) -> Result<()> {
 
 fn read_pets(conn: &Connection) -> Result<Vec<GamePet>> {
     let mut statement = conn.prepare(
-        "SELECT line, active, level, hunger, cleanliness, mood, career FROM game_pets ORDER BY id",
+        "SELECT line, active, level, hunger, cleanliness, mood, career, weakened_since FROM game_pets ORDER BY id",
     )?;
     let rows = statement
         .query_map([], |row| {
@@ -136,6 +139,7 @@ fn read_pets(conn: &Connection) -> Result<Vec<GamePet>> {
                 cleanliness: row.get(4)?,
                 mood: row.get(5)?,
                 career: row.get(6)?,
+                weakened_since: row.get(7)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -165,9 +169,191 @@ fn read_currencies(conn: &Connection) -> Result<GameCurrencies> {
 /// 供聚合方（首页 dashboard 等）在既有连接上复用，避免扇出开关连接
 pub fn overview_with(conn: &Connection) -> Result<GameOverview> {
     ensure_pets(conn)?;
+    settle_pets(conn)?;
     let pets = read_pets(conn)?;
     let currencies = read_currencies(conn)?;
     Ok(GameOverview { pets, currencies })
+}
+
+/// 单只宠物的一次惰性结算：按距上次结算的天数衰减（近 24h 有学习入账减半），
+/// 任一状态归零进入虚弱、虚弱满 72 小时掉 1 级（保底 1 级）。
+/// 返回（饱食，清洁，心情，虚弱标记，等级）
+fn settle_pet(
+    hunger: i64,
+    cleanliness: i64,
+    mood: i64,
+    level: i64,
+    settled_at: &str,
+    weakened_since: Option<&str>,
+    halved: bool,
+    now: OffsetDateTime,
+) -> Result<(i64, i64, i64, Option<String>, i64)> {
+    let factor = if halved { 0.5 } else { 1.0 };
+    // 解析失败（含空串的新宠）视为刚结算，不衰减，只补记结算时间
+    let days = OffsetDateTime::parse(settled_at, &Rfc3339)
+        .map(|past| (now - past).as_seconds_f64() / 86_400.0)
+        .unwrap_or(0.0);
+    let decay = |rate: f64| (rate * days * factor).floor() as i64;
+    let new_hunger = (hunger - decay(config::DECAY_HUNGER_PER_DAY)).max(0);
+    let new_cleanliness = (cleanliness - decay(config::DECAY_CLEANLINESS_PER_DAY)).max(0);
+    let new_mood = (mood - decay(config::DECAY_MOOD_PER_DAY)).max(0);
+    let mut new_level = level;
+    let mut weakened = weakened_since.map(str::to_owned);
+    if new_hunger == 0 || new_cleanliness == 0 || new_mood == 0 {
+        let marked_at = weakened
+            .as_deref()
+            .and_then(|mark| OffsetDateTime::parse(mark, &Rfc3339).ok())
+            .unwrap_or(now);
+        if now - marked_at >= Duration::hours(config::WEAKEN_LEVEL_DOWN_HOURS) {
+            new_level = (level - 1).max(1);
+            weakened = Some(timestamp(now)?);
+        } else if weakened.is_none() {
+            weakened = Some(timestamp(now)?);
+        }
+    } else {
+        weakened = None;
+    }
+    Ok((new_hunger, new_cleanliness, new_mood, weakened, new_level))
+}
+
+/// 惰性结算：距上次结算满 1 小时才写库，避免高频读路径写放大
+fn settle_pets(conn: &Connection) -> Result<()> {
+    let now = now()?;
+    // 近 24 小时内有任何学习入账 → 当轮衰减减半（宽限）
+    let recent_activity: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE created_at >= ?1)",
+        params![timestamp(now - Duration::hours(24))?],
+        |row| row.get(0),
+    )?;
+    let due: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM game_pets WHERE last_settled_at = '' OR last_settled_at < ?1)",
+        params![timestamp(
+            now - Duration::hours(config::SETTLE_MIN_INTERVAL_HOURS)
+        )?],
+        |row| row.get(0),
+    )?;
+    if !due {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    ensure_pets(&tx)?;
+    let mut statement = tx.prepare(
+        "SELECT id, level, hunger, cleanliness, mood, last_settled_at, weakened_since FROM game_pets",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(statement);
+    for (id, level, hunger, cleanliness, mood, settled_at, weakened_since) in rows {
+        let (hunger, cleanliness, mood, weakened, level) = settle_pet(
+            hunger,
+            cleanliness,
+            mood,
+            level,
+            &settled_at,
+            weakened_since.as_deref(),
+            recent_activity,
+            now,
+        )?;
+        tx.execute(
+            "UPDATE game_pets SET hunger = ?1, cleanliness = ?2, mood = ?3, weakened_since = ?4, level = ?5, last_settled_at = ?6, updated_at = ?6 WHERE id = ?7",
+            params![hunger, cleanliness, mood, weakened, level, timestamp(now)?, id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// 照看动作：喂食/清洁/哄慰各耗 5 能量，对应状态 +40/+40/+30（上限 100）；
+/// 全部状态恢复正值时清除虚弱标记（掉级计时重置）
+pub fn care_for_pet<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    line: &str,
+    action: &str,
+) -> Result<GameOverview> {
+    if !config::ATTRIBUTE_LINES.contains(&line) {
+        return Err(BackendError::new(
+            "invalid_attribute_line",
+            "未知的宠物属性线",
+        ));
+    }
+    let amount = match action {
+        "feed" => config::CARE_FEED_AMOUNT,
+        "clean" => config::CARE_CLEAN_AMOUNT,
+        "comfort" => config::CARE_COMFORT_AMOUNT,
+        _ => {
+            return Err(BackendError::new(
+                "invalid_care_action",
+                "照看动作必须为喂食、清洁或哄慰",
+            ))
+        }
+    };
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_pets(&tx)?;
+    let (hunger, cleanliness, mood, vitality): (i64, i64, i64, i64) = tx.query_row(
+        "SELECT hunger, cleanliness, mood, (SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'vitality') FROM game_pets WHERE line = ?1",
+        params![line],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    if vitality < config::CARE_COST_VITALITY {
+        return Err(BackendError::new(
+            "insufficient_vitality",
+            "能量不足，无法照看宠物",
+        ));
+    }
+    let now = now()?;
+    let ref_id = format!(
+        "care-{line}-{action}-{}",
+        now.unix_timestamp_nanos() / 1_000_000
+    );
+    grant(
+        &tx,
+        "vitality",
+        -config::CARE_COST_VITALITY,
+        "care",
+        &ref_id,
+    )?;
+    let new_hunger = if action == "feed" {
+        (hunger + amount).min(config::STAT_CAP)
+    } else {
+        hunger
+    };
+    let new_cleanliness = if action == "clean" {
+        (cleanliness + amount).min(config::STAT_CAP)
+    } else {
+        cleanliness
+    };
+    let new_mood = if action == "comfort" {
+        (mood + amount).min(config::STAT_CAP)
+    } else {
+        mood
+    };
+    tx.execute(
+        "UPDATE game_pets SET hunger = ?1, cleanliness = ?2, mood = ?3, weakened_since = CASE WHEN ?1 > 0 AND ?2 > 0 AND ?3 > 0 THEN NULL ELSE weakened_since END, updated_at = ?4 WHERE line = ?5",
+        params![new_hunger, new_cleanliness, new_mood, timestamp(now)?, line],
+    )?;
+    let event = Store::event(
+        &tx,
+        "game.pet_cared",
+        json!({ "line": line, "action": action }),
+    )?;
+    tx.commit()?;
+    emit(app, &event);
+    overview(state)
 }
 
 pub fn overview(state: &GameState) -> Result<GameOverview> {

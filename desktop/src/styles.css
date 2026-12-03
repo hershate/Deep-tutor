@@ -2166,3 +2166,4 @@ body { overflow-wrap: anywhere; }
 .pet-panel p { margin: 0 0 10px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
 .pet-panel .pet-stats { display: flex; gap: 8px; flex-wrap: wrap; }
 .pet-panel .pet-stats span { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-raised); font-size: 13px; }
+.pet-panel .pet-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }

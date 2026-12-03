@@ -34,3 +34,13 @@ pub fn level_up<R: Runtime>(
 ) -> Result<GameOverview> {
     super::level_up(&app, &GameState::new(&state.learning), &line)
 }
+
+#[tauri::command]
+pub fn care_for_pet<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    line: String,
+    action: String,
+) -> Result<GameOverview> {
+    super::care_for_pet(&app, &GameState::new(&state.learning), &line, &action)
+}

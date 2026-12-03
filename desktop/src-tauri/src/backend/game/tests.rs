@@ -1,5 +1,6 @@
 use super::*;
 use crate::backend::{security::SecurityState, BackendState};
+use rusqlite::params;
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::{
@@ -7,6 +8,7 @@ use tauri::{
     webview::InvokeRequest,
     Manager,
 };
+use time::Duration;
 
 fn setup() -> (tauri::App<tauri::test::MockRuntime>, LearningState) {
     let learning = LearningState::for_tests().unwrap();
@@ -35,6 +37,7 @@ fn setup() -> (tauri::App<tauri::test::MockRuntime>, LearningState) {
             commands::get_game_overview,
             commands::activate_pet,
             commands::level_up,
+            commands::care_for_pet,
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
@@ -205,4 +208,158 @@ fn focus_reward_respects_per30_granularity_and_daily_cap() {
     assert_eq!(focus_reward_vitality(7200, 18, 20), 2);
     assert_eq!(focus_reward_vitality(7200, 20, 20), 0);
     assert_eq!(focus_reward_vitality(7200, 25, 20), 0);
+}
+
+#[test]
+fn settle_decays_states_and_halves_with_recent_activity() {
+    let (_app, learning) = setup();
+    overview(&GameState::new(&learning)).unwrap();
+    let past = timestamp(now().unwrap() - Duration::hours(48)).unwrap();
+    {
+        let store = learning.store().unwrap();
+        for line in ["chinese", "math"] {
+            store
+                .conn
+                .execute(
+                    "UPDATE game_pets SET last_settled_at = ?1 WHERE line = ?2",
+                    params![past, line],
+                )
+                .unwrap();
+        }
+        // 近期入账触发宽限：近 24h 内有任何学习行为时，全队衰减减半（全局口径）
+        grant(&store.conn, "essence", 1, "test", "recent").unwrap();
+    }
+    let halved = overview(&GameState::new(&learning)).unwrap();
+    // 减半衰减：80 - floor(25×2×0.5) = 55（两只一致，宽限是玩家级而非宠物级）
+    assert_eq!(halved.pets[0].hunger, 55);
+    assert_eq!(halved.pets[1].hunger, 55);
+    {
+        // 清掉入账再拨回过去：无近期行为时走全额衰减分支
+        let store = learning.store().unwrap();
+        store
+            .conn
+            .execute(
+                "DELETE FROM game_currency_ledger WHERE source_type = 'test'",
+                [],
+            )
+            .unwrap();
+        for line in ["chinese", "math"] {
+            store
+                .conn
+                .execute(
+                    "UPDATE game_pets SET last_settled_at = ?1 WHERE line = ?2",
+                    params![past, line],
+                )
+                .unwrap();
+        }
+    }
+    let full = overview(&GameState::new(&learning)).unwrap();
+    // 全额衰减：55 - floor(25×2) = 5
+    assert_eq!(full.pets[0].hunger, 5);
+    assert_eq!(full.pets[1].hunger, 5);
+}
+
+#[test]
+fn weaken_marks_entry_and_drops_level_after_72h() {
+    let (_app, learning) = setup();
+    overview(&GameState::new(&learning)).unwrap();
+    let stale = timestamp(now().unwrap() - Duration::hours(73)).unwrap();
+    {
+        let store = learning.store().unwrap();
+        // chinese：虚弱标记已满 72h → 结算掉 1 级并刷新标记；math：首次归零 → 只标记
+        // last_settled_at 一并拨旧，绕过 1 小时结算节流让本轮真正结算
+        store
+            .conn
+            .execute(
+                "UPDATE game_pets SET level = 3, hunger = 0, cleanliness = 0, mood = 0, weakened_since = ?1, last_settled_at = ?1 WHERE line = 'chinese'",
+                params![stale],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE game_pets SET hunger = 0, cleanliness = 0, mood = 0, last_settled_at = ?1 WHERE line = 'math'",
+                params![stale],
+            )
+            .unwrap();
+    }
+    let snapshot = overview(&GameState::new(&learning)).unwrap();
+    let chinese = &snapshot.pets[0];
+    let math = &snapshot.pets[1];
+    assert_eq!(chinese.level, 2);
+    assert!(chinese.weakened_since.is_some());
+    assert_eq!(math.level, 1);
+    assert!(math.weakened_since.is_some());
+}
+
+#[test]
+fn care_spends_energy_caps_stat_and_rejects_without_balance() {
+    let (app, learning) = setup();
+    overview(&GameState::new(&learning)).unwrap();
+    assert_eq!(
+        ipc(
+            &app,
+            "care_for_pet",
+            json!({ "line": "chinese", "action": "feed" })
+        )
+        .unwrap_err()["code"],
+        "insufficient_vitality"
+    );
+    {
+        let store = learning.store().unwrap();
+        grant(&store.conn, "vitality", 10, "test", "t1").unwrap();
+    }
+    let after = ipc(
+        &app,
+        "care_for_pet",
+        json!({ "line": "chinese", "action": "feed" }),
+    )
+    .unwrap();
+    // 80 + 40 封顶到 100；能量 10 - 5 = 5
+    assert_eq!(after["pets"][0]["hunger"], 100);
+    assert_eq!(after["currencies"]["vitality"], 5);
+    let again = ipc(
+        &app,
+        "care_for_pet",
+        json!({ "line": "chinese", "action": "feed" }),
+    )
+    .unwrap();
+    assert_eq!(again["pets"][0]["hunger"], 100);
+    assert_eq!(again["currencies"]["vitality"], 0);
+    assert_eq!(
+        ipc(
+            &app,
+            "care_for_pet",
+            json!({ "line": "chinese", "action": "feed" })
+        )
+        .unwrap_err()["code"],
+        "insufficient_vitality"
+    );
+    assert_eq!(
+        ipc(
+            &app,
+            "care_for_pet",
+            json!({ "line": "chinese", "action": "wash" })
+        )
+        .unwrap_err()["code"],
+        "invalid_care_action"
+    );
+}
+
+#[test]
+fn fresh_pets_mark_settlement_time_without_decay() {
+    let (app, learning) = setup();
+    let snapshot = ipc(&app, "get_game_overview", json!({})).unwrap();
+    assert_eq!(snapshot["pets"][0]["hunger"], 80);
+    let settled = learning
+        .store()
+        .unwrap()
+        .conn
+        .query_row(
+            "SELECT last_settled_at FROM game_pets WHERE line = 'chinese'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap();
+    assert!(!settled.is_empty());
 }

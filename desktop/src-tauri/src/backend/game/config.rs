@@ -41,3 +41,17 @@ pub const GRANT_PLAN_STEP_ESSENCE: i64 = 5;
 pub const GRANT_PLAN_STEP_VITALITY: i64 = 1;
 pub const GRANT_FOCUS_PER30_VITALITY: i64 = 5;
 pub const FOCUS_DAILY_CAP_VITALITY: i64 = 20;
+
+/// 状态与掉级（登记表第四节）：每日自然衰减与照看动作
+pub const DECAY_HUNGER_PER_DAY: f64 = 25.0;
+pub const DECAY_CLEANLINESS_PER_DAY: f64 = 20.0;
+pub const DECAY_MOOD_PER_DAY: f64 = 15.0;
+pub const CARE_COST_VITALITY: i64 = 5;
+pub const CARE_FEED_AMOUNT: i64 = 40;
+pub const CARE_CLEAN_AMOUNT: i64 = 40;
+pub const CARE_COMFORT_AMOUNT: i64 = 30;
+pub const STAT_CAP: i64 = 100;
+/// 虚弱持续满 72 小时掉 1 级（保底 1 级，宠物不死亡）
+pub const WEAKEN_LEVEL_DOWN_HOURS: i64 = 72;
+/// 惰性结算节流：距上次结算不足 1 小时则读路径跳过写库
+pub const SETTLE_MIN_INTERVAL_HOURS: i64 = 1;

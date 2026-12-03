@@ -459,6 +459,7 @@ fn main() {
             game::commands::get_game_overview,
             game::commands::activate_pet,
             game::commands::level_up,
+            game::commands::care_for_pet,
         ]));
     if verify_native {
         context.config_mut().app.windows.clear();
