@@ -237,12 +237,62 @@ fn now() -> Result<String> {
 }
 
 pub fn migrate(conn: &Connection) -> Result<()> {
+    // v7：plan_id 放宽为可空（随机/秘境题组无方案锚定）。SQLite 不能直接改
+    // 列约束，按官方流程关 FK 重建父表；旧库 plan_id 恒非空，数据原样迁回。
+    // notnull 标记为 0 时（新库或已重建）跳过
+    let plan_notnull: i64 = conn
+        .query_row(
+            "SELECT notnull FROM pragma_table_info('practice_sets') WHERE name = 'plan_id'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if plan_notnull != 0 {
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE practice_sets_v7 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                mode TEXT NOT NULL,
+                status TEXT NOT NULL,
+                plan_id INTEGER REFERENCES learning_plans(id) ON DELETE CASCADE,
+                stage_id TEXT,
+                provider_id TEXT NOT NULL,
+                difficulty TEXT NOT NULL,
+                feedback_mode TEXT NOT NULL,
+                kinds_json TEXT NOT NULL DEFAULT '[\"choice\", \"fill\"]',
+                total_questions INTEGER NOT NULL,
+                score REAL NOT NULL DEFAULT 0,
+                max_score REAL NOT NULL DEFAULT 0,
+                attempt INTEGER NOT NULL DEFAULT 1,
+                request_id TEXT,
+                error_code TEXT,
+                error_message TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT,
+                node_id TEXT,
+                exam_time_limit_minutes INTEGER,
+                exam_started_at TEXT,
+                exam_deadline TEXT,
+                pass_score_percent INTEGER
+             );
+             INSERT INTO practice_sets_v7
+                (id, mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, score, max_score, attempt, request_id, error_code, error_message, created_at, updated_at, completed_at, node_id, exam_time_limit_minutes, exam_started_at, exam_deadline, pass_score_percent)
+             SELECT
+                id, mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, score, max_score, attempt, request_id, error_code, error_message, created_at, updated_at, completed_at, node_id, exam_time_limit_minutes, exam_started_at, exam_deadline, pass_score_percent
+             FROM practice_sets;
+             DROP TABLE practice_sets;
+             ALTER TABLE practice_sets_v7 RENAME TO practice_sets;
+             PRAGMA foreign_keys = ON;",
+        )?;
+    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS practice_sets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             mode TEXT NOT NULL,
             status TEXT NOT NULL,
-            plan_id INTEGER NOT NULL REFERENCES learning_plans(id) ON DELETE CASCADE,
+            -- v7：随机/秘境模式无方案锚定，plan_id 放宽为可空（NULL=随机题组）
+            plan_id INTEGER REFERENCES learning_plans(id) ON DELETE CASCADE,
             stage_id TEXT,
             provider_id TEXT NOT NULL,
             difficulty TEXT NOT NULL,

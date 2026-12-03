@@ -25,7 +25,8 @@ pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
 /// 存量库的旧快照缺该字段（前端只能退回 progress===100 判定，把「已取消」
 /// 显示成「已解析」）；递增版本使 materials::migrate 重建一次快照
 /// v6（游戏化激励层 v2.1 计划 Phase 1）：新增 game_pets 与 game_currency_ledger
-const SCHEMA_VERSION: i64 = 6;
+/// v7（随机/秘境出题 Phase 3）：practice_sets.plan_id 放宽为可空（重建父表）
+const SCHEMA_VERSION: i64 = 7;
 static STORE_OPEN_LOCK: Mutex<()> = Mutex::new(());
 // 107#5：每路径一次性的「schema 已就绪」登记——首开（迁移/schema 建立/
 // user1 整库迁移段）持全局锁，同路径后续打开跳锁；原实现无条件持锁，
@@ -1920,7 +1921,8 @@ mod tests {
         // 152#2：SCHEMA_VERSION 递增至 4（129 波索引迁移补登记）
         // P-113：递增至 5（resources 快照补 status 字段的迁移补登记）
         // v6：游戏化激励层（game_pets + game_currency_ledger，Phase 1）
-        assert_eq!(version, "6");
+        // v7：practice_sets.plan_id 放宽为可空（随机/秘境出题，Phase 3）
+        assert_eq!(version, "7");
     }
 
     /// P-094：项目删除后社区互评帖的 project_id 悬挂——帖子正文与回复是
