@@ -1919,7 +1919,8 @@ mod tests {
             .unwrap();
         // 152#2：SCHEMA_VERSION 递增至 4（129 波索引迁移补登记）
         // P-113：递增至 5（resources 快照补 status 字段的迁移补登记）
-        assert_eq!(version, "5");
+        // v6：游戏化激励层（game_pets + game_currency_ledger，Phase 1）
+        assert_eq!(version, "6");
     }
 
     /// P-094：项目删除后社区互评帖的 project_id 悬挂——帖子正文与回复是

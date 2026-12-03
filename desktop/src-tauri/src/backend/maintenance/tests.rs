@@ -153,7 +153,8 @@ fn cleanup_preserves_valid_data_and_vacuum_reports_actual_results() {
     assert_eq!(report["database"]["integrity"], "ok");
     assert_eq!(report["database"]["journalMode"], "wal");
     // P-113：SCHEMA_VERSION 递增至 5（resources 快照补 status 字段的迁移补登记）
-    assert_eq!(report["database"]["schemaVersion"], 5);
+    // v6：游戏化激励层（game_pets + game_currency_ledger，Phase 1）
+    assert_eq!(report["database"]["schemaVersion"], 6);
     assert_eq!(report["orphans"]["originals"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["scratch"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["plugins"].as_array().unwrap().len(), 2);
