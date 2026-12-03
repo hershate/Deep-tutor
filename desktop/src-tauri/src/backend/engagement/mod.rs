@@ -112,6 +112,8 @@ pub struct DashboardOverview {
     pub retention_percent: Option<f64>,
     pub upcoming: Vec<DashboardItem>,
     pub recommendation: Option<super::reports::Recommendation>,
+    pub game_pets: Vec<super::game::GamePet>,
+    pub game_currencies: super::game::GameCurrencies,
 }
 
 pub struct EngagementState {
@@ -1021,6 +1023,8 @@ pub fn dashboard<R: Runtime>(
     project_items.truncate(3);
     upcoming.extend(project_items);
     let recommendation = report.recommendations.into_iter().next();
+    // 73#13a：激励层快照复用同一连接，不另开 Store
+    let game = super::game::overview_with(&store.conn)?;
     Ok(DashboardOverview {
         name: profile.name,
         goal,
@@ -1036,5 +1040,7 @@ pub fn dashboard<R: Runtime>(
         retention_percent: report.metrics.retention_percent,
         upcoming,
         recommendation,
+        game_pets: game.pets,
+        game_currencies: game.currencies,
     })
 }

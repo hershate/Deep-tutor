@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { Recommendation, TimeSlice } from './reports'
 import type { PageId } from '../data'
+import type { GameCurrencies, GamePet } from './game'
 
 /** 空查询时的页面快捷入口：与后端 pages() 保持一致，避免每次打开搜索都走一次 IPC。 */
 export const quickPages: SearchResult[] = [
@@ -59,6 +60,8 @@ export type DashboardOverview = {
   retentionPercent: number | null
   upcoming: DashboardItem[]
   recommendation: Recommendation | null
+  gamePets: GamePet[]
+  gameCurrencies: GameCurrencies
 }
 
 export const engagementBackend = {

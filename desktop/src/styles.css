@@ -2159,3 +2159,10 @@ body { overflow-wrap: anywhere; }
 .katex-error { display: inline-block; max-width: 100%; padding: 6px 10px; border: 1px solid var(--danger); border-radius: 8px; background: var(--surface); color: var(--danger); font-size: 13px; line-height: 1.6; }
 .katex-error-source { padding: 1px 5px; border-radius: 4px; background: var(--surface-raised); border: 1px solid var(--border); color: var(--text-secondary); font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
 .katex-error-note { display: inline-block; margin-left: 4px; color: var(--danger); font-size: 12px; line-height: 1.6; }
+
+/* 激励层（游戏化）首页宠物状态条：展示主宠等级与双币余额 */
+.pet-panel .pet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pet-panel h3 { margin: 8px 0 4px; font-size: 16px; }
+.pet-panel p { margin: 0 0 10px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
+.pet-panel .pet-stats { display: flex; gap: 8px; flex-wrap: wrap; }
+.pet-panel .pet-stats span { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-raised); font-size: 13px; }
