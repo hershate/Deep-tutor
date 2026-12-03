@@ -74,7 +74,9 @@ fn ipc(
 
 fn input(plan_id: &str, count: u32, kinds: Vec<&str>, feedback: &str) -> GenerateInput {
     GenerateInput {
-        plan_id: plan_id.into(),
+        plan_id: Some(plan_id.into()),
+        subject_line: None,
+        subject_stage: None,
         stage_id: None,
         node_id: None,
         count: Some(count),

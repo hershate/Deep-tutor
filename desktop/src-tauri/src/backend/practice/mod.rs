@@ -195,7 +195,8 @@ pub struct Mistake {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateInput {
-    pub plan_id: String,
+    /// 随机/秘境模式可空（v7：无方案锚定，plan_id NULL）
+    pub plan_id: Option<String>,
     pub stage_id: Option<String>,
     pub node_id: Option<String>,
     pub count: Option<u32>,
@@ -206,6 +207,9 @@ pub struct GenerateInput {
     pub variant_of: Option<i64>,
     pub time_limit_minutes: Option<u32>,
     pub pass_score_percent: Option<u8>,
+    /// 随机模式：9 大学习领域 id（chinese…geography）与学段标签
+    pub subject_line: Option<String>,
+    pub subject_stage: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -538,6 +542,41 @@ fn generation_prompt(
     }
 }
 
+/// v7 随机模式提示词：无方案无资料，按 9 领域与学段出通用题。响应 schema
+/// 与 generation_prompt 完全一致（同一 QuestionDraft 解析器消费），citations
+/// 与 nodeIds 必空
+fn random_generation_prompt(input: &GenerateInput, existing: &[String]) -> Result<String> {
+    let subject = input.subject_line.as_deref().unwrap_or("general");
+    let stage = input.subject_stage.as_deref().unwrap_or("senior");
+    let kinds = input.kinds.clone().unwrap_or_else(|| {
+        vec![
+            "choice".into(),
+            "fill".into(),
+            "short".into(),
+            "essay".into(),
+        ]
+    });
+    let prompt = format!(
+        "生成 {} 道{}学段「{}」学科随机练习题，题型：{}（请求了多种类别时，每种类别至少 1 道，除非题目总数少于类别数）。只返回 {{\"questions\":[{{\"kind\":\"choice|fill|short|essay\",\"prompt\":\"...\",\"options\":[\"...\"],\"answer\":正确选项下标或参考答案,\"hint\":\"...\",\"explanation\":\"...\",\"citations\":[],\"nodeIds\":[],\"difficulty\":1到5,\"rubric\":[{{\"id\":\"评分项标识\",\"description\":\"评分要点\",\"points\":分值}}]}}]}}。choice 必须给 2 到 6 个不同选项，answer 是从 0 开始的下标；fill 的 answer 必须是准确、简洁、可用于文字核对的术语；short 与 essay 必须给参考答案和 2 到 6 项 rubric，points 总和为 1。citations 与 nodeIds 必须为空数组：本次出题不依赖任何方案、资料或知识节点，不得伪造原文。难度：{}。",
+        input.count.unwrap_or(5),
+        stage,
+        subject,
+        serde_json::to_string(&kinds)?,
+        input.difficulty.as_deref().unwrap_or("adaptive"),
+    );
+    let mut prompt = if existing.is_empty() {
+        prompt
+    } else {
+        format!(
+            "{prompt}\n以下题干已出过，禁止出相同或近似的题：{}",
+            serde_json::to_string(existing)?
+        )
+    };
+    let nonce = &super::random::token("")?[..8];
+    prompt = format!("{prompt}\n生成批次标识：{nonce}");
+    Ok(prompt)
+}
+
 fn launch<R: Runtime>(app: AppHandle<R>, state: &PracticeState, id: i64) -> Result<()> {
     let worker_app = app.clone();
     let worker_state = state.shared();
@@ -623,7 +662,11 @@ pub fn generate<R: Runtime>(
         .clone()
         .unwrap_or_else(|| "immediate".into());
     if let Some(source_id) = input.variant_of {
-        let source = variants::source(state, source_id, &input.plan_id)?;
+        let source = variants::source(
+            state,
+            source_id,
+            input.plan_id.as_deref().unwrap_or_default(),
+        )?;
         // 123#6：同一错题的变式生成频次闸——生成任务在飞（generating）期间
         // 重复点击各自触发一次 8192 tokens 模型请求；活跃守卫按错题拒重，
         // 不限制完成后的再次巩固（对齐域内其他 active guard 口径）
@@ -669,8 +712,29 @@ pub fn generate<R: Runtime>(
         return Err(BackendError::new("invalid_feedback_mode", "反馈方式无效"));
     }
     let mode = input.mode.as_deref().unwrap_or("targeted");
-    if !["targeted", "exam"].contains(&mode) {
+    if !["targeted", "exam", "random"].contains(&mode) {
         return Err(BackendError::new("invalid_practice_mode", "练习模式无效"));
+    }
+    // 随机模式约束：不依赖方案——禁用变式与知识节点定向；题型缺省为四类随机
+    if mode == "random" {
+        if input.variant_of.is_some() {
+            return Err(BackendError::new(
+                "variant_needs_plan",
+                "错题变式依赖原题所在方案，随机模式不支持",
+            ));
+        }
+        if input.node_id.is_some() {
+            return Err(BackendError::new(
+                "node_needs_plan",
+                "知识节点定向依赖方案，随机模式不支持",
+            ));
+        }
+        if input.subject_line.is_none() {
+            return Err(BackendError::new(
+                "invalid_subject",
+                "随机练习必须指定学科领域",
+            ));
+        }
     }
     let time_limit = input.time_limit_minutes.unwrap_or(45);
     let pass_score = input.pass_score_percent.unwrap_or(80);
@@ -700,8 +764,25 @@ pub fn generate<R: Runtime>(
         ));
     }
     let exam_config = (mode == "exam").then_some((time_limit, pass_score));
-    let (plan, _, _) = sources(state, &input.plan_id)?;
-    if let Some(stage_id) = &stage_id {
+    // 随机模式把领域/学段编进 stage_id（random:{line}:{stage}），供生成任务解析
+    if mode == "random" {
+        stage_id = Some(format!(
+            "random:{}:{}",
+            input.subject_line.as_deref().unwrap_or("general"),
+            input.subject_stage.as_deref().unwrap_or("senior")
+        ));
+    }
+    let plan = if mode == "random" {
+        None
+    } else {
+        let plan_id = input
+            .plan_id
+            .as_deref()
+            .ok_or_else(|| BackendError::new("invalid_practice_plan", "请先选择学习方案"))?;
+        let (plan, _, _) = sources(state, plan_id)?;
+        Some(plan)
+    };
+    if let (Some(plan), Some(stage_id)) = (&plan, &stage_id.clone()) {
         if !plan.result.as_ref().is_some_and(|result| {
             result
                 .stages
@@ -714,7 +795,7 @@ pub fn generate<R: Runtime>(
             ));
         }
     }
-    if let Some(node_id) = input.node_id.as_deref() {
+    if let (Some(plan), Some(node_id)) = (&plan, input.node_id.as_deref()) {
         let valid = !node_id.trim().is_empty()
             && plan.result.as_ref().is_some_and(|result| {
                 result.graph.nodes.iter().any(|node| node.id == node_id)
@@ -725,10 +806,14 @@ pub fn generate<R: Runtime>(
                     })
             })
             && match input.variant_of {
-                Some(source_id) => variants::source(state, source_id, &input.plan_id)?
-                    .node_ids
-                    .iter()
-                    .any(|id| id == node_id),
+                Some(source_id) => variants::source(
+                    state,
+                    source_id,
+                    input.plan_id.as_deref().unwrap_or_default(),
+                )?
+                .node_ids
+                .iter()
+                .any(|id| id == node_id),
                 None => true,
             };
         if !valid {
@@ -759,9 +844,17 @@ pub fn generate<R: Runtime>(
             ));
         }
     }
+    // v7：随机题组 plan_id 为 NULL（无方案锚定），定向/考试仍锚定所选方案
+    let plan_fk = if mode == "random" {
+        None
+    } else {
+        Some(learning::plan_id(input.plan_id.as_deref().ok_or_else(
+            || BackendError::new("invalid_practice_plan", "请先选择学习方案"),
+        )?)?)
+    };
     tx.execute(
         "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, variant_of, exam_time_limit_minutes, pass_score_percent, total_questions, node_id, created_at, updated_at) VALUES (?1, 'generating', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
-        params![mode, learning::plan_id(&input.plan_id)?, stage_id, provider_id, input.difficulty.as_deref().unwrap_or("adaptive"), feedback_mode, serde_json::to_string(&kinds)?, input.variant_of, exam_config.map(|config| config.0), exam_config.map(|config| config.1), count, input.node_id, timestamp],
+        params![mode, plan_fk, stage_id, provider_id, input.difficulty.as_deref().unwrap_or("adaptive"), feedback_mode, serde_json::to_string(&kinds)?, input.variant_of, exam_config.map(|config| config.0), exam_config.map(|config| config.1), count, input.node_id, timestamp],
     )?;
     let id = tx.last_insert_rowid();
     let event = Store::event(
@@ -833,18 +926,22 @@ fn generate_questions<R: Runtime>(
     id: i64,
 ) -> Result<()> {
     let store = state.store()?;
-    let (plan_id, stage_id, provider_id, difficulty, feedback, kinds, count, attempt, mode, variant_of, node_id): (i64, Option<String>, String, String, String, String, u32, u32, String, Option<i64>, Option<String>) = store.conn.query_row(
+    let (plan_id, stage_id, provider_id, difficulty, feedback, kinds, count, attempt, mode, variant_of, node_id): (Option<i64>, Option<String>, String, String, String, String, u32, u32, String, Option<i64>, Option<String>) = store.conn.query_row(
         "SELECT plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, attempt, mode, variant_of, node_id FROM practice_sets WHERE id = ?1",
         params![id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?)),
     )?;
-    // 98#2：拉取本方案已有题干（截前 80 字）作负约束与硬查重输入
+    // 98#2：拉取已有题干（截前 80 字）作负约束与硬查重输入——定向/考试按
+    // 方案口径，随机模式（v7 plan_id NULL）按全部随机集口径
     let historical: Vec<String> = {
-        let mut statement = store.conn.prepare(
-            "SELECT q.prompt FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 ORDER BY q.id DESC LIMIT 200",
-        )?;
+        let sql = if plan_id.is_some() {
+            "SELECT q.prompt FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 ORDER BY q.id DESC LIMIT 200"
+        } else {
+            "SELECT q.prompt FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.mode = 'random' ORDER BY q.id DESC LIMIT 200"
+        };
+        let mut statement = store.conn.prepare(sql)?;
         let rows = statement
-            .query_map(params![plan_id], |row| row.get::<_, String>(0))?
+            .query_map(params![plan_id.unwrap_or(0)], |row| row.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         rows.iter()
             .map(|prompt| prompt.chars().take(80).collect())
@@ -852,8 +949,25 @@ fn generate_questions<R: Runtime>(
     };
     // 101#7：写入事务内查重用数字 plan id（下方 plan_id 被改写为 plan-N 形态）
     let numeric_plan_id = plan_id;
-    let plan_id = format!("plan-{plan_id}");
-    let (plan, sources, nodes) = sources(state, &plan_id)?;
+    let plan_id = plan_id.map(|numeric| format!("plan-{numeric}"));
+    let (plan, sources, nodes) = match &plan_id {
+        Some(id) => {
+            let (plan, sources, nodes) = sources(state, id)?;
+            (Some(plan), sources, nodes)
+        }
+        // v7：随机模式无方案无资料，citations 必空
+        None => (None, Vec::<Source>::new(), HashSet::<String>::new()),
+    };
+    // 随机模式把领域/学段编码在 stage_id（random:{line}:{stage}），此处还原
+    let (subject_line, subject_stage) = if mode == "random" {
+        let parts: Vec<&str> = stage_id.as_deref().unwrap_or("").split(':').collect();
+        (
+            parts.get(1).map(|part| part.to_string()),
+            parts.get(2).map(|part| part.to_string()),
+        )
+    } else {
+        (None, None)
+    };
     let input = GenerateInput {
         plan_id: plan_id.clone(),
         stage_id,
@@ -866,17 +980,27 @@ fn generate_questions<R: Runtime>(
         variant_of,
         time_limit_minutes: None,
         pass_score_percent: None,
+        subject_line,
+        subject_stage,
     };
     let variant = variant_of
-        .map(|source_id| variants::source(state, source_id, &plan_id))
+        .map(|source_id| {
+            variants::source(
+                state,
+                source_id,
+                input.plan_id.as_deref().unwrap_or_default(),
+            )
+        })
         .transpose()?;
-    let nodes = if let Some(source) = &variant {
+    let nodes = if input.mode.as_deref() == Some("random") {
+        HashSet::new()
+    } else if let Some(source) = &variant {
         source.node_ids.iter().cloned().collect::<HashSet<_>>()
     } else if let Some(node_id) = input.node_id.as_deref() {
         HashSet::from([node_id.to_string()])
     } else if let Some(stage_id) = input.stage_id.as_deref() {
-        plan.result
-            .as_ref()
+        plan.as_ref()
+            .and_then(|plan| plan.result.as_ref())
             .and_then(|result| result.stages.iter().find(|stage| stage.id == stage_id))
             .ok_or_else(|| BackendError::new("invalid_persisted_plan", "练习引用的学习阶段不存在"))?
             .node_ids
@@ -900,14 +1024,18 @@ fn generate_questions<R: Runtime>(
     {
         return Err(BackendError::new("cancelled", "练习生成已取消"));
     }
-    let prompt = generation_prompt(
-        &plan,
-        &sources,
-        &input,
-        &nodes,
-        variant.as_ref(),
-        &historical,
-    )?;
+    let prompt = match &plan {
+        Some(plan) => generation_prompt(
+            plan,
+            &sources,
+            &input,
+            &nodes,
+            variant.as_ref(),
+            &historical,
+        )?,
+        // v7：随机模式无方案锚定，走独立提示词（无资料无节点，citations 必空）
+        None => random_generation_prompt(&input, &historical)?,
+    };
     let messages = vec![
         ChatMessage {
             role: "system".into(),
@@ -992,11 +1120,19 @@ fn generate_questions<R: Runtime>(
         // 预填窗口只取最近 200 题，且并发生成时两个 worker 在对方写入前
         // 读 historical 互相盲区；事务串行化后的复核关掉长尾与并发两个缺口
         let trimmed_prompt = question.prompt.trim();
-        let duplicate_in_plan: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 AND s.id != ?2 AND substr(q.prompt, 1, 160) = substr(?3, 1, 160))",
-            params![numeric_plan_id, id, trimmed_prompt],
-            |row| row.get(0),
-        )?;
+        let duplicate_in_plan: bool = match numeric_plan_id {
+            Some(numeric) => tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 AND s.id != ?2 AND substr(q.prompt, 1, 160) = substr(?3, 1, 160))",
+                params![numeric, id, trimmed_prompt],
+                |row| row.get(0),
+            )?,
+            // 随机题组查重口径：全部随机集内不重复
+            None => tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.mode = 'random' AND s.id != ?1 AND substr(q.prompt, 1, 160) = substr(?2, 1, 160))",
+                params![id, trimmed_prompt],
+                |row| row.get(0),
+            )?,
+        };
         if !input
             .kinds
             .as_deref()
@@ -1139,7 +1275,8 @@ fn set_row(conn: &Connection, id: i64) -> Result<PracticeSet> {
         "SELECT mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, score, max_score, attempt, request_id, error_code, error_message, created_at, updated_at, completed_at, variant_of, exam_time_limit_minutes, exam_started_at, exam_deadline, pass_score_percent, node_id FROM practice_sets WHERE id = ?1",
         params![id],
         |row| {
-            let plan_id: i64 = row.get(2)?;
+            // v7：随机题组 plan_id 为 NULL，视图层以空串表达
+            let plan_fk: Option<i64> = row.get(2)?;
             let feedback_mode: String = row.get(6)?;
             let code: Option<String> = row.get(13)?;
             let message: Option<String> = row.get(14)?;
@@ -1162,7 +1299,9 @@ fn set_row(conn: &Connection, id: i64) -> Result<PracticeSet> {
                 id,
                 mode,
                 status,
-                plan_id: format!("plan-{plan_id}"),
+                plan_id: plan_fk
+                    .map(|numeric| format!("plan-{numeric}"))
+                    .unwrap_or_default(),
                 stage_id: row.get(3)?,
                 node_id: row.get(23)?,
                 provider_id: row.get(4)?,
@@ -1465,7 +1604,13 @@ pub(crate) fn finalize_deferred_set(
     timestamp: &str,
 ) -> Result<Vec<BackendEvent>> {
     let mut events = Vec::new();
-    let plan_id = learning::plan_id(&set.plan_id)?;
+    // v7：随机题组（plan_id 空）无方案锚定，跳过方案侧掌握度证据；
+    // 变式掌握标记录不受影响。plan_id 列为整型外键，保持数字绑定
+    let plan_id: Option<i64> = if set.plan_id.is_empty() {
+        None
+    } else {
+        Some(learning::plan_id(&set.plan_id)?)
+    };
     let mut statement = tx.prepare(
         "SELECT a.id, a.question_id, a.score, a.correct, a.grader_request_id, q.node_ids_json FROM practice_answers a JOIN practice_questions q ON q.id = a.question_id WHERE a.set_id = ?1 AND a.status = 'done'",
     )?;
@@ -1484,6 +1629,10 @@ pub(crate) fn finalize_deferred_set(
     drop(statement);
     for (answer_id, question_id, score, correct, grader_request_id, nodes) in answers {
         let nodes: Vec<String> = serde_json::from_str(&nodes).unwrap_or_default();
+        if plan_id.is_none() {
+            continue;
+        }
+        let plan_id = plan_id.unwrap();
         for node in nodes {
             tx.execute(
                 "INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at, evidence_key) VALUES (?1, ?2, 'practice', ?3, 1, ?4, ?5, ?6) ON CONFLICT(plan_id, node_id, evidence_key) DO UPDATE SET score = excluded.score, max_score = excluded.max_score, details_json = excluded.details_json, created_at = excluded.created_at",
@@ -1608,7 +1757,7 @@ pub fn submit<R: Runtime>(
     // 150#8：deferred 非考试集合同口径——「全部完成后反馈」承诺进行期
     // 分数、对错与解析置空，掌握度证据同样不得逐题落库（否则知识图谱
     // 「N 项测评记录 · 0/1」实时反推对错）；统一延迟到集合完成补写
-    if set.feedback_mode == "immediate" {
+    if set.feedback_mode == "immediate" && !set.plan_id.is_empty() {
         let nodes: Vec<String> = serde_json::from_str(&nodes)?;
         for node in nodes {
             tx.execute(

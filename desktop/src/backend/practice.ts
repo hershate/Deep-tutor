@@ -76,8 +76,12 @@ export type PracticeDetail = {
   examExpired: boolean
   examRemainingSeconds: number | null
 }
+export type QuestionSubject =
+  | 'chinese' | 'math' | 'english' | 'physics' | 'chemistry'
+  | 'biology' | 'politics' | 'history' | 'geography'
 export type PracticeInput = {
-  planId: string
+  // v7：随机/秘境模式无方案锚定，planId 可省略
+  planId?: string
   stageId: string | null
   nodeId?: string | null
   count: number
@@ -85,9 +89,12 @@ export type PracticeInput = {
   feedbackMode: 'immediate' | 'deferred' | 'hints'
   kinds: QuestionKind[]
   variantOf?: number
-  mode?: 'targeted' | 'exam'
+  mode?: 'targeted' | 'exam' | 'random'
   timeLimitMinutes?: number
   passScorePercent?: number
+  // 随机模式：9 大学习领域与学段标签
+  subjectLine?: QuestionSubject
+  subjectStage?: 'junior' | 'senior'
 }
 export type PracticeMistake = {
   questionId: number
