@@ -508,6 +508,16 @@ pub fn grade<R: Runtime>(
         params![id, grade, previous_interval, next_interval, ease, now()?],
     )?;
     let history_id = tx.last_insert_rowid();
+    // 激励层：复习判卡 good/easy 发少量能量（巩固非新知，不发源能）
+    if grade == "good" || grade == "easy" {
+        crate::backend::game::grant(
+            &tx,
+            "vitality",
+            crate::backend::game::config::GRANT_REVIEW_REWARD_VITALITY,
+            "review_reward",
+            &format!("review-history-{history_id}"),
+        )?;
+    }
     if let (Some(plan_id), Some(node_id)) = (&card.plan_id, &card.node_id) {
         let score = match grade {
             "again" => 0.0,

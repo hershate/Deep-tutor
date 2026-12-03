@@ -200,6 +200,14 @@ pub fn finalize<R: Runtime>(
         "UPDATE practice_sets SET status = 'completed', score = ?1, completed_at = ?2, updated_at = ?2 WHERE id = ?3 AND status = 'ready'",
         params![score, timestamp, id],
     )?;
+    // 激励层：考试完成发能量（高于普通题组口径）
+    crate::backend::game::grant(
+        &tx,
+        "vitality",
+        crate::backend::game::config::GRANT_EXAM_VITALITY,
+        "exam_completed",
+        &format!("exam-set-{id}"),
+    )?;
     let event = Store::event(
         &tx,
         "practice.exam_completed",

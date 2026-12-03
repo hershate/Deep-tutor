@@ -525,6 +525,23 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
             "主观评分已取消，未写入模型评分",
         ));
     }
+    // 激励层：主观评分完成发能量，论述/作文高于简答
+    let question_kind: String = tx.query_row(
+        "SELECT kind FROM practice_questions WHERE id = ?1",
+        params![task.question_id],
+        |row| row.get(0),
+    )?;
+    crate::backend::game::grant(
+        &tx,
+        "vitality",
+        if question_kind == "essay" {
+            crate::backend::game::config::GRANT_SUBJECTIVE_ESSAY_VITALITY
+        } else {
+            crate::backend::game::config::GRANT_SUBJECTIVE_SHORT_VITALITY
+        },
+        "subjective_graded",
+        &format!("subjective-answer-{}", task.answer_id),
+    )?;
     // B-11（23#2）：hints 模式承诺「只给提示不显示答案」——主观题的总体反馈
     // 文本即答案信号，写错题本会经错题本 UI 与错题变式提示词（variants JOIN
     // practice_mistakes）两个旁路泄露；与客观题路径（practice/mod.rs）同守卫
