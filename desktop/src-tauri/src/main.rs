@@ -460,6 +460,12 @@ fn main() {
             game::commands::activate_pet,
             game::commands::level_up,
             game::commands::care_for_pet,
+            game::commands::start_dungeon,
+            game::commands::get_dungeon_state,
+            game::commands::settle_dungeon_layer,
+            game::commands::ensure_dungeon_layer,
+            game::commands::revive_dungeon,
+            game::commands::abandon_dungeon,
         ]));
     if verify_native {
         context.config_mut().app.windows.clear();

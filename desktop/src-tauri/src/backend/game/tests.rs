@@ -363,3 +363,159 @@ fn fresh_pets_mark_settlement_time_without_decay() {
         .unwrap();
     assert!(!settled.is_empty());
 }
+
+/// 直接以 SQL 造一个已完成层题组（免供应商）：5 题默认 4 对 1 错
+fn seed_completed_layer_set(store: &crate::backend::store::Store) -> i64 {
+    let now = timestamp(now().unwrap()).unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, created_at, updated_at) VALUES ('random', 'completed', NULL, 'random:chinese:senior', 'p', 'adaptive', 'immediate', '[\"choice\",\"fill\",\"short\",\"essay\"]', 5, ?1, ?1)",
+            params![now],
+        )
+        .unwrap();
+    let set_id = store.conn.last_insert_rowid();
+    for position in 0..5 {
+        store
+            .conn
+            .execute(
+                "INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty) VALUES (?1, ?2, 'choice', ?3, '[]', '0', '', '', '[]', '[]', 2)",
+                params![set_id, position, format!("题干{position}")],
+            )
+            .unwrap();
+        let question_id = store.conn.last_insert_rowid();
+        let correct = i64::from(position != 4);
+        store
+            .conn
+            .execute(
+                "INSERT INTO practice_answers (question_id, set_id, response_json, score, max_score, correct, feedback_json, status, created_at) VALUES (?1, ?2, '0', ?3, 1, ?3, '{}', 'done', ?4)",
+                params![question_id, set_id, correct as f64, now],
+            )
+            .unwrap();
+    }
+    set_id
+}
+
+fn practice_state(learning: &LearningState) -> crate::backend::practice::PracticeState {
+    let providers = learning.provider_state();
+    crate::backend::practice::PracticeState::new(learning.database_path(), &providers, learning)
+}
+
+fn seed_run(
+    store: &crate::backend::store::Store,
+    line: &str,
+    layer: i64,
+    lives: i64,
+    status: &str,
+    set_id: Option<i64>,
+) -> i64 {
+    let now = timestamp(now().unwrap()).unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, layer_set_id, created_at, updated_at) VALUES (?1, 'senior', ?2, ?3, 3, ?4, 'normal', ?5, ?6, ?6)",
+            params![line, status, layer, lives, set_id, now],
+        )
+        .unwrap();
+    store.conn.last_insert_rowid()
+}
+
+#[test]
+fn start_dungeon_requires_provider_and_leaves_no_rows() {
+    let (app, learning) = setup();
+    let practice = practice_state(&learning);
+    let state = GameState::new(&learning);
+    // 测试夹具未配置供应商：随机题组生成失败，且不得残留秘境行
+    assert!(start_dungeon(app.handle(), &practice, &state, "chinese", "senior").is_err());
+    let runs: i64 = learning
+        .store()
+        .unwrap()
+        .conn
+        .query_row("SELECT COUNT(*) FROM game_dungeon_runs", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(runs, 0);
+}
+
+#[test]
+fn settle_grants_rewards_and_advances_layer() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let set_id = seed_completed_layer_set(&store);
+    let run_id = seed_run(&store, "chinese", 1, 3, "active", Some(set_id));
+    drop(store);
+    let state = GameState::new(&learning);
+    let settled = settle_dungeon_layer(app.handle(), &state, run_id).unwrap();
+    let run = settled.run.unwrap();
+    // 4 对 1 错：生命 3 → 2，层推进到 2，等待 ensure 生成下一层题组
+    assert_eq!(run.current_layer, 2);
+    assert_eq!(run.lives, 2);
+    assert_eq!(run.layer_set_id, None);
+    // 逐层奖励：源能 10+5×1=15，能量 20+8×1=28
+    let store = learning.store().unwrap();
+    let currencies = read_currencies(&store.conn).unwrap();
+    assert_eq!(currencies.essence, 15);
+    assert_eq!(currencies.vitality, 28);
+    drop(store);
+    // 层已推进，同层重复结算被状态守卫拒绝
+    assert!(settle_dungeon_layer(app.handle(), &state, run_id).is_err());
+}
+
+#[test]
+fn settle_fails_run_when_lives_exhausted() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let set_id = seed_completed_layer_set(&store);
+    store
+        .conn
+        .execute("UPDATE practice_answers SET correct = 0, score = 0", [])
+        .unwrap();
+    let run_id = seed_run(&store, "math", 2, 1, "active", Some(set_id));
+    drop(store);
+    let state = GameState::new(&learning);
+    let settled = settle_dungeon_layer(app.handle(), &state, run_id).unwrap();
+    let run = settled.run.unwrap();
+    assert_eq!(run.status, "failed");
+    assert_eq!(run.lives, 0);
+    assert_eq!(run.layer_set_id, None);
+}
+
+#[test]
+fn revive_requires_energy_and_ensure_reports_missing_provider() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let run_id = seed_run(&store, "math", 2, 0, "failed", None);
+    let state = GameState::new(&learning);
+    drop(store);
+    // 无能量复活被拒
+    let error = revive_dungeon(app.handle(), &state, run_id).unwrap_err();
+    assert_eq!(error.code, "insufficient_vitality");
+    // 层题组未绑定时报缺供应商（夹具无供应商），且不误绑
+    let practice = practice_state(&learning);
+    let error = ensure_dungeon_layer(app.handle(), &practice, &state, run_id).unwrap_err();
+    assert!(!error.message.is_empty());
+    let bound: Option<i64> = learning
+        .store()
+        .unwrap()
+        .conn
+        .query_row(
+            "SELECT layer_set_id FROM game_dungeon_runs WHERE id = ?1",
+            params![run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(bound, None);
+}
+
+#[test]
+fn abandon_ends_active_run() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let run_id = seed_run(&store, "english", 1, 3, "active", None);
+    drop(store);
+    let state = GameState::new(&learning);
+    let abandoned = abandon_dungeon(app.handle(), &state, run_id).unwrap();
+    assert_eq!(abandoned.run.unwrap().status, "abandoned");
+    assert!(abandon_dungeon(app.handle(), &state, run_id).is_err());
+}

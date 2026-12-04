@@ -155,7 +155,8 @@ fn cleanup_preserves_valid_data_and_vacuum_reports_actual_results() {
     // P-113：SCHEMA_VERSION 递增至 5（resources 快照补 status 字段的迁移补登记）
     // v6：游戏化激励层（game_pets + game_currency_ledger，Phase 1）
     // v7：practice_sets.plan_id 放宽为可空（随机/秘境出题，Phase 3）
-    assert_eq!(report["database"]["schemaVersion"], 7);
+    // v8：秘境闯关（game_dungeon_runs，Phase 3 切片 C）
+    assert_eq!(report["database"]["schemaVersion"], 8);
     assert_eq!(report["orphans"]["originals"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["scratch"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["plugins"].as_array().unwrap().len(), 2);

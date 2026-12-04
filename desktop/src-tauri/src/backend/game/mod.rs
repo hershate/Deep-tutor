@@ -7,7 +7,8 @@ use super::commands::emit;
 use super::error::{BackendError, Result};
 use super::learning::LearningState;
 use super::store::Store;
-use rusqlite::{params, Connection, TransactionBehavior};
+use crate::backend::practice::GenerateInput;
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Runtime};
@@ -55,7 +56,23 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             UNIQUE (source_type, ref_id)
         );
         CREATE INDEX IF NOT EXISTS game_ledger_kind
-            ON game_currency_ledger(kind, created_at);",
+            ON game_currency_ledger(kind, created_at);
+        CREATE TABLE IF NOT EXISTS game_dungeon_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            line TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            current_layer INTEGER NOT NULL DEFAULT 1,
+            total_layers INTEGER NOT NULL,
+            lives INTEGER NOT NULL,
+            layer_kind TEXT NOT NULL DEFAULT 'normal',
+            layer_set_id INTEGER,
+            reward_essence INTEGER NOT NULL DEFAULT 0,
+            reward_vitality INTEGER NOT NULL DEFAULT 0,
+            absolute_hit INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );",
     )?;
     Ok(())
 }
@@ -63,6 +80,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 pub fn clear_all(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM game_pets", [])?;
     conn.execute("DELETE FROM game_currency_ledger", [])?;
+    conn.execute("DELETE FROM game_dungeon_runs", [])?;
     Ok(())
 }
 
@@ -470,4 +488,401 @@ pub(crate) fn grant(
 pub(crate) fn focus_reward_vitality(actual_seconds: i64, already_today: i64, cap: i64) -> i64 {
     let earned = actual_seconds.div_euclid(1800);
     (cap - already_today).min(earned).max(0)
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DungeonRun {
+    pub id: i64,
+    pub line: String,
+    pub stage: String,
+    pub status: String,
+    pub current_layer: i64,
+    pub total_layers: i64,
+    pub lives: i64,
+    pub layer_kind: String,
+    pub layer_set_id: Option<i64>,
+    pub reward_essence: i64,
+    pub reward_vitality: i64,
+    pub absolute_hit: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DungeonState {
+    pub run: Option<DungeonRun>,
+}
+
+fn roll_u64() -> Result<u64> {
+    // CSPRNG 批次标识取 48 bit 做层类型掷签；秘境奖励按层固定公式，不依赖可复现种子
+    let token = crate::backend::random::token("")?;
+    let mut value = 0u64;
+    for (index, byte) in token.as_bytes().iter().take(8).enumerate() {
+        value |= (((*byte as u16) % 64) as u64) << (index * 6);
+    }
+    Ok(value)
+}
+
+fn roll_layer_kind(seed: u64, layer: i64) -> &'static str {
+    if layer == 1 {
+        return "normal";
+    }
+    let roll = (seed % 10_000) as f64 / 10_000.0;
+    let absolute = config::DUNGEON_ABSOLUTE_LAYER_CHANCE;
+    let punish = absolute + config::DUNGEON_PUNISH_LAYER_CHANCE;
+    let reward = punish + config::DUNGEON_REWARD_LAYER_CHANCE;
+    if roll < absolute {
+        "absolute"
+    } else if roll < punish {
+        "punish"
+    } else if roll < reward {
+        "reward"
+    } else {
+        "normal"
+    }
+}
+
+/// 层类型 → 随机出题难度档（提示词口径，登记表第八节）
+fn layer_difficulty(kind: &str) -> &'static str {
+    match kind {
+        "punish" | "absolute" => "comprehensive",
+        "reward" => "advanced",
+        _ => "adaptive",
+    }
+}
+
+fn dungeon_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DungeonRun> {
+    Ok(DungeonRun {
+        id: row.get(0)?,
+        line: row.get(1)?,
+        stage: row.get(2)?,
+        status: row.get(3)?,
+        current_layer: row.get(4)?,
+        total_layers: row.get(5)?,
+        lives: row.get(6)?,
+        layer_kind: row.get(7)?,
+        layer_set_id: row.get(8)?,
+        reward_essence: row.get(9)?,
+        reward_vitality: row.get(10)?,
+        absolute_hit: row.get::<_, i64>(11)? != 0,
+    })
+}
+
+const DUNGEON_RUN_COLUMNS: &str =
+    "id, line, stage, status, current_layer, total_layers, lives, layer_kind, layer_set_id, reward_essence, reward_vitality, absolute_hit";
+
+pub fn dungeon_state(state: &GameState) -> Result<DungeonState> {
+    let store = state.store()?;
+    let run = store
+        .conn
+        .query_row(
+            &format!(
+                "SELECT {DUNGEON_RUN_COLUMNS} FROM game_dungeon_runs ORDER BY id DESC LIMIT 1"
+            ),
+            [],
+            dungeon_row,
+        )
+        .optional()?;
+    Ok(DungeonState { run })
+}
+
+/// 开启秘境：同一时刻只允许一个进行中的秘境；首层固定普通层并同步生成
+/// 随机题组（5 题，宽限难度档）
+pub fn start_dungeon<R: Runtime>(
+    app: &AppHandle<R>,
+    practice: &crate::backend::practice::PracticeState,
+    state: &GameState,
+    line: &str,
+    stage: &str,
+) -> Result<DungeonState> {
+    if !config::ATTRIBUTE_LINES.contains(&line) {
+        return Err(BackendError::new(
+            "invalid_attribute_line",
+            "未知的宠物属性线",
+        ));
+    }
+    let store = state.store()?;
+    let active: bool = store.conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM game_dungeon_runs WHERE status = 'active')",
+        [],
+        |row| row.get(0),
+    )?;
+    if active {
+        return Err(BackendError::new(
+            "dungeon_active",
+            "已有进行中的秘境，请先完成或放弃",
+        ));
+    }
+    let now = timestamp(now()?)?;
+    let layer_kind = roll_layer_kind(roll_u64()?, 1);
+    // 原子性：先出题后建行——无可用供应商时 generate 报错，不残留孤儿秘境行
+    let detail = crate::backend::practice::generate(
+        app,
+        practice,
+        random_layer_input(line, stage, layer_kind),
+    )?;
+    store.conn.execute(
+        "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, layer_set_id, created_at, updated_at) VALUES (?1, ?2, 'active', 1, ?3, ?4, 'normal', ?5, ?6, ?6)",
+        params![
+            line,
+            stage,
+            config::DUNGEON_TOTAL_LAYERS,
+            config::DUNGEON_LIVES,
+            detail.set.id,
+            now
+        ],
+    )?;
+    let run_id = store.conn.last_insert_rowid();
+    let event = Store::event(
+        &store.conn,
+        "game.dungeon_started",
+        json!({ "runId": run_id, "line": line, "setId": detail.set.id }),
+    )?;
+    drop(store);
+    emit(app, &event);
+    dungeon_state(state)
+}
+
+fn random_layer_input(line: &str, stage: &str, kind: &str) -> GenerateInput {
+    GenerateInput {
+        plan_id: None,
+        stage_id: None,
+        node_id: None,
+        count: Some(config::DUNGEON_QUESTIONS_PER_LAYER),
+        difficulty: Some(layer_difficulty(kind).into()),
+        feedback_mode: Some("immediate".into()),
+        kinds: Some(vec![
+            "choice".into(),
+            "fill".into(),
+            "short".into(),
+            "essay".into(),
+        ]),
+        mode: Some("random".into()),
+        variant_of: None,
+        time_limit_minutes: None,
+        pass_score_percent: None,
+        subject_line: Some(line.to_owned()),
+        subject_stage: Some(stage.to_owned()),
+    }
+}
+
+/// 层结算：答错题数扣生命；生命归零秘境失败（已得奖励保留）；
+/// 通关到顶层外则秘境完成。逐层奖励即时入账；下一层题组由 ensure 命令生成
+pub fn settle_dungeon_layer<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    run_id: i64,
+) -> Result<DungeonState> {
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let run = tx
+        .query_row(
+            &format!(
+                "SELECT {DUNGEON_RUN_COLUMNS} FROM game_dungeon_runs WHERE id = ?1 AND status = 'active'"
+            ),
+            params![run_id],
+            dungeon_row,
+        )
+        .optional()?
+        .ok_or_else(|| BackendError::new("dungeon_not_active", "秘境不在进行中"))?;
+    let set_id = run
+        .layer_set_id
+        .ok_or_else(|| BackendError::new("dungeon_no_layer", "当前层尚未生成题组"))?;
+    let (set_status, _score, _max, _total): (String, f64, f64, i64) = tx.query_row(
+        "SELECT status, score, max_score, total_questions FROM practice_sets WHERE id = ?1",
+        params![set_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    if set_status != "completed" {
+        return Err(BackendError::new(
+            "dungeon_layer_incomplete",
+            "当前层题组尚未完成",
+        ));
+    }
+    let wrong: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM practice_answers WHERE set_id = ?1 AND status = 'done' AND correct = 0",
+        params![set_id],
+        |row| row.get(0),
+    )?;
+    let lives = (run.lives - wrong).max(0);
+    let essence = run.reward_essence
+        + config::DUNGEON_LAYER_ESSENCE_BASE
+        + config::DUNGEON_LAYER_ESSENCE_PER_LAYER * run.current_layer;
+    let mut vitality = run.reward_vitality
+        + config::DUNGEON_LAYER_VITALITY_BASE
+        + config::DUNGEON_LAYER_VITALITY_PER_LAYER * run.current_layer;
+    if run.layer_kind == "reward" {
+        vitality += config::DUNGEON_REWARD_LAYER_BONUS_VITALITY;
+    }
+    grant(
+        &tx,
+        "essence",
+        essence - run.reward_essence,
+        "dungeon_layer",
+        &format!("dungeon-{0}-layer-{1}-essence", run.id, run.current_layer),
+    )?;
+    grant(
+        &tx,
+        "vitality",
+        vitality - run.reward_vitality,
+        "dungeon_layer",
+        &format!("dungeon-{0}-layer-{1}-vitality", run.id, run.current_layer),
+    )?;
+    let next_layer = run.current_layer + 1;
+    let finished = next_layer > run.total_layers;
+    if lives <= 0 {
+        tx.execute(
+            "UPDATE game_dungeon_runs SET status = 'failed', lives = 0, layer_set_id = NULL, reward_essence = ?1, reward_vitality = ?2, updated_at = ?3 WHERE id = ?4",
+            params![essence, vitality, timestamp(now()?)?, run.id],
+        )?;
+        let event = Store::event(
+            &tx,
+            "game.dungeon_failed",
+            json!({ "runId": run.id, "layer": run.current_layer }),
+        )?;
+        tx.commit()?;
+        emit(app, &event);
+        return dungeon_state(state);
+    }
+    if finished {
+        tx.execute(
+            "UPDATE game_dungeon_runs SET status = 'completed', current_layer = ?1, layer_set_id = NULL, lives = ?2, reward_essence = ?3, reward_vitality = ?4, updated_at = ?5 WHERE id = ?6",
+            params![next_layer, lives, essence, vitality, timestamp(now()?)?, run.id],
+        )?;
+        let event = Store::event(
+            &tx,
+            "game.dungeon_completed",
+            json!({ "runId": run.id, "essence": essence, "vitality": vitality, "absoluteHit": run.absolute_hit }),
+        )?;
+        tx.commit()?;
+        emit(app, &event);
+        return dungeon_state(state);
+    }
+    let kind = roll_layer_kind(roll_u64()?, next_layer);
+    let absolute = i64::from(run.absolute_hit || kind == "absolute");
+    tx.execute(
+        "UPDATE game_dungeon_runs SET current_layer = ?1, lives = ?2, layer_kind = ?3, layer_set_id = NULL, reward_essence = ?4, reward_vitality = ?5, absolute_hit = ?6, updated_at = ?7 WHERE id = ?8",
+        params![next_layer, lives, kind, essence, vitality, absolute, timestamp(now()?)?, run.id],
+    )?;
+    let event = Store::event(
+        &tx,
+        "game.dungeon_settled",
+        json!({ "runId": run.id, "layer": run.current_layer, "wrong": wrong, "lives": lives, "nextKind": kind }),
+    )?;
+    tx.commit()?;
+    emit(app, &event);
+    dungeon_state(state)
+}
+
+/// 为进行中的秘境补齐当前层题组（layer_set_id 为空时生成并绑定）。
+/// 生成与奖励事务解耦：供应商缺失时报错可重试，不污染已入账奖励
+pub fn ensure_dungeon_layer<R: Runtime>(
+    app: &AppHandle<R>,
+    practice: &crate::backend::practice::PracticeState,
+    state: &GameState,
+    run_id: i64,
+) -> Result<DungeonState> {
+    let store = state.store()?;
+    let run = store
+        .conn
+        .query_row(
+            &format!(
+                "SELECT {DUNGEON_RUN_COLUMNS} FROM game_dungeon_runs WHERE id = ?1 AND status = 'active'"
+            ),
+            params![run_id],
+            dungeon_row,
+        )
+        .optional()?
+        .ok_or_else(|| BackendError::new("dungeon_not_active", "秘境不在进行中"))?;
+    if run.layer_set_id.is_some() {
+        return dungeon_state(state);
+    }
+    let detail = crate::backend::practice::generate(
+        app,
+        practice,
+        random_layer_input(&run.line, &run.stage, &run.layer_kind),
+    )?;
+    store.conn.execute(
+        "UPDATE game_dungeon_runs SET layer_set_id = ?1, updated_at = ?2 WHERE id = ?3",
+        params![detail.set.id, timestamp(now()?)?, run.id],
+    )?;
+    dungeon_state(state)
+}
+
+/// 复活：失败秘境消耗 50 能量恢复生命与进行状态；当前层题组由 ensure 生成
+pub fn revive_dungeon<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    run_id: i64,
+) -> Result<DungeonState> {
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let run = tx
+        .query_row(
+            &format!(
+                "SELECT {DUNGEON_RUN_COLUMNS} FROM game_dungeon_runs WHERE id = ?1 AND status = 'failed'"
+            ),
+            params![run_id],
+            dungeon_row,
+        )
+        .optional()?
+        .ok_or_else(|| BackendError::new("dungeon_not_failed", "秘境不在失败状态"))?;
+    let vitality: i64 = tx.query_row(
+        "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'vitality'",
+        [],
+        |row| row.get(0),
+    )?;
+    if vitality < config::DUNGEON_REVIVE_COST_VITALITY {
+        return Err(BackendError::new(
+            "insufficient_vitality",
+            "能量不足，无法复活",
+        ));
+    }
+    let now = now()?;
+    grant(
+        &tx,
+        "vitality",
+        -config::DUNGEON_REVIVE_COST_VITALITY,
+        "dungeon_revive",
+        &format!(
+            "dungeon-revive-{}-{}",
+            run.id,
+            now.unix_timestamp_nanos() / 1_000_000
+        ),
+    )?;
+    tx.execute(
+        "UPDATE game_dungeon_runs SET status = 'active', lives = ?1, updated_at = ?2 WHERE id = ?3",
+        params![config::DUNGEON_LIVES, timestamp(now)?, run.id],
+    )?;
+    let event = Store::event(&tx, "game.dungeon_revived", json!({ "runId": run.id }))?;
+    tx.commit()?;
+    emit(app, &event);
+    // 当前层题组由 ensure_dungeon_layer 生成（与奖励事务解耦）
+    dungeon_state(state)
+}
+
+pub fn abandon_dungeon<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    run_id: i64,
+) -> Result<DungeonState> {
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = tx.execute(
+        "UPDATE game_dungeon_runs SET status = 'abandoned', updated_at = ?1 WHERE id = ?2 AND status = 'active'",
+        params![timestamp(now()?)?, run_id],
+    )?;
+    if changed == 0 {
+        return Err(BackendError::new("dungeon_not_active", "秘境不在进行中"));
+    }
+    let event = Store::event(&tx, "game.dungeon_abandoned", json!({ "runId": run_id }))?;
+    tx.commit()?;
+    emit(app, &event);
+    dungeon_state(state)
 }

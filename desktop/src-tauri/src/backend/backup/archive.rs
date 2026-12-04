@@ -96,6 +96,7 @@ pub(crate) const TABLES: &[&str] = &[
     "notifications",
     "game_pets",
     "game_currency_ledger",
+    "game_dungeon_runs",
 ];
 
 pub(crate) const EXCLUDED_AUTH_TABLES: &[&str] = &["auth_sessions", "access_tokens", "share_index"];
