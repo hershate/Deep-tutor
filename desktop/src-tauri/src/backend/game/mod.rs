@@ -41,6 +41,8 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             cleanliness INTEGER NOT NULL DEFAULT 80,
             mood INTEGER NOT NULL DEFAULT 80,
             career TEXT,
+            appearance_json TEXT NOT NULL DEFAULT '{}',
+            carried_skills TEXT NOT NULL DEFAULT '[]',
             last_settled_at TEXT NOT NULL DEFAULT '',
             weakened_since TEXT,
             created_at TEXT NOT NULL,
@@ -97,6 +99,12 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             stars INTEGER NOT NULL,
             is_up INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS game_skills (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            line TEXT NOT NULL,
+            skill_id TEXT NOT NULL UNIQUE,
+            unlocked_at TEXT NOT NULL
         );",
     )?;
     Ok(())
@@ -486,6 +494,7 @@ pub fn level_up<R: Runtime>(
     if inserted == 0 || changed == 0 {
         return Err(BackendError::new("level_up_race", "升级并发冲突，请重试"));
     }
+    unlock_skills_for_level(&tx, line, level + 1)?;
     let event = Store::event(
         &tx,
         "game.pet_level_up",
@@ -642,6 +651,8 @@ pub fn start_dungeon<R: Runtime>(
         ));
     }
     let now = timestamp(now()?)?;
+    // 携带技能的秘境生命加成计入初始生命
+    let lives = config::DUNGEON_LIVES + carry_effects(&store.conn, line)?.dungeon_life_bonus;
     let layer_kind = roll_layer_kind(roll_u64()?, 1);
     // 原子性：先出题后建行——无可用供应商时 generate 报错，不残留孤儿秘境行
     let detail = crate::backend::practice::generate(
@@ -655,7 +666,7 @@ pub fn start_dungeon<R: Runtime>(
             line,
             stage,
             config::DUNGEON_TOTAL_LAYERS,
-            config::DUNGEON_LIVES,
+            lives,
             detail.set.id,
             now
         ],
@@ -852,10 +863,22 @@ pub fn revive_dungeon<R: Runtime>(
     state: &GameState,
     run_id: i64,
 ) -> Result<DungeonState> {
-    let mut store = state.store()?;
-    let tx = store
+    let store = state.store()?;
+    // 折扣在开事务前结算：先取失败秘境的领域，再读携带技能聚合
+    let run_line: String = store
         .conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        .query_row(
+            "SELECT line FROM game_dungeon_runs WHERE id = ?1",
+            params![run_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| BackendError::new("dungeon_not_failed", "秘境不在失败状态"))?;
+    let discount = carry_effects(&store.conn, &run_line)?
+        .revive_discount_pct
+        .min(50);
+    let revive_cost = config::DUNGEON_REVIVE_COST_VITALITY * (100 - discount) / 100;
+    let tx = store.conn.unchecked_transaction()?;
     let run = tx
         .query_row(
             &format!(
@@ -871,7 +894,8 @@ pub fn revive_dungeon<R: Runtime>(
         [],
         |row| row.get(0),
     )?;
-    if vitality < config::DUNGEON_REVIVE_COST_VITALITY {
+    let revive_cost = config::DUNGEON_REVIVE_COST_VITALITY * (100 - discount) / 100;
+    if vitality < revive_cost {
         return Err(BackendError::new(
             "insufficient_vitality",
             "能量不足，无法复活",
@@ -881,7 +905,7 @@ pub fn revive_dungeon<R: Runtime>(
     grant(
         &tx,
         "vitality",
-        -config::DUNGEON_REVIVE_COST_VITALITY,
+        -revive_cost,
         "dungeon_revive",
         &format!(
             "dungeon-revive-{}-{}",
@@ -982,11 +1006,7 @@ fn roll_stars(counters: &mut GachaCounters, rng_five: f64, rng_four: f64) -> i64
 
 /// UP 判定（纯函数）：大保底必中 UP；歪则下一次必中。5★ 限定池歪时
 /// 命定值 +1，满 2 后下一次 5★ 强制 UP（神铸定轨）。返回 (道具, 是否 UP)
-fn pick_item(
-    stars: i64,
-    counters: &mut GachaCounters,
-    rng_up: f64,
-) -> (&'static str, bool) {
+fn pick_item(stars: i64, counters: &mut GachaCounters, rng_up: f64) -> (&'static str, bool) {
     if stars == 5 {
         if counters.guaranteed_up || counters.fate_point >= 2 {
             counters.guaranteed_up = false;
@@ -1059,7 +1079,9 @@ fn catalog_name(item_id: &str) -> String {
 }
 
 fn catalog_stars(item_id: &str) -> i64 {
-    config::equipment_by_id(item_id).map(|item| item.stars).unwrap_or(1)
+    config::equipment_by_id(item_id)
+        .map(|item| item.stars)
+        .unwrap_or(1)
 }
 
 fn insert_inventory(conn: &Connection, item_id: &str, acquired_via: &str) -> Result<()> {
@@ -1132,7 +1154,10 @@ pub fn get_shop(state: &GameState) -> Result<ShopView> {
             cost: *cost,
         })
         .collect();
-    Ok(ShopView { balance_vitality, entries })
+    Ok(ShopView {
+        balance_vitality,
+        entries,
+    })
 }
 
 /// 商店直购制式装备：能量扣费（按时间戳幂等键）+ 库存入账
@@ -1156,7 +1181,10 @@ pub fn buy_equipment<R: Runtime>(
         |row| row.get(0),
     )?;
     if vitality < cost {
-        return Err(BackendError::new("insufficient_vitality", "能量不足，无法购买"));
+        return Err(BackendError::new(
+            "insufficient_vitality",
+            "能量不足，无法购买",
+        ));
     }
     let now = now()?;
     grant(
@@ -1167,7 +1195,11 @@ pub fn buy_equipment<R: Runtime>(
         &format!("shop-{item_id}-{}", now.unix_timestamp_nanos() / 1_000_000),
     )?;
     insert_inventory(&tx, item_id, "shop")?;
-    let event = Store::event(&tx, "game.item_bought", json!({ "itemId": item_id, "cost": cost }))?;
+    let event = Store::event(
+        &tx,
+        "game.item_bought",
+        json!({ "itemId": item_id, "cost": cost }),
+    )?;
     tx.commit()?;
     emit(app, &event);
     list_inventory(state)
@@ -1250,7 +1282,10 @@ pub fn gacha_pull<R: Runtime>(
         |row| row.get(0),
     )?;
     if vitality < cost {
-        return Err(BackendError::new("insufficient_vitality", "能量不足，无法祈愿"));
+        return Err(BackendError::new(
+            "insufficient_vitality",
+            "能量不足，无法祈愿",
+        ));
     }
     let (mut five_pity, mut four_pity, mut guaranteed_up, mut fate_point, mut user_seed, total_pulls): (
         i64,
@@ -1330,4 +1365,295 @@ pub fn gacha_pull<R: Runtime>(
     tx.commit()?;
     emit(app, &event);
     list_gacha_history(state)
+}
+
+/// 携带技能聚合效果（同类相加）：供秘境/判分奖励等接入点读取
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SkillAggregates {
+    pub objective_vitality_bonus_pct: i64,
+    pub subjective_vitality_bonus_pct: i64,
+    pub checkin_vitality_bonus: i64,
+    pub dungeon_life_bonus: i64,
+    pub revive_discount_pct: i64,
+    pub delay_bonus_hours: i64,
+}
+
+/// 读取某领域宠物当前携带技能的聚合效果
+pub(crate) fn carry_effects(conn: &Connection, line: &str) -> Result<SkillAggregates> {
+    let mut aggregates = SkillAggregates::default();
+    // 宠物行可能尚未播种（图鉴惰性播种前）：缺行按空携带处理
+    let carried: String = conn
+        .query_row(
+            "SELECT carried_skills FROM game_pets WHERE line = ?1",
+            params![line],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "[]".into());
+    let ids: Vec<String> = serde_json::from_str(&carried).unwrap_or_default();
+    for skill_id in ids {
+        if let Some(def) = config::SKILL_CATALOG
+            .iter()
+            .find(|def| def.id == skill_id && def.line == line)
+        {
+            match def.effect {
+                config::SkillEffect::ObjectiveVitalityBonusPct(value) => {
+                    aggregates.objective_vitality_bonus_pct += value;
+                }
+                config::SkillEffect::SubjectiveVitalityBonusPct(value) => {
+                    aggregates.subjective_vitality_bonus_pct += value;
+                }
+                config::SkillEffect::CheckinVitalityBonus(value) => {
+                    aggregates.checkin_vitality_bonus += value;
+                }
+                config::SkillEffect::DungeonLifeBonus(value) => {
+                    aggregates.dungeon_life_bonus += value;
+                }
+                config::SkillEffect::ReviveDiscountPct(value) => {
+                    aggregates.revive_discount_pct += value;
+                }
+                config::SkillEffect::DelayBonusHours(value) => {
+                    aggregates.delay_bonus_hours += value;
+                }
+            }
+        }
+    }
+    Ok(aggregates)
+}
+
+/// 等级提升后的技能解锁：把目录中已达标且未解锁的技能写入 game_skills
+fn unlock_skills_for_level(conn: &Connection, line: &str, level: i64) -> Result<()> {
+    let now = timestamp(now()?)?;
+    for def in config::SKILL_CATALOG
+        .iter()
+        .filter(|def| def.line == line && def.unlock_level <= level)
+    {
+        conn.execute(
+            "INSERT OR IGNORE INTO game_skills (line, skill_id, unlocked_at) VALUES (?1, ?2, ?3)",
+            params![line, def.id, now],
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PetSkill {
+    pub id: String,
+    pub name: String,
+    pub unlock_level: i64,
+    pub unlocked: bool,
+    pub carried: bool,
+}
+
+pub fn list_pet_skills(state: &GameState, line: &str) -> Result<Vec<PetSkill>> {
+    let store = state.store()?;
+    let carried: String = store
+        .conn
+        .query_row(
+            "SELECT carried_skills FROM game_pets WHERE line = ?1",
+            params![line],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "[]".into());
+    let carried_ids: Vec<String> = serde_json::from_str(&carried).unwrap_or_default();
+    let mut skills = Vec::new();
+    for def in config::SKILL_CATALOG.iter().filter(|def| def.line == line) {
+        let unlocked: bool = store.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_skills WHERE skill_id = ?1)",
+            params![def.id],
+            |row| row.get(0),
+        )?;
+        skills.push(PetSkill {
+            id: def.id.to_owned(),
+            name: def.name.to_owned(),
+            unlock_level: def.unlock_level,
+            unlocked,
+            carried: carried_ids.iter().any(|id| id == def.id),
+        });
+    }
+    Ok(skills)
+}
+
+pub fn set_carried_skills<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    line: &str,
+    ids: &[String],
+) -> Result<Vec<PetSkill>> {
+    if !config::ATTRIBUTE_LINES.contains(&line) {
+        return Err(BackendError::new(
+            "invalid_attribute_line",
+            "未知的宠物属性线",
+        ));
+    }
+    if ids.len() > config::CARRIED_SKILL_LIMIT {
+        return Err(BackendError::new(
+            "skill_carry_limit_reached",
+            "最多携带 4 个技能",
+        ));
+    }
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for skill_id in ids {
+        let known = config::SKILL_CATALOG
+            .iter()
+            .any(|def| def.id == skill_id.as_str() && def.line == line);
+        let unlocked: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_skills WHERE skill_id = ?1)",
+            params![skill_id],
+            |row| row.get(0),
+        )?;
+        if !known || !unlocked {
+            return Err(BackendError::new("invalid_skill", "技能不存在或尚未解锁"));
+        }
+    }
+    let payload = serde_json::to_string(ids)?;
+    tx.execute(
+        "UPDATE game_pets SET carried_skills = ?1, updated_at = ?2 WHERE line = ?3",
+        params![payload, timestamp(now()?)?, line],
+    )?;
+    let event = Store::event(&tx, "game.skills_carried", json!({ "line": line }))?;
+    tx.commit()?;
+    emit(app, &event);
+    list_pet_skills(state, line)
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct CareerEntry {
+    pub id: String,
+    pub name: String,
+    pub trait_slots: Vec<String>,
+    pub source_lines: Vec<String>,
+}
+
+pub fn list_careers(state: &GameState) -> Result<Vec<CareerEntry>> {
+    let _store = state.store()?;
+    Ok(config::CAREER_CATALOG
+        .iter()
+        .map(|career| CareerEntry {
+            id: career.id.to_owned(),
+            name: career.name.to_owned(),
+            trait_slots: career
+                .trait_slots
+                .iter()
+                .map(|slot| slot.to_string())
+                .collect(),
+            source_lines: career
+                .source_lines
+                .iter()
+                .map(|line| line.to_string())
+                .collect(),
+        })
+        .collect())
+}
+
+/// 转职：满 60 级的宠物晋升为门类职业线；每次转职以种子确定性参数
+/// 生成基础形象（appearance_json），固定特征槽位来自门类目录
+pub fn promote_career<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    line: &str,
+    career_id: &str,
+) -> Result<GameOverview> {
+    let career = config::career_by_id(career_id)
+        .ok_or_else(|| BackendError::new("unknown_career", "未知的门类职业线"))?;
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let level: i64 = tx.query_row(
+        "SELECT level FROM game_pets WHERE line = ?1",
+        params![line],
+        |row| row.get(0),
+    )?;
+    if level < config::PROMOTE_MIN_LEVEL {
+        return Err(BackendError::new(
+            "level_below_promotion",
+            "宠物等级未满 60 级，无法转职",
+        ));
+    }
+    // 基础形象：种子确定性参数（表现层由资产渲染；捏脸自由参数随后可改）
+    let seed = roll_u64()?;
+    let hair_colors = ["black", "silver", "gold"];
+    let eye_styles = ["calm", "sharp", "gentle", "starlit"];
+    let outfit_tones = ["pine", "paper", "ink", "dawn"];
+    let appearance = json!({
+        "career": career.id,
+        "baseSeed": format!("{seed:016x}"),
+        "hairColor": hair_colors[(seed % 3) as usize],
+        "eyeStyle": eye_styles[(seed / 3 % 4) as usize],
+        "outfitTone": outfit_tones[(seed / 7 % 4) as usize],
+        "stance": "scholar",
+    });
+    tx.execute(
+        "UPDATE game_pets SET career = ?1, appearance_json = ?2, updated_at = ?3 WHERE line = ?4",
+        params![career.id, appearance.to_string(), timestamp(now()?)?, line],
+    )?;
+    let event = Store::event(
+        &tx,
+        "game.career_promoted",
+        json!({ "line": line, "career": career.id, "level": level }),
+    )?;
+    tx.commit()?;
+    emit(app, &event);
+    overview(state)
+}
+
+/// 捏脸：仅允许白名单自由参数（键与取值域校验），固定特征槽位不可改
+pub fn set_appearance<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    line: &str,
+    appearance: serde_json::Value,
+) -> Result<GameOverview> {
+    let obj = appearance
+        .as_object()
+        .ok_or_else(|| BackendError::new("invalid_appearance", "捏脸参数必须是对象"))?;
+    for (key, value) in obj {
+        let allowed = config::APPEARANCE_KEYS
+            .iter()
+            .find(|(name, _)| name == key)
+            .ok_or_else(|| BackendError::new("invalid_appearance_key", "捏脸参数键不在白名单内"))?;
+        let value = value.as_str().ok_or_else(|| {
+            BackendError::new("invalid_appearance_value", "捏脸参数值必须是字符串")
+        })?;
+        if !allowed.1.contains(&value) {
+            return Err(BackendError::new(
+                "invalid_appearance_value",
+                "捏脸参数取值不在允许范围内",
+            ));
+        }
+    }
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // 缺行（播种前）按空形象处理
+    let current: String = tx
+        .query_row(
+            "SELECT appearance_json FROM game_pets WHERE line = ?1",
+            params![line],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "{}".into());
+    let mut merged: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&current).unwrap_or_default();
+    for (key, value) in obj {
+        merged.insert(key.clone(), value.clone());
+    }
+    // 空行更新不生效：播种后参数才会持久化（首启即播种，正常路径不触此分支）
+    tx.execute(
+        "UPDATE game_pets SET appearance_json = ?1, updated_at = ?2 WHERE line = ?3",
+        params![serde_json::to_string(&merged)?, timestamp(now()?)?, line],
+    )?;
+    let event = Store::event(&tx, "game.appearance_changed", json!({ "line": line }))?;
+    tx.commit()?;
+    emit(app, &event);
+    overview(state)
 }

@@ -525,20 +525,30 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
             "主观评分已取消，未写入模型评分",
         ));
     }
-    // 激励层：主观评分完成发能量，论述/作文高于简答
+    // 激励层：主观评分完成发能量，论述/作文高于简答；携带技能按主宠线加成
     let question_kind: String = tx.query_row(
         "SELECT kind FROM practice_questions WHERE id = ?1",
         params![task.question_id],
         |row| row.get(0),
     )?;
+    let active_line: Option<String> = tx
+        .query_row("SELECT line FROM game_pets WHERE active = 1", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let bonus_pct = match active_line.as_deref() {
+        Some(line) => crate::backend::game::carry_effects(&tx, line)?.subjective_vitality_bonus_pct,
+        None => 0,
+    };
+    let base = if question_kind == "essay" {
+        crate::backend::game::config::GRANT_SUBJECTIVE_ESSAY_VITALITY
+    } else {
+        crate::backend::game::config::GRANT_SUBJECTIVE_SHORT_VITALITY
+    };
     crate::backend::game::grant(
         &tx,
         "vitality",
-        if question_kind == "essay" {
-            crate::backend::game::config::GRANT_SUBJECTIVE_ESSAY_VITALITY
-        } else {
-            crate::backend::game::config::GRANT_SUBJECTIVE_SHORT_VITALITY
-        },
+        base * (100 + bonus_pct) / 100,
         "subjective_graded",
         &format!("subjective-answer-{}", task.answer_id),
     )?;

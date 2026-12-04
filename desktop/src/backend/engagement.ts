@@ -8,7 +8,7 @@ export const quickPages: SearchResult[] = [
   ['today', '今日'], ['generator', 'AI 方案生成'], ['plan', '学习计划'], ['study', '学习空间'],
   ['map', '知识地图'], ['agent', 'Agent 助手'], ['practice', '练习测评'], ['review', '记忆复习'], ['dungeon', '秘境闯关'],
   ['library', '笔记与 Wiki'], ['projects', '项目作品'], ['reports', '学习报告'], ['community', '学习社区'],
-  ['providers', '模型供应商'], ['integrations', '插件与事件'], ['gacha', '祈愿与商店'], ['settings', '设置与偏好'],
+  ['providers', '模型供应商'], ['integrations', '插件与事件'], ['gacha', '祈愿与商店'], ['nursery', '养成所'], ['settings', '设置与偏好'],
 ].map(([page, title]) => ({ kind: 'page', id: page, title, subtitle: '功能页面', page: page as PageId, planId: null, stageId: null }))
 
 export type SearchResult = {

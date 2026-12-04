@@ -1,0 +1,131 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CircleAlert, LoaderCircle, RefreshCw } from '../components/icons'
+import { Badge, Button, EmptyState, SectionHeader } from '../components/UI'
+import { backendErrorMessage, reportBackendError } from '../backend/client'
+import type { QuestionSubject } from '../backend/practice'
+import {
+  gameBackend,
+  nurseryBackend,
+  type CareerEntry,
+  type GameOverview,
+  type PetSkill,
+} from '../backend/game'
+
+/** 养成所：九只宠物的技能携带、门类转职与捏脸参数。 */
+const petLineNames: Record<string, string> = {
+  chinese: '语文', math: '数学', english: '英语', physics: '物理', chemistry: '化学',
+  biology: '生物', politics: '政治', history: '历史', geography: '地理',
+}
+const appearanceOptions: Record<string, string[]> = {
+  hairColor: ['black', 'silver', 'gold', 'azure', 'crimson'],
+  eyeStyle: ['calm', 'sharp', 'gentle', 'starlit'],
+  outfitTone: ['pine', 'paper', 'ink', 'dawn'],
+  stance: ['scholar', 'guardian', 'wanderer'],
+}
+
+export default function Nursery({ notify }: { notify: (message: string) => void }) {
+  const [overview, setOverview] = useState<GameOverview | null>(null)
+  const [careers, setCareers] = useState<CareerEntry[] | null>(null)
+  const [selectedLine, setSelectedLine] = useState<QuestionSubject>('chinese')
+  const [skills, setSkills] = useState<PetSkill[] | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [busy, setBusy] = useState('')
+  const disposed = useRef(false)
+
+  const loadOverview = useCallback(async () => {
+    const next = await gameBackend.overview()
+    if (!disposed.current) setOverview(next)
+  }, [])
+
+  const loadSkills = useCallback(async (line: QuestionSubject) => {
+    const next = await nurseryBackend.listPetSkills(line)
+    if (!disposed.current) setSkills(next)
+  }, [])
+
+  const loadCareers = useCallback(async () => {
+    const next = await nurseryBackend.listCareers()
+    if (!disposed.current) setCareers(next)
+  }, [])
+
+  useEffect(() => {
+    Promise.all([loadOverview(), loadCareers(), loadSkills('chinese')])
+      .catch(error => { if (!disposed.current) { setLoadError(backendErrorMessage(error)); reportBackendError(error) } })
+    return () => { disposed.current = true }
+  }, [loadOverview, loadCareers, loadSkills])
+
+  const selectLine = (line: QuestionSubject) => {
+    setSelectedLine(line)
+    setSkills(null)
+    void loadSkills(line).catch(reportBackendError)
+  }
+
+  const toggleSkill = (skill: PetSkill) => {
+    if (!skills || busy) return
+    const carried = skills.filter(item => item.carried).map(item => item.id)
+    const nextIds = skill.carried
+      ? carried.filter(id => id !== skill.id)
+      : [...carried, skill.id]
+    setBusy(skill.id)
+    void nurseryBackend
+      .setCarriedSkills(selectedLine, nextIds)
+      .then(next => { setSkills(next); notify('技能携带已更新') })
+      .catch(error => reportBackendError(error, 'write'))
+      .finally(() => setBusy(''))
+  }
+
+  const promote = (careerId: string) => {
+    if (busy) return
+    setBusy(careerId)
+    void nurseryBackend
+      .promoteCareer(selectedLine, careerId)
+      .then(next => { setOverview(next); notify('转职完成，基础形象已生成') })
+      .catch(error => reportBackendError(error, 'write'))
+      .finally(() => setBusy(''))
+  }
+
+  const setAppearance = (key: string, value: string) => {
+    if (busy) return
+    setBusy(key)
+    void nurseryBackend
+      .setAppearance(selectedLine, { [key]: value })
+      .then(() => { notify('捏脸参数已保存'); return loadOverview() })
+      .catch(error => reportBackendError(error, 'write'))
+      .finally(() => setBusy(''))
+  }
+
+  const pet = overview?.pets.find(item => item.line === selectedLine) ?? null
+
+  return <div className="page nursery-page">
+    <div className="page-heading"><div><h1><RefreshCw size={22} /> 养成所</h1><p>九大领域的伙伴在此修炼：携带技能、晋升门类、雕琢形象。效果只作用于游戏世界，不影响判分。</p></div><Button variant="ghost" onClick={() => { void loadOverview().catch(reportBackendError); void loadSkills(selectedLine).catch(reportBackendError) }}><RefreshCw size={15} />刷新</Button></div>
+    {loadError && <div className="form-error" role="alert"><CircleAlert size={16} />{loadError}</div>}
+    {!overview && !loadError && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取养成数据…</div>}
+    {overview && <>
+      <section className="surface">
+        <SectionHeader title="伙伴一览" description="点击切换正在管理的伙伴；各宠物独立成长。" />
+        <div className="pet-actions">{overview.pets.map(item => <Button key={item.line} variant={item.line === selectedLine ? 'primary' : 'ghost'} size="sm" onClick={() => selectLine(item.line as QuestionSubject)}>{petLineNames[item.line] ?? item.line} · Lv.{item.level}{item.career ? ' · 已转职' : ''}{item.weakenedSince ? ' · 虚弱' : ''}</Button>)}</div>
+      </section>
+      {pet && <section className="surface">
+        <SectionHeader title={`${petLineNames[selectedLine] ?? selectedLine}伙伴状态`} description={pet.career ? `已转职：${pet.career}` : '预大学形态；满 60 级可在下方转职'} action={<Badge tone={pet.weakenedSince ? 'red' : 'green'}>{pet.weakenedSince ? '虚弱' : '健康'}</Badge>} />
+        <div className="pet-stats"><span>饱食 {pet.hunger}</span><span>清洁 {pet.cleanliness}</span><span>心情 {pet.mood}</span></div>
+      </section>}
+      <section className="surface">
+        <SectionHeader title="技能携带" description={`解锁后可携带；最多 4 个。携带技能的效果只作用于游戏经济与秘境辅助。`} />
+        {skills?.length ? <div className="pet-actions">{skills.map(skill => <Button key={skill.id} variant={skill.carried ? 'primary' : skill.unlocked ? 'secondary' : 'ghost'} size="sm" disabled={busy !== '' || !skill.unlocked} onClick={() => toggleSkill(skill)}>{skill.name}（Lv.{skill.unlockLevel} 解锁{skill.carried ? ' · 携带中' : skill.unlocked ? '' : ' · 未解锁'}）</Button>)}</div> : <p className="form-help">正在读取技能…</p>}
+      </section>
+      <section className="surface">
+        <SectionHeader title="门类转职" description="满 60 级后晋升为大学门类职业线；每次转职生成新的基础形象。" />
+        {careers?.length ? <div className="pet-actions">{careers.map(career => {
+          const active = pet?.career === career.id
+          return <Button key={career.id} variant={active ? 'primary' : 'secondary'} size="sm" disabled={busy !== '' || !pet || (pet.level ?? 0) < 60} title={career.traitSlots.join('、')} onClick={() => promote(career.id)}>{career.name}{active ? ' · 当前' : ''}</Button>
+        })}</div> : <p className="form-help">正在读取门类目录…</p>}
+        {pet && pet.level < 60 && <p className="form-help">转职门槛：本伙伴等级满 60（当前 Lv.{pet.level}）。</p>}
+      </section>
+      <section className="surface">
+        <SectionHeader title="捏脸参数" description="自由参数（白名单内）；门类固定特征槽位不受影响。" />
+        <div className="form-stack">{Object.entries(appearanceOptions).map(([key, values]) => <div className="pet-actions" key={key}><span className="form-help">{key}</span>{values.map(value => <Button key={value} variant="ghost" size="sm" disabled={busy !== ''} onClick={() => setAppearance(key, value)}>{value}</Button>)}</div>)}</div>
+      </section>
+    </>}
+    {!overview && <Button variant="ghost" onClick={() => { void loadOverview().catch(reportBackendError) }}><RefreshCw size={15} />重试</Button>}
+    {overview && !careers && !loadError && <EmptyState title="门类目录尚未读取" description="下拉刷新后重试。" />}
+  </div>
+}

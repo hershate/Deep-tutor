@@ -90,15 +90,51 @@ pub struct EquipmentItem {
 }
 
 pub const EQUIPMENT_CATALOG: &[EquipmentItem] = &[
-    EquipmentItem { id: "eq-3-standard", name: "制式·学徒徽记", stars: 3 },
-    EquipmentItem { id: "eq-2-standard", name: "制式·修行腕带", stars: 2 },
-    EquipmentItem { id: "eq-1-standard", name: "制式·初心绳结", stars: 1 },
-    EquipmentItem { id: "eq-5-up", name: "器·观星杖", stars: 5 },
-    EquipmentItem { id: "eq-5-plain", name: "器·龙脊枪", stars: 5 },
-    EquipmentItem { id: "eq-4-up", name: "器·四叶灯", stars: 4 },
-    EquipmentItem { id: "eq-4-a", name: "器·夜航盘", stars: 4 },
-    EquipmentItem { id: "eq-4-b", name: "器·织星带", stars: 4 },
-    EquipmentItem { id: "eq-absolute", name: "绝·星陨核", stars: 5 },
+    EquipmentItem {
+        id: "eq-3-standard",
+        name: "制式·学徒徽记",
+        stars: 3,
+    },
+    EquipmentItem {
+        id: "eq-2-standard",
+        name: "制式·修行腕带",
+        stars: 2,
+    },
+    EquipmentItem {
+        id: "eq-1-standard",
+        name: "制式·初心绳结",
+        stars: 1,
+    },
+    EquipmentItem {
+        id: "eq-5-up",
+        name: "器·观星杖",
+        stars: 5,
+    },
+    EquipmentItem {
+        id: "eq-5-plain",
+        name: "器·龙脊枪",
+        stars: 5,
+    },
+    EquipmentItem {
+        id: "eq-4-up",
+        name: "器·四叶灯",
+        stars: 4,
+    },
+    EquipmentItem {
+        id: "eq-4-a",
+        name: "器·夜航盘",
+        stars: 4,
+    },
+    EquipmentItem {
+        id: "eq-4-b",
+        name: "器·织星带",
+        stars: 4,
+    },
+    EquipmentItem {
+        id: "eq-absolute",
+        name: "绝·星陨核",
+        stars: 5,
+    },
 ];
 
 pub fn equipment_by_id(id: &str) -> Option<&'static EquipmentItem> {
@@ -114,3 +150,399 @@ pub const GACHA_FIVE_POOL: &[&str] = &["eq-5-up", "eq-5-plain"];
 pub const GACHA_FOUR_POOL: &[&str] = &["eq-4-up", "eq-4-a", "eq-4-b"];
 pub const GACHA_FIVE_UP: &str = "eq-5-up";
 pub const GACHA_FOUR_UP: &str = "eq-4-up";
+
+/// 技能效果类型（只作用于游戏经济与秘境辅助，不作用于判分）
+pub enum SkillEffect {
+    /// 客观题组完成能量 +X%
+    ObjectiveVitalityBonusPct(i64),
+    /// 主观题评分完成能量 +X%
+    SubjectiveVitalityBonusPct(i64),
+    /// 打卡能量额外 +X
+    CheckinVitalityBonus(i64),
+    /// 秘境生命上限 +X
+    DungeonLifeBonus(i64),
+    /// 复活费用 -X%
+    ReviveDiscountPct(i64),
+    /// 延缓道具持续 +X 小时（道具系统后续接入）
+    DelayBonusHours(i64),
+}
+
+pub struct SkillDef {
+    pub id: &'static str,
+    pub line: &'static str,
+    pub name: &'static str,
+    pub unlock_level: i64,
+    pub effect: SkillEffect,
+}
+
+/// 固定技能表（登记表第六节，预大学段；等级节点解锁）
+pub const SKILL_CATALOG: &[SkillDef] = &[
+    SkillDef {
+        id: "sk-cn-miaobi",
+        line: "chinese",
+        name: "妙笔",
+        unlock_level: 5,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "sk-cn-wenxin",
+        line: "chinese",
+        name: "文心",
+        unlock_level: 15,
+        effect: SkillEffect::CheckinVitalityBonus(2),
+    },
+    SkillDef {
+        id: "sk-cn-jinnang",
+        line: "chinese",
+        name: "锦囊",
+        unlock_level: 30,
+        effect: SkillEffect::DungeonLifeBonus(0),
+    },
+    SkillDef {
+        id: "sk-cn-haoran",
+        line: "chinese",
+        name: "浩然之气",
+        unlock_level: 60,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "sk-math-susuan",
+        line: "math",
+        name: "速算",
+        unlock_level: 5,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "sk-math-yunyan",
+        line: "math",
+        name: "推演",
+        unlock_level: 15,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(5),
+    },
+    SkillDef {
+        id: "sk-math-yunchou",
+        line: "math",
+        name: "运筹",
+        unlock_level: 45,
+        effect: SkillEffect::ReviveDiscountPct(10),
+    },
+    SkillDef {
+        id: "sk-math-dayan",
+        line: "math",
+        name: "大衍",
+        unlock_level: 60,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "sk-en-yuqiao",
+        line: "english",
+        name: "语桥",
+        unlock_level: 5,
+        effect: SkillEffect::CheckinVitalityBonus(2),
+    },
+    SkillDef {
+        id: "sk-en-yuanhang",
+        line: "english",
+        name: "远航",
+        unlock_level: 15,
+        effect: SkillEffect::CheckinVitalityBonus(3),
+    },
+    SkillDef {
+        id: "sk-en-bolan",
+        line: "english",
+        name: "博览",
+        unlock_level: 45,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(20),
+    },
+    SkillDef {
+        id: "sk-en-shijie",
+        line: "english",
+        name: "世界之窗",
+        unlock_level: 60,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "sk-phy-guanxing",
+        line: "physics",
+        name: "惯性",
+        unlock_level: 5,
+        effect: SkillEffect::CheckinVitalityBonus(2),
+    },
+    SkillDef {
+        id: "sk-phy-shouheng",
+        line: "physics",
+        name: "守恒",
+        unlock_level: 15,
+        effect: SkillEffect::ReviveDiscountPct(10),
+    },
+    SkillDef {
+        id: "sk-phy-ganggan",
+        line: "physics",
+        name: "杠杆",
+        unlock_level: 30,
+        effect: SkillEffect::ReviveDiscountPct(30),
+    },
+    SkillDef {
+        id: "sk-phy-changyu",
+        line: "physics",
+        name: "场域",
+        unlock_level: 60,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "sk-che-cuihua",
+        line: "chemistry",
+        name: "催化",
+        unlock_level: 5,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "sk-che-huanchong",
+        line: "chemistry",
+        name: "缓冲",
+        unlock_level: 15,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "sk-che-wending",
+        line: "chemistry",
+        name: "稳定态",
+        unlock_level: 60,
+        effect: SkillEffect::DelayBonusHours(12),
+    },
+    SkillDef {
+        id: "sk-bio-guanghe",
+        line: "biology",
+        name: "光合",
+        unlock_level: 5,
+        effect: SkillEffect::CheckinVitalityBonus(2),
+    },
+    SkillDef {
+        id: "sk-bio-gongsheng",
+        line: "biology",
+        name: "共生",
+        unlock_level: 15,
+        effect: SkillEffect::CheckinVitalityBonus(3),
+    },
+    SkillDef {
+        id: "sk-bio-shengtaiwei",
+        line: "biology",
+        name: "生态位",
+        unlock_level: 60,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "sk-pol-mingli",
+        line: "politics",
+        name: "明理",
+        unlock_level: 5,
+        effect: SkillEffect::CheckinVitalityBonus(2),
+    },
+    SkillDef {
+        id: "sk-pol-gongxin",
+        line: "politics",
+        name: "公信",
+        unlock_level: 30,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(15),
+    },
+    SkillDef {
+        id: "sk-pol-xietong",
+        line: "politics",
+        name: "协同",
+        unlock_level: 45,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+    SkillDef {
+        id: "sk-pol-daju",
+        line: "politics",
+        name: "大局观",
+        unlock_level: 60,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "sk-his-jianwang",
+        line: "history",
+        name: "鉴往",
+        unlock_level: 5,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "sk-his-biannian",
+        line: "history",
+        name: "编年",
+        unlock_level: 15,
+        effect: SkillEffect::CheckinVitalityBonus(3),
+    },
+    SkillDef {
+        id: "sk-his-tongbian",
+        line: "history",
+        name: "通变",
+        unlock_level: 45,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(20),
+    },
+    SkillDef {
+        id: "sk-his-yijing",
+        line: "history",
+        name: "以史为镜",
+        unlock_level: 60,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "sk-geo-guanlan",
+        line: "geography",
+        name: "观澜",
+        unlock_level: 5,
+        effect: SkillEffect::CheckinVitalityBonus(2),
+    },
+    SkillDef {
+        id: "sk-geo-jifeng",
+        line: "geography",
+        name: "季风",
+        unlock_level: 15,
+        effect: SkillEffect::CheckinVitalityBonus(3),
+    },
+    SkillDef {
+        id: "sk-geo-luopan",
+        line: "geography",
+        name: "罗盘",
+        unlock_level: 30,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(15),
+    },
+    SkillDef {
+        id: "sk-geo-shanchuan",
+        line: "geography",
+        name: "山川表里",
+        unlock_level: 60,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+];
+
+/// 携带技能上限
+pub const CARRIED_SKILL_LIMIT: usize = 4;
+
+/// 大学 13 门类职业线（登记表第二节；出题范围字段供后续秘境扩展）
+pub struct CareerDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub trait_slots: &'static [&'static str],
+    pub source_lines: &'static [&'static str],
+}
+
+/// 捏脸自由参数白名单（键与取值域；固定特征槽位不可改）
+pub const APPEARANCE_KEYS: &[(&str, &[&str])] = &[
+    (
+        "hairColor",
+        &["black", "silver", "gold", "azure", "crimson"],
+    ),
+    ("eyeStyle", &["calm", "sharp", "gentle", "starlit"]),
+    ("outfitTone", &["pine", "paper", "ink", "dawn"]),
+    ("stance", &["scholar", "guardian", "wanderer"]),
+];
+
+pub const CAREER_CATALOG: &[CareerDef] = &[
+    CareerDef {
+        id: "philosophy",
+        name: "哲学·思者",
+        trait_slots: &["星徽长袍", "持卷手姿"],
+        source_lines: &["politics", "chinese"],
+    },
+    CareerDef {
+        id: "economics",
+        name: "经济学·算师",
+        trait_slots: &["算珠腰饰", "账册"],
+        source_lines: &["math", "politics"],
+    },
+    CareerDef {
+        id: "law",
+        name: "法学·律者",
+        trait_slots: &["天平纹章", "正装"],
+        source_lines: &["politics", "chinese"],
+    },
+    CareerDef {
+        id: "education",
+        name: "教育学·启蒙师",
+        trait_slots: &["烛光纹", "教案"],
+        source_lines: &[
+            "chinese",
+            "math",
+            "english",
+            "physics",
+            "chemistry",
+            "biology",
+            "politics",
+            "history",
+            "geography",
+        ],
+    },
+    CareerDef {
+        id: "literature",
+        name: "文学·文士",
+        trait_slots: &["笔架", "砚台挂饰"],
+        source_lines: &["chinese", "english", "history"],
+    },
+    CareerDef {
+        id: "history",
+        name: "历史学·观史者",
+        trait_slots: &["编年卷轴", "青铜纹"],
+        source_lines: &["history", "chinese", "politics"],
+    },
+    CareerDef {
+        id: "science",
+        name: "理学·格物者",
+        trait_slots: &["测量仪", "星图披风"],
+        source_lines: &["math", "physics", "chemistry", "biology", "geography"],
+    },
+    CareerDef {
+        id: "engineering",
+        name: "工学·机师",
+        trait_slots: &["工装", "工具腰带"],
+        source_lines: &["math", "physics", "chemistry", "geography"],
+    },
+    CareerDef {
+        id: "agriculture",
+        name: "农学·生农师",
+        trait_slots: &["麦穗纹", "园艺手套"],
+        source_lines: &["biology", "chemistry", "geography"],
+    },
+    CareerDef {
+        id: "medicine",
+        name: "医学·医者",
+        trait_slots: &["白袍", "银针挂饰"],
+        source_lines: &["biology", "chemistry"],
+    },
+    CareerDef {
+        id: "management",
+        name: "管理学·统筹师",
+        trait_slots: &["怀表", "组织纹章"],
+        source_lines: &["politics", "math", "geography"],
+    },
+    CareerDef {
+        id: "arts",
+        name: "艺术学·艺匠",
+        trait_slots: &["调色披巾", "乐器槽位"],
+        source_lines: &["chinese", "geography"],
+    },
+    CareerDef {
+        id: "interdisciplinary",
+        name: "交叉学科·拓界者",
+        trait_slots: &["双色纹章"],
+        source_lines: &[
+            "chinese",
+            "math",
+            "english",
+            "physics",
+            "chemistry",
+            "biology",
+            "politics",
+            "history",
+            "geography",
+        ],
+    },
+];
+
+pub fn career_by_id(id: &str) -> Option<&'static CareerDef> {
+    CAREER_CATALOG.iter().find(|career| career.id == id)
+}
+
+/// 转职门槛：预大学满 60 级
+pub const PROMOTE_MIN_LEVEL: i64 = 60;

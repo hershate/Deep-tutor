@@ -95,3 +95,29 @@ export const gameBackend = {
   buyEquipment: (itemId: string) => invoke<InventoryItem[]>('buy_equipment', { itemId }),
   toggleCarryItem: (inventoryId: number) => invoke<InventoryItem[]>('toggle_carry_item', { inventoryId }),
 }
+
+export interface PetSkill {
+  id: string
+  name: string
+  unlockLevel: number
+  unlocked: boolean
+  carried: boolean
+}
+
+export interface CareerEntry {
+  id: string
+  name: string
+  traitSlots: string[]
+  sourceLines: string[]
+}
+
+export const nurseryBackend = {
+  listPetSkills: (line: QuestionSubject) => invoke<PetSkill[]>('list_pet_skills', { line }),
+  setCarriedSkills: (line: QuestionSubject, ids: string[]) =>
+    invoke<PetSkill[]>('set_carried_skills', { line, ids }),
+  listCareers: () => invoke<CareerEntry[]>('list_careers'),
+  promoteCareer: (line: QuestionSubject, careerId: string) =>
+    invoke<GameOverview>('promote_career', { line, careerId }),
+  setAppearance: (line: QuestionSubject, appearance: Record<string, string>) =>
+    invoke<GameOverview>('set_appearance', { line, appearance }),
+}

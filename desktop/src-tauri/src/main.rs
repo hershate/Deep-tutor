@@ -472,6 +472,11 @@ fn main() {
             game::commands::get_shop,
             game::commands::buy_equipment,
             game::commands::toggle_carry_item,
+            game::commands::list_pet_skills,
+            game::commands::set_carried_skills,
+            game::commands::list_careers,
+            game::commands::promote_career,
+            game::commands::set_appearance,
         ]));
     if verify_native {
         context.config_mut().app.windows.clear();

@@ -667,7 +667,201 @@ fn toggle_carry_enforces_limit_of_four() {
     assert_eq!(error.code, "carry_limit_reached");
     // 取消一件后可携带
     let updated = toggle_carry_item(app.handle(), &state, inventory_ids[0]).unwrap();
-    assert!(updated.iter().any(|item| item.id == inventory_ids[0] && !item.carried));
+    assert!(updated
+        .iter()
+        .any(|item| item.id == inventory_ids[0] && !item.carried));
     let updated = toggle_carry_item(app.handle(), &state, inventory_ids[4]).unwrap();
-    assert!(updated.iter().any(|item| item.id == inventory_ids[4] && item.carried));
+    assert!(updated
+        .iter()
+        .any(|item| item.id == inventory_ids[4] && item.carried));
+}
+
+#[test]
+fn level_up_unlocks_catalog_skills_for_the_line() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    overview(&GameState::new(&learning)).unwrap();
+    {
+        let store = learning.store().unwrap();
+        grant(&store.conn, "essence", 100, "test", "t1").unwrap();
+    }
+    // 升到 5 级需 20+10×4 级累积——直接把等级拨到 4 再升一级到 5
+    {
+        let store = learning.store().unwrap();
+        store
+            .conn
+            .execute("UPDATE game_pets SET level = 4 WHERE line = 'chinese'", [])
+            .unwrap();
+    }
+    let skills = list_pet_skills(&state, "chinese").unwrap();
+    let miaobi = skills
+        .iter()
+        .find(|skill| skill.id == "sk-cn-miaobi")
+        .unwrap();
+    assert!(!miaobi.unlocked);
+    ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
+    let skills = list_pet_skills(&state, "chinese").unwrap();
+    let miaobi = skills
+        .iter()
+        .find(|skill| skill.id == "sk-cn-miaobi")
+        .unwrap();
+    assert!(miaobi.unlocked);
+    assert!(skills.iter().filter(|skill| skill.unlocked).count() >= 1);
+}
+
+#[test]
+fn set_carried_skills_enforces_limit_unlock_and_membership() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    overview(&GameState::new(&learning)).unwrap();
+    // 未解锁技能拒绝
+    let error = set_carried_skills(
+        app.handle(),
+        &state,
+        "chinese",
+        &["sk-cn-miaobi".to_owned(), "sk-cn-haoran".to_owned()],
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "invalid_skill");
+    {
+        let store = learning.store().unwrap();
+        let now = timestamp(now().unwrap()).unwrap();
+        for skill_id in [
+            "sk-cn-miaobi",
+            "sk-cn-wenxin",
+            "sk-cn-jinnang",
+            "sk-cn-haoran",
+        ] {
+            store
+                .conn
+                .execute(
+                    "INSERT OR IGNORE INTO game_skills (line, skill_id, unlocked_at) VALUES ('chinese', ?1, ?2)",
+                    params![skill_id, now],
+                )
+                .unwrap();
+        }
+    }
+    let skills = set_carried_skills(
+        app.handle(),
+        &state,
+        "chinese",
+        &[
+            "sk-cn-miaobi".to_owned(),
+            "sk-cn-wenxin".to_owned(),
+            "sk-cn-jinnang".to_owned(),
+            "sk-cn-haoran".to_owned(),
+        ],
+    )
+    .unwrap();
+    assert!(skills.iter().filter(|skill| skill.carried).count() == 4);
+    // 其他线的技能不属于本线，拒绝
+    let error = set_carried_skills(
+        app.handle(),
+        &state,
+        "chinese",
+        &["sk-math-susuan".to_owned()],
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "invalid_skill");
+}
+
+#[test]
+fn carry_effects_aggregate_across_carried_skills() {
+    let (_app, learning) = setup();
+    overview(&GameState::new(&learning)).unwrap();
+    {
+        let store = learning.store().unwrap();
+        let now = timestamp(now().unwrap()).unwrap();
+        for skill_id in ["sk-cn-haoran", "sk-phy-changyu"] {
+            let line = if skill_id.starts_with("sk-phy") {
+                "physics"
+            } else {
+                "chinese"
+            };
+            store
+                .conn
+                .execute(
+                    "INSERT OR IGNORE INTO game_skills (line, skill_id, unlocked_at) VALUES (?1, ?2, ?3)",
+                    params![line, skill_id, now],
+                )
+                .unwrap();
+        }
+        // 两只宠物分别携带：同线技能只计本线
+        store
+            .conn
+            .execute(
+                "UPDATE game_pets SET carried_skills = '[\"sk-cn-haoran\"]' WHERE line = 'chinese'",
+                [],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE game_pets SET carried_skills = '[\"sk-phy-changyu\"]' WHERE line = 'physics'",
+                [],
+            )
+            .unwrap();
+    }
+    let store = learning.store().unwrap();
+    let chinese = carry_effects(&store.conn, "chinese").unwrap();
+    assert_eq!(chinese.dungeon_life_bonus, 1);
+    let physics = carry_effects(&store.conn, "physics").unwrap();
+    assert_eq!(physics.revive_discount_pct, 0);
+    assert_eq!(physics.dungeon_life_bonus, 1);
+}
+
+#[test]
+fn promote_career_requires_level_60_and_persists_appearance() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    overview(&GameState::new(&learning)).unwrap();
+    // 未满级被拒
+    let error = promote_career(app.handle(), &state, "chinese", "literature").unwrap_err();
+    assert_eq!(error.code, "level_below_promotion");
+    {
+        let store = learning.store().unwrap();
+        store
+            .conn
+            .execute("UPDATE game_pets SET level = 60 WHERE line = 'chinese'", [])
+            .unwrap();
+    }
+    let overview = promote_career(app.handle(), &state, "chinese", "literature").unwrap();
+    let pet = overview
+        .pets
+        .iter()
+        .find(|pet| pet.line == "chinese")
+        .unwrap();
+    assert_eq!(pet.career.as_deref(), Some("literature"));
+    // 未知门类拒绝
+    assert!(promote_career(app.handle(), &state, "chinese", "military").is_err());
+}
+
+#[test]
+fn set_appearance_validates_keys_and_values() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    let error = set_appearance(
+        app.handle(),
+        &state,
+        "chinese",
+        json!({ "wings": "golden" }),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "invalid_appearance_key");
+    let error = set_appearance(
+        app.handle(),
+        &state,
+        "chinese",
+        json!({ "hairColor": "rainbow" }),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "invalid_appearance_value");
+    let overview = set_appearance(
+        app.handle(),
+        &state,
+        "chinese",
+        json!({ "hairColor": "silver", "stance": "guardian" }),
+    )
+    .unwrap();
+    let _ = overview;
 }

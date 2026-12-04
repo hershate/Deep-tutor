@@ -1,4 +1,6 @@
-use super::{DungeonState, GameOverview, GachaHistoryEntry, InventoryItem, ShopView};
+use super::{
+    CareerEntry, DungeonState, GachaHistoryEntry, GameOverview, InventoryItem, PetSkill, ShopView,
+};
 use crate::backend::error::{BackendError, Result};
 use crate::backend::{game::GameState, BackendState};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -170,10 +172,7 @@ pub fn list_inventory<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn get_shop<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, BackendState>,
-) -> Result<ShopView> {
+pub fn get_shop<R: Runtime>(app: AppHandle<R>, state: State<'_, BackendState>) -> Result<ShopView> {
     let _ = &app;
     super::get_shop(&GameState::new(&state.learning))
 }
@@ -194,4 +193,53 @@ pub fn toggle_carry_item<R: Runtime>(
     inventoryId: i64,
 ) -> Result<Vec<InventoryItem>> {
     super::toggle_carry_item(&app, &GameState::new(&state.learning), inventoryId)
+}
+
+#[tauri::command]
+pub fn list_pet_skills<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    line: String,
+) -> Result<Vec<PetSkill>> {
+    let _ = &app;
+    super::list_pet_skills(&GameState::new(&state.learning), &line)
+}
+
+#[tauri::command]
+pub fn set_carried_skills<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    line: String,
+    ids: Vec<String>,
+) -> Result<Vec<PetSkill>> {
+    super::set_carried_skills(&app, &GameState::new(&state.learning), &line, &ids)
+}
+
+#[tauri::command]
+pub fn list_careers<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+) -> Result<Vec<CareerEntry>> {
+    let _ = &app;
+    super::list_careers(&GameState::new(&state.learning))
+}
+
+#[tauri::command]
+pub fn promote_career<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    line: String,
+    careerId: String,
+) -> Result<GameOverview> {
+    super::promote_career(&app, &GameState::new(&state.learning), &line, &careerId)
+}
+
+#[tauri::command]
+pub fn set_appearance<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    line: String,
+    appearance: serde_json::Value,
+) -> Result<GameOverview> {
+    super::set_appearance(&app, &GameState::new(&state.learning), &line, appearance)
 }
