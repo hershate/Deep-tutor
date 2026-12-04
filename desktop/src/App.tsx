@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { Bell, Blocks, BookOpen, Brain, CalendarDays, Check, ChevronRight, CircleAlert, Cloud, Command, FileText, FolderKanban, Home, Layers3, LibraryBig, ListChecks, LoaderCircle, Map, Menu, Moon, MoreHorizontal, Pause, Play, Plus, Search, Settings as SettingsIcon, Sparkles, Sun, Target, TimerReset, TrendingUp, Users, X, Zap } from './components/icons'
+import { Bell, Blocks, BookOpen, Brain, CalendarDays, Check, ChevronRight, CircleAlert, Cloud, Command, FileText, FolderKanban, Home, Layers3, LibraryBig, ListChecks, LoaderCircle, Map, Menu, Moon, MoreHorizontal, Pause, Play, Plus, Search, Settings as SettingsIcon, Sparkles, Sun, Target, TimerReset, TrendingUp, Trophy, Users, X, Zap } from './components/icons'
 import type { LucideIcon } from './components/icons'
 import Dashboard from './pages/Dashboard'
 import Plan from './pages/Plan'
@@ -43,10 +43,11 @@ const PlanGenerator = lazy(() => import('./pages/PlanGenerator'))
 const AgentCenter = lazy(() => import('./pages/AgentCenter'))
 const Integrations = lazy(() => import('./pages/Integrations'))
 const ProviderHub = lazy(() => import('./pages/ProviderHub'))
+const Dungeon = lazy(() => import('./pages/Dungeon'))
 
 const navGroups: { label: string; items: { id: PageId; label: string; icon: LucideIcon }[] }[] = [
   { label: '学习', items: [{ id: 'today', label: '今日', icon: Home }, { id: 'generator', label: 'AI 方案生成', icon: Sparkles }, { id: 'plan', label: '学习计划', icon: CalendarDays }, { id: 'study', label: '学习空间', icon: BookOpen }, { id: 'map', label: '知识地图', icon: Map }, { id: 'agent', label: 'Agent 助手', icon: Brain }] },
-  { label: '巩固', items: [{ id: 'practice', label: '练习与测评', icon: ListChecks }, { id: 'review', label: '记忆复习', icon: Layers3 }, { id: 'library', label: '笔记与 Wiki', icon: LibraryBig }] },
+  { label: '巩固', items: [{ id: 'practice', label: '练习与测评', icon: ListChecks }, { id: 'review', label: '记忆复习', icon: Layers3 }, { id: 'dungeon', label: '秘境闯关', icon: Trophy }, { id: 'library', label: '笔记与 Wiki', icon: LibraryBig }] },
   { label: '成长', items: [{ id: 'projects', label: '项目作品', icon: FolderKanban }, { id: 'reports', label: '学习报告', icon: TrendingUp }, { id: 'community', label: '学习社区', icon: Users }, { id: 'providers', label: '模型接入中心', icon: Cloud }, { id: 'integrations', label: '插件与事件', icon: Blocks }] },
 ]
 const allNav = navGroups.flatMap(group => group.items)
@@ -528,6 +529,7 @@ export default function App() {
       case 'map': return <KnowledgeMap onNavigate={navigate} notify={notify} initialPlanId={mapPlanId} focusTarget={mapNodeTarget} onFocusConsumed={() => setMapNodeTarget(null)} onStudy={(planId, stageId) => { setStudyTarget({ planId, stageId, nonce: Date.now() }); navigate('study') }} onPractice={(planId, stageId, nodeId) => { setPracticeTarget({ planId, stageId, nodeId, nonce: Date.now() }); navigate('practice') }} />
       case 'practice': return <Practice notify={notify} target={practiceTarget} onTargetConsumed={() => setPracticeTarget(null)} onNavigate={navigate} />
       case 'review': return <Review notify={notify} />
+      case 'dungeon': return <Dungeon notify={notify} />
       case 'library': return <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} notify={notify} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
       case 'reports': return <Reports notify={notify} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />

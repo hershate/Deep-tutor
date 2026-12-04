@@ -3,7 +3,7 @@ import type { BackendError } from './client'
 
 export type PracticeSet = {
   id: number
-  mode: 'targeted' | 'exam'
+  mode: 'targeted' | 'exam' | 'random'
   status: 'generating' | 'cancelling' | 'ready' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
   planId: string
   stageId: string | null

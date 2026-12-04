@@ -9,7 +9,7 @@
 ```mermaid
 graph TD
     subgraph WebView
-        P[React 16 个页面] --> CL[28 个后端客户端文件]
+        P[React 17 个页面] --> CL[28 个后端客户端文件]
         CL --> IP[invoke / listen]
     end
     subgraph Rust 进程
@@ -233,7 +233,7 @@ graph TD
 
 ## 6. 前端结构
 
-- `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 16 个页面。
+- `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 17 个页面。
 - StudyRoom、Library、PlanGenerator、AgentCenter、Integrations、ProviderHub 六个页面通过 `React.lazy` 按需加载。
 - 页面守卫顺序为只读分享、启动错误、重新登录、初始化加载、正常工作区。
 - `useBackendState` 保存快照、`lastEventId`、`workspaceId` 和工作区代际。事件经 120ms 去抖后读取全量快照；旧代际或较旧快照不得覆盖新状态。草稿保存事件不触发全量快照。

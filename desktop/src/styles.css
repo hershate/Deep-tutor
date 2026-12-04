@@ -2167,3 +2167,13 @@ body { overflow-wrap: anywhere; }
 .pet-panel .pet-stats { display: flex; gap: 8px; flex-wrap: wrap; }
 .pet-panel .pet-stats span { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-raised); font-size: 13px; }
 .pet-panel .pet-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+
+/* 秘境闯关页：HUD 与题目卡片 */
+.dungeon-page .dungeon-hud .pet-stats { margin: 10px 0; }
+.dungeon-dead { margin: 10px 0; }
+.dungeon-dead p { margin: 0 0 10px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
+.dungeon-question { padding: 12px 0; border-bottom: 1px solid var(--border); display: grid; gap: 8px; }
+.dungeon-question:last-child { border-bottom: none; }
+.dungeon-question .question-top { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.dungeon-question .question-top strong { font-size: 14px; line-height: 1.6; }
+.dungeon-question .form-control { width: 100%; }
