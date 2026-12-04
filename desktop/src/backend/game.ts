@@ -41,6 +41,39 @@ export interface DungeonState {
   run: DungeonRun | null
 }
 
+export interface InventoryItem {
+  id: number
+  itemId: string
+  name: string
+  stars: number
+  carried: boolean
+  acquiredVia: string
+  createdAt: string
+}
+
+export interface GachaHistoryEntry {
+  id: number
+  pool: string
+  seed: string
+  itemId: string
+  name: string
+  stars: number
+  isUp: boolean
+  createdAt: string
+}
+
+export interface ShopEntry {
+  itemId: string
+  name: string
+  stars: number
+  cost: number
+}
+
+export interface ShopView {
+  balanceVitality: number
+  entries: ShopEntry[]
+}
+
 export const gameBackend = {
   overview: () => invoke<GameOverview>('get_game_overview'),
   activatePet: (line: string) => invoke<GameOverview>('activate_pet', { line }),
@@ -54,4 +87,11 @@ export const gameBackend = {
   ensureDungeonLayer: (runId: number) => invoke<DungeonState>('ensure_dungeon_layer', { runId }),
   reviveDungeon: (runId: number) => invoke<DungeonState>('revive_dungeon', { runId }),
   abandonDungeon: (runId: number) => invoke<DungeonState>('abandon_dungeon', { runId }),
+  gachaPull: (pool: 'standard' | 'banner', pulls: 1 | 10) =>
+    invoke<GachaHistoryEntry[]>('gacha_pull', { pool, pulls }),
+  listGachaHistory: () => invoke<GachaHistoryEntry[]>('list_gacha_history'),
+  listInventory: () => invoke<InventoryItem[]>('list_inventory'),
+  getShop: () => invoke<ShopView>('get_shop'),
+  buyEquipment: (itemId: string) => invoke<InventoryItem[]>('buy_equipment', { itemId }),
+  toggleCarryItem: (inventoryId: number) => invoke<InventoryItem[]>('toggle_carry_item', { inventoryId }),
 }

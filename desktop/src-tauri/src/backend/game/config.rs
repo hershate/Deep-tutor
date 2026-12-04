@@ -69,3 +69,48 @@ pub const DUNGEON_LAYER_VITALITY_BASE: i64 = 20;
 pub const DUNGEON_LAYER_VITALITY_PER_LAYER: i64 = 8;
 pub const DUNGEON_REWARD_LAYER_BONUS_VITALITY: i64 = 30;
 pub const DUNGEON_REVIVE_COST_VITALITY: i64 = 50;
+
+/// 祈愿参数（登记表第七节，初始照原神公示口径）：概率与保底
+pub const GACHA_FIVE_BASE: f64 = 0.006;
+pub const GACHA_FIVE_SOFT_PITY_FROM: i64 = 74;
+pub const GACHA_FIVE_SOFT_PITY_STEP: f64 = 0.06;
+pub const GACHA_FIVE_HARD_PITY: i64 = 90;
+pub const GACHA_FOUR_BASE: f64 = 0.051;
+pub const GACHA_FOUR_HARD_PITY: i64 = 10;
+/// 抽卡消耗：单抽 100 能量、十连 900 能量
+pub const GACHA_COST_SINGLE: i64 = 100;
+pub const GACHA_COST_TEN: i64 = 900;
+
+/// 装备目录（可收藏藏品，效果表现于后续阶段）。acquire 途径：
+/// shop 1–3★、gacha 4–5★、reward-layer 4★、absolute-layer 5★
+pub struct EquipmentItem {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub stars: i64,
+}
+
+pub const EQUIPMENT_CATALOG: &[EquipmentItem] = &[
+    EquipmentItem { id: "eq-3-standard", name: "制式·学徒徽记", stars: 3 },
+    EquipmentItem { id: "eq-2-standard", name: "制式·修行腕带", stars: 2 },
+    EquipmentItem { id: "eq-1-standard", name: "制式·初心绳结", stars: 1 },
+    EquipmentItem { id: "eq-5-up", name: "器·观星杖", stars: 5 },
+    EquipmentItem { id: "eq-5-plain", name: "器·龙脊枪", stars: 5 },
+    EquipmentItem { id: "eq-4-up", name: "器·四叶灯", stars: 4 },
+    EquipmentItem { id: "eq-4-a", name: "器·夜航盘", stars: 4 },
+    EquipmentItem { id: "eq-4-b", name: "器·织星带", stars: 4 },
+    EquipmentItem { id: "eq-absolute", name: "绝·星陨核", stars: 5 },
+];
+
+pub fn equipment_by_id(id: &str) -> Option<&'static EquipmentItem> {
+    EQUIPMENT_CATALOG.iter().find(|item| item.id == id)
+}
+
+/// 商店在售（能量直购的制式装备）
+pub const SHOP_EQUIPMENT: &[&str] = &["eq-3-standard", "eq-2-standard", "eq-1-standard"];
+pub const SHOP_EQUIPMENT_COST: &[i64] = &[400, 150, 50];
+
+/// 常驻池 5★/4★ 目录与 UP（限定池复用同一目录，UP 命中 eq-5-up/eq-4-up）
+pub const GACHA_FIVE_POOL: &[&str] = &["eq-5-up", "eq-5-plain"];
+pub const GACHA_FOUR_POOL: &[&str] = &["eq-4-up", "eq-4-a", "eq-4-b"];
+pub const GACHA_FIVE_UP: &str = "eq-5-up";
+pub const GACHA_FOUR_UP: &str = "eq-4-up";

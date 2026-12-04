@@ -1,4 +1,4 @@
-use super::{DungeonState, GameOverview};
+use super::{DungeonState, GameOverview, GachaHistoryEntry, InventoryItem, ShopView};
 use crate::backend::error::{BackendError, Result};
 use crate::backend::{game::GameState, BackendState};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -131,4 +131,67 @@ pub fn abandon_dungeon<R: Runtime>(
     runId: i64,
 ) -> Result<DungeonState> {
     super::abandon_dungeon(&app, &GameState::new(&state.learning), runId)
+}
+
+#[tauri::command(async)]
+pub async fn gacha_pull<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    pool: String,
+    pulls: i64,
+) -> Result<Vec<GachaHistoryEntry>> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::gacha_pull(&app, &GameState::new(&backend.learning), &pool, pulls)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "祈愿任务执行异常终止"))?
+}
+
+#[tauri::command]
+pub fn list_gacha_history<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+) -> Result<Vec<GachaHistoryEntry>> {
+    let _ = &app;
+    super::list_gacha_history(&GameState::new(&state.learning))
+}
+
+#[tauri::command]
+pub fn list_inventory<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+) -> Result<Vec<InventoryItem>> {
+    let _ = &app;
+    super::list_inventory(&GameState::new(&state.learning))
+}
+
+#[tauri::command]
+pub fn get_shop<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+) -> Result<ShopView> {
+    let _ = &app;
+    super::get_shop(&GameState::new(&state.learning))
+}
+
+#[tauri::command]
+pub fn buy_equipment<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    itemId: String,
+) -> Result<Vec<InventoryItem>> {
+    super::buy_equipment(&app, &GameState::new(&state.learning), &itemId)
+}
+
+#[tauri::command]
+pub fn toggle_carry_item<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    inventoryId: i64,
+) -> Result<Vec<InventoryItem>> {
+    super::toggle_carry_item(&app, &GameState::new(&state.learning), inventoryId)
 }

@@ -72,6 +72,31 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             absolute_hit INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS game_inventory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id TEXT NOT NULL,
+            carried INTEGER NOT NULL DEFAULT 0,
+            acquired_via TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS game_gacha_state (
+            pool TEXT PRIMARY KEY,
+            five_pity INTEGER NOT NULL DEFAULT 0,
+            four_pity INTEGER NOT NULL DEFAULT 0,
+            guaranteed_up INTEGER NOT NULL DEFAULT 0,
+            fate_point INTEGER NOT NULL DEFAULT 0,
+            user_seed TEXT NOT NULL DEFAULT '',
+            total_pulls INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS game_gacha_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pool TEXT NOT NULL,
+            seed TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            stars INTEGER NOT NULL,
+            is_up INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
         );",
     )?;
     Ok(())
@@ -81,6 +106,9 @@ pub fn clear_all(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM game_pets", [])?;
     conn.execute("DELETE FROM game_currency_ledger", [])?;
     conn.execute("DELETE FROM game_dungeon_runs", [])?;
+    conn.execute("DELETE FROM game_inventory", [])?;
+    conn.execute("DELETE FROM game_gacha_state", [])?;
+    conn.execute("DELETE FROM game_gacha_history", [])?;
     Ok(())
 }
 
@@ -715,6 +743,13 @@ pub fn settle_dungeon_layer<R: Runtime>(
         + config::DUNGEON_LAYER_VITALITY_PER_LAYER * run.current_layer;
     if run.layer_kind == "reward" {
         vitality += config::DUNGEON_REWARD_LAYER_BONUS_VITALITY;
+        // 奖励关掉落 4★ 季节限定装备（池内随机，Phase 4）
+        let pick = config::GACHA_FOUR_POOL[(roll_u64()? as usize) % config::GACHA_FOUR_POOL.len()];
+        insert_inventory(&tx, pick, "reward-layer")?;
+    }
+    if run.layer_kind == "absolute" && !run.absolute_hit {
+        // 绝对限定关：每安装限定一次，5★ 绝·星陨核
+        insert_inventory(&tx, "eq-absolute", "absolute-layer")?;
     }
     grant(
         &tx,
@@ -885,4 +920,414 @@ pub fn abandon_dungeon<R: Runtime>(
     tx.commit()?;
     emit(app, &event);
     dungeon_state(state)
+}
+
+// ── 祈愿与装备（Phase 4）────────────────────────────────────────────
+
+/// xorshift64*：种子确定性 RNG——种子链逐抽落 game_gacha_history，可前向复现
+fn xorshift64_star(mut state: u64) -> u64 {
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    state.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+/// [0,1) 均匀分布
+fn seed_to_f64(state: u64) -> f64 {
+    (state >> 11) as f64 / (1u64 << 53) as f64
+}
+
+fn seed_from_token(token: &str) -> u64 {
+    let mut value = 0x9E37_79B9_7F4A_7C15u64;
+    for byte in token.as_bytes() {
+        value ^= *byte as u64;
+        value = value.wrapping_mul(0x100_0000_01B3);
+    }
+    value
+}
+
+#[derive(Debug, Clone)]
+struct GachaCounters {
+    five_pity: i64,
+    four_pity: i64,
+    guaranteed_up: bool,
+    fate_point: i64,
+}
+
+/// 单抽星级判定（纯函数）：5★ 硬保底 90、软保底 74 抽起线性提升、
+/// 4★ 硬保底 10；抽数在判定前自增（与原神口径一致）
+fn roll_stars(counters: &mut GachaCounters, rng_five: f64, rng_four: f64) -> i64 {
+    counters.five_pity += 1;
+    counters.four_pity += 1;
+    let five_rate = if counters.five_pity >= config::GACHA_FIVE_HARD_PITY {
+        1.0
+    } else if counters.five_pity >= config::GACHA_FIVE_SOFT_PITY_FROM {
+        config::GACHA_FIVE_BASE
+            + config::GACHA_FIVE_SOFT_PITY_STEP
+                * ((counters.five_pity - config::GACHA_FIVE_SOFT_PITY_FROM + 1) as f64)
+    } else {
+        config::GACHA_FIVE_BASE
+    };
+    if rng_five < five_rate {
+        counters.five_pity = 0;
+        counters.four_pity = 0;
+        return 5;
+    }
+    if counters.four_pity >= config::GACHA_FOUR_HARD_PITY || rng_four < config::GACHA_FOUR_BASE {
+        counters.four_pity = 0;
+        return 4;
+    }
+    1
+}
+
+/// UP 判定（纯函数）：大保底必中 UP；歪则下一次必中。5★ 限定池歪时
+/// 命定值 +1，满 2 后下一次 5★ 强制 UP（神铸定轨）。返回 (道具, 是否 UP)
+fn pick_item(
+    stars: i64,
+    counters: &mut GachaCounters,
+    rng_up: f64,
+) -> (&'static str, bool) {
+    if stars == 5 {
+        if counters.guaranteed_up || counters.fate_point >= 2 {
+            counters.guaranteed_up = false;
+            counters.fate_point = 0;
+            return (config::GACHA_FIVE_UP, true);
+        }
+        if rng_up < 0.5 {
+            return (config::GACHA_FIVE_UP, true);
+        }
+        // 歪到常驻 5★：限定池积累命定值
+        counters.guaranteed_up = true;
+        counters.fate_point += 1;
+        (config::GACHA_FIVE_POOL[1], false)
+    } else if stars == 4 {
+        if rng_up < 0.5 {
+            (config::GACHA_FOUR_UP, true)
+        } else {
+            (config::GACHA_FOUR_POOL[1], false)
+        }
+    } else {
+        (config::SHOP_EQUIPMENT[2], false)
+    }
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryItem {
+    pub id: i64,
+    pub item_id: String,
+    pub name: String,
+    pub stars: i64,
+    pub carried: bool,
+    pub acquired_via: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GachaHistoryEntry {
+    pub id: i64,
+    pub pool: String,
+    pub seed: String,
+    pub item_id: String,
+    pub name: String,
+    pub stars: i64,
+    pub is_up: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ShopEntry {
+    pub item_id: String,
+    pub name: String,
+    pub stars: i64,
+    pub cost: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ShopView {
+    pub balance_vitality: i64,
+    pub entries: Vec<ShopEntry>,
+}
+
+fn catalog_name(item_id: &str) -> String {
+    config::equipment_by_id(item_id)
+        .map(|item| item.name.to_owned())
+        .unwrap_or_else(|| item_id.to_owned())
+}
+
+fn catalog_stars(item_id: &str) -> i64 {
+    config::equipment_by_id(item_id).map(|item| item.stars).unwrap_or(1)
+}
+
+fn insert_inventory(conn: &Connection, item_id: &str, acquired_via: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO game_inventory (item_id, carried, acquired_via, created_at) VALUES (?1, 0, ?2, ?3)",
+        params![item_id, acquired_via, timestamp(now()?)?],
+    )?;
+    Ok(())
+}
+
+pub fn list_inventory(state: &GameState) -> Result<Vec<InventoryItem>> {
+    let store = state.store()?;
+    let mut statement = store.conn.prepare(
+        "SELECT id, item_id, carried, acquired_via, created_at FROM game_inventory ORDER BY id DESC",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            let item_id: String = row.get(1)?;
+            Ok(InventoryItem {
+                id: row.get(0)?,
+                name: catalog_name(&item_id).to_owned(),
+                stars: catalog_stars(&item_id),
+                item_id,
+                carried: row.get::<_, i64>(2)? != 0,
+                acquired_via: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn list_gacha_history(state: &GameState) -> Result<Vec<GachaHistoryEntry>> {
+    let store = state.store()?;
+    let mut statement = store.conn.prepare(
+        "SELECT id, pool, seed, item_id, stars, is_up, created_at FROM game_gacha_history ORDER BY id DESC LIMIT 90",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            let item_id: String = row.get(3)?;
+            Ok(GachaHistoryEntry {
+                id: row.get(0)?,
+                pool: row.get(1)?,
+                seed: row.get(2)?,
+                name: catalog_name(&item_id).to_owned(),
+                item_id,
+                stars: row.get(4)?,
+                is_up: row.get::<_, i64>(5)? != 0,
+                created_at: row.get(6)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn get_shop(state: &GameState) -> Result<ShopView> {
+    let store = state.store()?;
+    let balance_vitality: i64 = store.conn.query_row(
+        "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'vitality'",
+        [],
+        |row| row.get(0),
+    )?;
+    let entries = config::SHOP_EQUIPMENT
+        .iter()
+        .zip(config::SHOP_EQUIPMENT_COST.iter())
+        .map(|(item_id, cost)| ShopEntry {
+            item_id: (*item_id).to_owned(),
+            name: catalog_name(item_id).to_owned(),
+            stars: catalog_stars(item_id),
+            cost: *cost,
+        })
+        .collect();
+    Ok(ShopView { balance_vitality, entries })
+}
+
+/// 商店直购制式装备：能量扣费（按时间戳幂等键）+ 库存入账
+pub fn buy_equipment<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    item_id: &str,
+) -> Result<Vec<InventoryItem>> {
+    let index = config::SHOP_EQUIPMENT
+        .iter()
+        .position(|entry| *entry == item_id)
+        .ok_or_else(|| BackendError::new("unknown_shop_item", "商店没有这件装备"))?;
+    let cost = config::SHOP_EQUIPMENT_COST[index];
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let vitality: i64 = tx.query_row(
+        "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'vitality'",
+        [],
+        |row| row.get(0),
+    )?;
+    if vitality < cost {
+        return Err(BackendError::new("insufficient_vitality", "能量不足，无法购买"));
+    }
+    let now = now()?;
+    grant(
+        &tx,
+        "vitality",
+        -cost,
+        "shop_purchase",
+        &format!("shop-{item_id}-{}", now.unix_timestamp_nanos() / 1_000_000),
+    )?;
+    insert_inventory(&tx, item_id, "shop")?;
+    let event = Store::event(&tx, "game.item_bought", json!({ "itemId": item_id, "cost": cost }))?;
+    tx.commit()?;
+    emit(app, &event);
+    list_inventory(state)
+}
+
+/// 携带标记切换：同队携带上限 4 件
+pub fn toggle_carry_item<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    inventory_id: i64,
+) -> Result<Vec<InventoryItem>> {
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let carried: i64 = tx.query_row(
+        "SELECT carried FROM game_inventory WHERE id = ?1",
+        params![inventory_id],
+        |row| row.get(0),
+    )?;
+    if carried == 0 {
+        let carrying: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM game_inventory WHERE carried = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        if carrying >= 4 {
+            return Err(BackendError::new(
+                "carry_limit_reached",
+                "最多携带 4 件装备，请先取消其他携带",
+            ));
+        }
+    }
+    tx.execute(
+        "UPDATE game_inventory SET carried = 1 - carried WHERE id = ?1",
+        params![inventory_id],
+    )?;
+    let event = Store::event(
+        &tx,
+        "game.item_carried",
+        json!({ "inventoryId": inventory_id, "carried": carried == 0 }),
+    )?;
+    tx.commit()?;
+    emit(app, &event);
+    list_inventory(state)
+}
+
+/// 祈愿：单抽/十连（能量计费）；种子链逐抽落历史可复现。
+/// 返回本次全部抽卡历史条目（含道具名）
+pub fn gacha_pull<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &GameState,
+    pool: &str,
+    pulls: i64,
+) -> Result<Vec<GachaHistoryEntry>> {
+    if !["standard", "banner"].contains(&pool) {
+        return Err(BackendError::new("invalid_gacha_pool", "祈愿卡池无效"));
+    }
+    let cost = match pulls {
+        1 => config::GACHA_COST_SINGLE,
+        10 => config::GACHA_COST_TEN,
+        _ => {
+            return Err(BackendError::new(
+                "invalid_gacha_pulls",
+                "祈愿次数必须为 1 或 10",
+            ))
+        }
+    };
+    let mut store = state.store()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO game_gacha_state (pool) VALUES (?1)",
+        params![pool],
+    )?;
+    let vitality: i64 = tx.query_row(
+        "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'vitality'",
+        [],
+        |row| row.get(0),
+    )?;
+    if vitality < cost {
+        return Err(BackendError::new("insufficient_vitality", "能量不足，无法祈愿"));
+    }
+    let (mut five_pity, mut four_pity, mut guaranteed_up, mut fate_point, mut user_seed, total_pulls): (
+        i64,
+        i64,
+        i64,
+        i64,
+        String,
+        i64,
+    ) = tx.query_row(
+        "SELECT five_pity, four_pity, guaranteed_up, fate_point, user_seed, total_pulls FROM game_gacha_state WHERE pool = ?1",
+        params![pool],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        },
+    )?;
+    if user_seed.is_empty() {
+        user_seed = crate::backend::random::token("")?;
+        tx.execute(
+            "UPDATE game_gacha_state SET user_seed = ?1 WHERE pool = ?2",
+            params![user_seed, pool],
+        )?;
+    }
+    let mut seed = seed_from_token(&user_seed).wrapping_add(total_pulls as u64);
+    let mut counters = GachaCounters {
+        five_pity,
+        four_pity,
+        guaranteed_up: guaranteed_up != 0,
+        fate_point,
+    };
+    let now = now()?;
+    for _index in 0..pulls {
+        seed = xorshift64_star(seed);
+        let rng_five = seed_to_f64(seed);
+        seed = xorshift64_star(seed);
+        let rng_four = seed_to_f64(seed);
+        seed = xorshift64_star(seed);
+        let rng_up = seed_to_f64(seed);
+        let stars = roll_stars(&mut counters, rng_five, rng_four);
+        let (item_id, is_up) = pick_item(stars, &mut counters, rng_up);
+        let seed_text = format!("{seed:016x}");
+        tx.execute(
+            "INSERT INTO game_gacha_history (pool, seed, item_id, stars, is_up, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![pool, seed_text, item_id, stars, i64::from(is_up), timestamp(now)?],
+        )?;
+        insert_inventory(&tx, item_id, &format!("gacha-{pool}"))?;
+    }
+    grant(
+        &tx,
+        "vitality",
+        -cost,
+        "gacha_cost",
+        &format!("gacha-{pool}-{}", now.unix_timestamp_nanos() / 1_000_000),
+    )?;
+    tx.execute(
+        "UPDATE game_gacha_state SET five_pity = ?1, four_pity = ?2, guaranteed_up = ?3, fate_point = ?4, total_pulls = total_pulls + ?5 WHERE pool = ?6",
+        params![
+            counters.five_pity,
+            counters.four_pity,
+            i64::from(counters.guaranteed_up),
+            counters.fate_point,
+            pulls,
+            pool
+        ],
+    )?;
+    let event = Store::event(
+        &tx,
+        "game.gacha_pulled",
+        json!({ "pool": pool, "pulls": pulls, "cost": cost }),
+    )?;
+    tx.commit()?;
+    emit(app, &event);
+    list_gacha_history(state)
 }

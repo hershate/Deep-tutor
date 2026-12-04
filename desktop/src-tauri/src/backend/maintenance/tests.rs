@@ -156,7 +156,8 @@ fn cleanup_preserves_valid_data_and_vacuum_reports_actual_results() {
     // v6：游戏化激励层（game_pets + game_currency_ledger，Phase 1）
     // v7：practice_sets.plan_id 放宽为可空（随机/秘境出题，Phase 3）
     // v8：秘境闯关（game_dungeon_runs，Phase 3 切片 C）
-    assert_eq!(report["database"]["schemaVersion"], 8);
+    // v9：祈愿与装备（库存/祈愿状态/祈愿历史，Phase 4）
+    assert_eq!(report["database"]["schemaVersion"], 9);
     assert_eq!(report["orphans"]["originals"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["scratch"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["plugins"].as_array().unwrap().len(), 2);

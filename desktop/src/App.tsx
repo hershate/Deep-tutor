@@ -44,10 +44,11 @@ const AgentCenter = lazy(() => import('./pages/AgentCenter'))
 const Integrations = lazy(() => import('./pages/Integrations'))
 const ProviderHub = lazy(() => import('./pages/ProviderHub'))
 const Dungeon = lazy(() => import('./pages/Dungeon'))
+const GachaShop = lazy(() => import('./pages/GachaShop'))
 
 const navGroups: { label: string; items: { id: PageId; label: string; icon: LucideIcon }[] }[] = [
   { label: '学习', items: [{ id: 'today', label: '今日', icon: Home }, { id: 'generator', label: 'AI 方案生成', icon: Sparkles }, { id: 'plan', label: '学习计划', icon: CalendarDays }, { id: 'study', label: '学习空间', icon: BookOpen }, { id: 'map', label: '知识地图', icon: Map }, { id: 'agent', label: 'Agent 助手', icon: Brain }] },
-  { label: '巩固', items: [{ id: 'practice', label: '练习与测评', icon: ListChecks }, { id: 'review', label: '记忆复习', icon: Layers3 }, { id: 'dungeon', label: '秘境闯关', icon: Trophy }, { id: 'library', label: '笔记与 Wiki', icon: LibraryBig }] },
+  { label: '巩固', items: [{ id: 'practice', label: '练习与测评', icon: ListChecks }, { id: 'review', label: '记忆复习', icon: Layers3 }, { id: 'dungeon', label: '秘境闯关', icon: Trophy }, { id: 'gacha', label: '祈愿与商店', icon: Sparkles }, { id: 'library', label: '笔记与 Wiki', icon: LibraryBig }] },
   { label: '成长', items: [{ id: 'projects', label: '项目作品', icon: FolderKanban }, { id: 'reports', label: '学习报告', icon: TrendingUp }, { id: 'community', label: '学习社区', icon: Users }, { id: 'providers', label: '模型接入中心', icon: Cloud }, { id: 'integrations', label: '插件与事件', icon: Blocks }] },
 ]
 const allNav = navGroups.flatMap(group => group.items)
@@ -530,6 +531,7 @@ export default function App() {
       case 'practice': return <Practice notify={notify} target={practiceTarget} onTargetConsumed={() => setPracticeTarget(null)} onNavigate={navigate} />
       case 'review': return <Review notify={notify} />
       case 'dungeon': return <Dungeon notify={notify} />
+      case 'gacha': return <GachaShop notify={notify} />
       case 'library': return <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} notify={notify} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
       case 'reports': return <Reports notify={notify} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />

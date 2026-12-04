@@ -97,6 +97,9 @@ pub(crate) const TABLES: &[&str] = &[
     "game_pets",
     "game_currency_ledger",
     "game_dungeon_runs",
+    "game_inventory",
+    "game_gacha_state",
+    "game_gacha_history",
 ];
 
 pub(crate) const EXCLUDED_AUTH_TABLES: &[&str] = &["auth_sessions", "access_tokens", "share_index"];

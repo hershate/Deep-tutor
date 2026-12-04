@@ -466,6 +466,12 @@ fn main() {
             game::commands::ensure_dungeon_layer,
             game::commands::revive_dungeon,
             game::commands::abandon_dungeon,
+            game::commands::gacha_pull,
+            game::commands::list_gacha_history,
+            game::commands::list_inventory,
+            game::commands::get_shop,
+            game::commands::buy_equipment,
+            game::commands::toggle_carry_item,
         ]));
     if verify_native {
         context.config_mut().app.windows.clear();

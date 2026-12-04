@@ -519,3 +519,155 @@ fn abandon_ends_active_run() {
     assert_eq!(abandoned.run.unwrap().status, "abandoned");
     assert!(abandon_dungeon(app.handle(), &state, run_id).is_err());
 }
+
+#[test]
+fn roll_stars_respects_pity_guarantees() {
+    let mut counters = GachaCounters {
+        five_pity: 0,
+        four_pity: 0,
+        guaranteed_up: false,
+        fate_point: 0,
+    };
+    // 89 抽不出 5★（rng 全 1）：four_pity 每 10 抽保底 4★ 并清零
+    let mut four_guarantees = 0;
+    for _index in 0..89 {
+        let stars = roll_stars(&mut counters, 0.999, 0.999);
+        assert_ne!(stars, 5);
+        if stars == 4 {
+            four_guarantees += 1;
+        }
+    }
+    assert_eq!(counters.five_pity, 89);
+    assert_eq!(four_guarantees, 8);
+    // 第 90 抽：rng 全 1 仍必出 5★（硬保底）且清空两组计数
+    assert_eq!(roll_stars(&mut counters, 0.999, 0.999), 5);
+    assert_eq!(counters.five_pity, 0);
+    assert_eq!(counters.four_pity, 0);
+    // 软保底按「当抽 pity 自增后」判定：pity 72 → 本抽为第 73 抽，仍在基础档
+    let mut soft = GachaCounters {
+        five_pity: 72,
+        four_pity: 0,
+        guaranteed_up: false,
+        fate_point: 0,
+    };
+    assert_eq!(roll_stars(&mut soft, 0.05, 0.999), 1);
+    // pity 74 → 本抽为第 75 抽：0.006 + 0.06×2 ≥ 0.05，rng=0.05 必中
+    let mut soft = GachaCounters {
+        five_pity: 74,
+        four_pity: 0,
+        guaranteed_up: false,
+        fate_point: 0,
+    };
+    assert_eq!(roll_stars(&mut soft, 0.05, 0.999), 5);
+}
+
+#[test]
+fn pick_item_honors_guarantee_and_fate_point() {
+    let mut counters = GachaCounters {
+        five_pity: 0,
+        four_pity: 0,
+        guaranteed_up: false,
+        fate_point: 0,
+    };
+    // 第一次歪：出常驻 5★，大保底激活 + 命定值 +1
+    let (item, is_up) = pick_item(5, &mut counters, 0.99);
+    assert_eq!((item, is_up), ("eq-5-plain", false));
+    assert!(counters.guaranteed_up);
+    assert_eq!(counters.fate_point, 1);
+    // 大保底已激活：第二次必出 UP；获得 UP 即双清零（大保底与命定值同重置）
+    let (item, is_up) = pick_item(5, &mut counters, 0.99);
+    assert_eq!((item, is_up), ("eq-5-up", true));
+    assert!(!counters.guaranteed_up);
+    assert_eq!(counters.fate_point, 0);
+    // 再次歪：命定值从 0 重新累计 +1（UP 获得时已清零），大保底重新激活
+    let (item, is_up) = pick_item(5, &mut counters, 0.99);
+    assert_eq!((item, is_up), ("eq-5-plain", false));
+    assert_eq!(counters.fate_point, 1);
+    assert!(counters.guaranteed_up);
+    // 命定值满：强制 UP 并双清零
+    let (item, is_up) = pick_item(5, &mut counters, 0.99);
+    assert_eq!((item, is_up), ("eq-5-up", true));
+    assert_eq!(counters.fate_point, 0);
+    assert!(!counters.guaranteed_up);
+}
+
+#[test]
+fn gacha_pull_charges_energy_and_fills_history() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    // 无能量被拒
+    assert!(gacha_pull(app.handle(), &state, "standard", 1).is_err());
+    {
+        let store = learning.store().unwrap();
+        grant(&store.conn, "vitality", 1000, "test", "t1").unwrap();
+    }
+    let history = gacha_pull(app.handle(), &state, "standard", 10).unwrap();
+    assert_eq!(history.len(), 10);
+    let store = learning.store().unwrap();
+    // 能量 1000 - 900 = 100
+    let currencies = read_currencies(&store.conn).unwrap();
+    assert_eq!(currencies.vitality, 100);
+    let state_rows: i64 = store
+        .conn
+        .query_row(
+            "SELECT total_pulls FROM game_gacha_state WHERE pool = 'standard'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state_rows, 10);
+    // 库存同步入账 10 件
+    let inventory: i64 = store
+        .conn
+        .query_row("SELECT COUNT(*) FROM game_inventory", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(inventory, 10);
+    // 种子已落库：再次十连使用延续链
+    let history = gacha_pull(app.handle(), &state, "standard", 1).unwrap();
+    assert_eq!(history.len(), 11);
+}
+
+#[test]
+fn shop_purchase_deducts_and_fails_without_balance() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    assert!(buy_equipment(app.handle(), &state, "eq-2-standard").is_err());
+    {
+        let store = learning.store().unwrap();
+        grant(&store.conn, "vitality", 200, "test", "t1").unwrap();
+    }
+    let inventory = buy_equipment(app.handle(), &state, "eq-2-standard").unwrap();
+    assert_eq!(inventory[0].item_id, "eq-2-standard");
+    assert_eq!(inventory[0].stars, 2);
+    let currencies = read_currencies(&learning.store().unwrap().conn).unwrap();
+    assert_eq!(currencies.vitality, 50);
+    assert!(buy_equipment(app.handle(), &state, "eq-2-standard").is_err());
+    assert!(buy_equipment(app.handle(), &state, "eq-9-ghost").is_err());
+}
+
+#[test]
+fn toggle_carry_enforces_limit_of_four() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    let mut inventory_ids = Vec::new();
+    {
+        let store = learning.store().unwrap();
+        grant(&store.conn, "vitality", 1000, "test", "t1").unwrap();
+    }
+    for _index in 0..5 {
+        let inventory = buy_equipment(app.handle(), &state, "eq-1-standard").unwrap();
+        inventory_ids.push(inventory[0].id);
+    }
+    for id in inventory_ids.iter().take(4) {
+        let updated = toggle_carry_item(app.handle(), &state, *id).unwrap();
+        assert!(updated.iter().any(|item| item.id == *id && item.carried));
+    }
+    // 第 5 件：携带上限 4 拒绝
+    let error = toggle_carry_item(app.handle(), &state, inventory_ids[4]).unwrap_err();
+    assert_eq!(error.code, "carry_limit_reached");
+    // 取消一件后可携带
+    let updated = toggle_carry_item(app.handle(), &state, inventory_ids[0]).unwrap();
+    assert!(updated.iter().any(|item| item.id == inventory_ids[0] && !item.carried));
+    let updated = toggle_carry_item(app.handle(), &state, inventory_ids[4]).unwrap();
+    assert!(updated.iter().any(|item| item.id == inventory_ids[4] && item.carried));
+}

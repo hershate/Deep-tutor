@@ -1,4 +1,4 @@
-export type PageId = 'today' | 'generator' | 'plan' | 'study' | 'map' | 'agent' | 'practice' | 'review' | 'library' | 'projects' | 'reports' | 'community' | 'integrations' | 'providers' | 'dungeon' | 'settings' | 'shared'
+export type PageId = 'today' | 'generator' | 'plan' | 'study' | 'map' | 'agent' | 'practice' | 'review' | 'library' | 'projects' | 'reports' | 'community' | 'integrations' | 'gacha' | 'providers' | 'dungeon' | 'settings' | 'shared'
 
 export type Task = {
   id: number

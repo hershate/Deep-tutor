@@ -27,7 +27,8 @@ pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
 /// v6（游戏化激励层 v2.1 计划 Phase 1）：新增 game_pets 与 game_currency_ledger
 /// v7（随机/秘境出题 Phase 3）：practice_sets.plan_id 放宽为可空（重建父表）
 /// v8（秘境闯关 Phase 3 切片 C）：新增 game_dungeon_runs
-const SCHEMA_VERSION: i64 = 8;
+/// v9（祈愿与装备 Phase 4）：新增 game_inventory/game_gacha_state/game_gacha_history
+const SCHEMA_VERSION: i64 = 9;
 static STORE_OPEN_LOCK: Mutex<()> = Mutex::new(());
 // 107#5：每路径一次性的「schema 已就绪」登记——首开（迁移/schema 建立/
 // user1 整库迁移段）持全局锁，同路径后续打开跳锁；原实现无条件持锁，
@@ -1924,7 +1925,8 @@ mod tests {
         // v6：游戏化激励层（game_pets + game_currency_ledger，Phase 1）
         // v7：practice_sets.plan_id 放宽为可空（随机/秘境出题，Phase 3）
         // v8：秘境闯关（game_dungeon_runs，Phase 3 切片 C）
-        assert_eq!(version, "8");
+        // v9：祈愿与装备（库存/祈愿状态/祈愿历史，Phase 4）
+        assert_eq!(version, "9");
     }
 
     /// P-094：项目删除后社区互评帖的 project_id 悬挂——帖子正文与回复是
