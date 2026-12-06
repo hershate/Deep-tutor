@@ -230,12 +230,14 @@ pub async fn gacha_pull<R: Runtime + 'static>(
 #[tauri::command(async)]
 pub async fn list_gacha_history<R: Runtime + 'static>(
     app: AppHandle<R>,
+    beforeId: Option<i64>,
+    limit: Option<i64>,
 ) -> Result<Vec<GachaHistoryEntry>> {
     let principal = super::super::security::session_principal_existing(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         super::super::security::with_principal(principal, || {
             let backend = app.state::<BackendState>();
-            super::list_gacha_history(&GameState::new(&backend.learning))
+            super::list_gacha_history(&GameState::new(&backend.learning), beforeId, limit)
         })
     })
     .await
