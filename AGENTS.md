@@ -16,6 +16,9 @@
   `frontend-next`、旧前端插件宿主、剪藏扩展或独立 HTTP 服务。
 - 后端位于 `desktop/src-tauri/src/backend/`，前端客户端位于 `desktop/src/backend/`。
   commands 提供请求/响应，events 提供实时输出。
+- 激励层现状（1.1.21）：SCHEMA_VERSION 14、213 注册命令 = 213 前端调用点、
+  416 Rust 测试、82 TS/TSX 文件（19 页面 / 19 组件）；游戏命令全部 async。
+  权威计数以 scripts/check-doc-metrics.mjs 实算为准。
 - SQLite、事件 outbox 和异步任务必须真实持久化；终态先落盘再发送，续接不重复执行或计费。
 - API Key 只能进入系统密钥库，不得进入 WebView 长期存储、日志、导出或同步载荷。
 - 模型只处理文字。媒体预览不代表已完成 OCR、字幕或内容识别；不可用能力返回类型化错误。
@@ -27,7 +30,7 @@
   禁止 co-author，不主动 push；推送与发布由用户决定。
 - 小步实现并逐片验证。commit 说明实际行为、验证结果和未完成边界，不把部分实现写成全部完成。
 - 只保留当前有效文档；历史通过 git 追溯。改变本文记录的规则时同步更新本文件。
-- 默认不新增依赖或安装环境，先检查项目与 F 盘现有工具和缓存。
+- 默认不新增依赖或安装环境，先检查项目与 `D:\DevCache` 现有工具和缓存。
 - 工作区外删除只使用 `C:\Users\Z\.minimax\bin\mavis-trash.cmd -- <绝对路径>`，小批量执行。
 - 不读取图片等多模态内容；不读取或传输 `.env`、密钥、私钥等敏感文件。
 
@@ -69,9 +72,6 @@
   `<style>` 标签注入）。此后若引入运行时注入样式的通道，须改走 CSSOM 或
   重新评估该收紧。公式渲染失败另有中文提示（P-043，
   `desktop/src/markdown/rehypeKatexError.ts`），不再静默失效。
-  跑 cargo 一律带：`export PATH="/f/DevCache/toolchains/winlibs-16.2.0-ucrt/mingw64/bin:$PATH"`
-  （gnu 工具链链接需要 dlltool）与 `CARGO_HOME=F:/DevCache/cargo`、
-  `RUSTUP_HOME=F:/DevCache/rustup`（Git Bash 里用正斜杠）；rustfmt 已装于该工具链。
 - 后端：`cd desktop/src-tauri && cargo test --release --locked -- --test-threads=1`。
 - 门禁：`make check`（含 dev server 冒烟 `scripts/dev-smoke.sh`，改 vite 配置/依赖后无需手动验证 dev 工作流）；安装包：`make build`。不要并行启动多个重型测试套件。
 - 临时测试环境使用仓库 `TEMP/` 子目录，不使用 C 盘 TEMP；完成后清理本次残留。工作区外删除仍遵守上述回收站规则。
@@ -84,5 +84,5 @@
 
 - 相关构建、单测和真实调用必须通过，不能只验证 import/compile。
 - 密钥、导出、日志和测试夹具不得包含真实凭据。
-- 检查 `git status`，删除测试产生的非必要文件；可复用缓存保留在 F 盘。
+- 检查 `git status`，删除测试产生的非必要文件；可复用缓存保留在 `D:\DevCache`。
 - commit description 写清完成内容、验证证据及仍未完成的部分。
