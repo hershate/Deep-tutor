@@ -118,8 +118,8 @@ export const gameBackend = {
     invoke<DungeonState>('start_dungeon', { line, stage }),
   settleDungeonLayer: (runId: number) => invoke<DungeonState>('settle_dungeon_layer', { runId }),
   ensureDungeonLayer: (runId: number) => invoke<DungeonState>('ensure_dungeon_layer', { runId }),
-  reviveDungeon: (runId: number, requestId: number | string) =>
-    invoke<DungeonState>('revive_dungeon', { runId, requestId: String(requestId) }),
+  reviveDungeon: (runId: number, requestId: number | string, retryMode?: 'retry_lower') =>
+    invoke<DungeonState>('revive_dungeon', { runId, requestId: String(requestId), retryMode }),
   abandonDungeon: (runId: number) => invoke<DungeonState>('abandon_dungeon', { runId }),
   gachaPull: (pool: 'standard' | 'banner', pulls: 1 | 10, requestId: number | string) =>
     invoke<GachaHistoryEntry[]>('gacha_pull', { pool, pulls, requestId: String(requestId) }),

@@ -147,6 +147,7 @@ pub async fn revive_dungeon<R: Runtime + 'static>(
     app: AppHandle<R>,
     runId: i64,
     requestId: Option<String>,
+    retryMode: Option<String>,
 ) -> Result<DungeonState> {
     let principal = super::super::security::session_principal_existing(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -158,6 +159,7 @@ pub async fn revive_dungeon<R: Runtime + 'static>(
                 &GameState::new(&backend.learning),
                 runId,
                 requestId,
+                retryMode,
             )
         })
     })

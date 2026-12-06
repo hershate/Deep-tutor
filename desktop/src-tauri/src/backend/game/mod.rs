@@ -36,7 +36,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             line TEXT NOT NULL UNIQUE,
             active INTEGER NOT NULL DEFAULT 0,
-            level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 60),
+            level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 100),
             hunger INTEGER NOT NULL DEFAULT 80 CHECK (hunger BETWEEN 0 AND 100),
             cleanliness INTEGER NOT NULL DEFAULT 80 CHECK (cleanliness BETWEEN 0 AND 100),
             mood INTEGER NOT NULL DEFAULT 80 CHECK (mood BETWEEN 0 AND 100),
@@ -109,6 +109,13 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         );",
     )?;
     migrate_v11(conn)?;
+    // v14（S8/⑤）：降难重试标记——该层奖励减半（幂等补列，先于 ensure 使用）
+    crate::backend::store::ensure_column(
+        conn,
+        "game_dungeon_runs",
+        "reward_halved",
+        "reward_halved INTEGER NOT NULL DEFAULT 0",
+    )?;
     Ok(())
 }
 
@@ -119,7 +126,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 /// 改名（v7 的「先建新表」顺序是对的，这里沿用并补上它缺的事务与检查）
 fn migrate_v11(conn: &Connection) -> Result<()> {
     let pets_has_check: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'game_pets' AND sql LIKE '%CHECK%level%')",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'game_pets' AND sql LIKE '%CHECK%level BETWEEN 1 AND 100%')",
         [],
         |row| row.get(0),
     )?;
@@ -130,13 +137,12 @@ fn migrate_v11(conn: &Connection) -> Result<()> {
     )?;
     if !pets_has_check || !runs_has_check {
         // 空库（首启）由上面的 CREATE IF NOT EXISTS 直接建成新形态，无需重建
-        let level_cap = config::PRE_UNIVERSITY_LEVEL_CAP;
         let pets = format!(
             "CREATE TABLE game_pets_v11 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 line TEXT NOT NULL UNIQUE,
                 active INTEGER NOT NULL DEFAULT 0,
-                level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND {level_cap}),
+                level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 100),
                 hunger INTEGER NOT NULL DEFAULT 80 CHECK (hunger BETWEEN 0 AND 100),
                 cleanliness INTEGER NOT NULL DEFAULT 80 CHECK (cleanliness BETWEEN 0 AND 100),
                 mood INTEGER NOT NULL DEFAULT 80 CHECK (mood BETWEEN 0 AND 100),
@@ -153,7 +159,7 @@ fn migrate_v11(conn: &Connection) -> Result<()> {
                 appearance_json, carried_skills, last_settled_at, weakened_since, created_at, updated_at
             )
             SELECT id, line, active,
-                MIN(MAX(level, 1), {level_cap}),
+                MIN(MAX(level, 1), 100),
                 MIN(MAX(hunger, 0), 100),
                 MIN(MAX(cleanliness, 0), 100),
                 MIN(MAX(mood, 0), 100),
@@ -736,19 +742,35 @@ pub fn level_up<R: Runtime>(
         drop(store);
         return overview(state);
     }
+    // ⑭（S6）：转职后上限 100（CAREER_LEVEL_CAP）；未转职 60
+    // （PRE_UNIVERSITY_LEVEL_CAP，level_cap 指引转职）
+    let career: Option<String> = tx.query_row(
+        "SELECT career FROM game_pets WHERE line = ?1",
+        params![line],
+        |row| row.get(0),
+    )?;
+    let level_cap = if career.is_some() {
+        config::CAREER_LEVEL_CAP
+    } else {
+        config::PRE_UNIVERSITY_LEVEL_CAP
+    };
     // 起步就在上限：返回 level_cap（指引转职）；部分升级后触顶则算成功，
     // 下一次调用自然返回 level_cap
-    if level >= config::PRE_UNIVERSITY_LEVEL_CAP {
+    if level >= level_cap {
         return Err(BackendError::new(
             "level_cap",
-            // D-01/S0：转职已开放，上限文案必须指引到真实出口，不再写「尚未开放」
-            "已到预大学段上限，请前往养成所转职",
+            if career.is_some() {
+                "已到门类等级上限（100 级）"
+            } else {
+                // D-01/S0：转职已开放，上限文案必须指引到真实出口，不再写「尚未开放」
+                "已到预大学段上限，请前往养成所转职"
+            },
         ));
     }
     let mut last_cost = 0;
     let mut unlocked_names: Vec<String> = Vec::new();
     for _step in 0..times {
-        if level >= config::PRE_UNIVERSITY_LEVEL_CAP {
+        if level >= level_cap {
             break;
         }
         let target = level + 1;
@@ -785,6 +807,12 @@ pub fn level_up<R: Runtime>(
         unlocked_names.extend(unlock_skills_for_level(&tx, line, target)?);
         level = target;
         last_cost = cost;
+    }
+    if level >= level_cap && career.is_none() {
+        return Err(BackendError::new(
+            "level_cap",
+            "已到预大学段上限，请前往养成所转职",
+        ));
     }
     // 批次完成标记（与升级同事务）：整批重试时在函数入口直接返回现状
     tx.execute(
@@ -1028,7 +1056,7 @@ pub fn start_dungeon<R: Runtime>(
         app,
         practice,
         // 运行行尚未创建，归属在建行后回填（见下方 UPDATE）
-        random_layer_input(line, stage, layer_kind, 0),
+        random_layer_input(line, stage, layer_kind, 0, false),
     )?;
     store.conn.execute(
         "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, layer_set_id, created_at, updated_at) VALUES (?1, ?2, 'active', 1, ?3, ?4, 'normal', ?5, ?6, ?6)",
@@ -1057,13 +1085,24 @@ pub fn start_dungeon<R: Runtime>(
     dungeon_state(state)
 }
 
-fn random_layer_input(line: &str, stage: &str, kind: &str, run_id: i64) -> GenerateInput {
+fn random_layer_input(
+    line: &str,
+    stage: &str,
+    kind: &str,
+    run_id: i64,
+    retry_lower: bool,
+) -> GenerateInput {
     GenerateInput {
         plan_id: None,
         stage_id: None,
         node_id: None,
         count: Some(config::DUNGEON_QUESTIONS_PER_LAYER),
-        difficulty: Some(layer_difficulty(kind).into()),
+        // ⑤（S8）：降难重试层固定基础难度；普通层按层型档位
+        difficulty: Some(if retry_lower {
+            "basic".into()
+        } else {
+            layer_difficulty(kind).into()
+        }),
         feedback_mode: Some("immediate".into()),
         kinds: Some(vec![
             "choice".into(),
@@ -1123,7 +1162,32 @@ pub fn settle_dungeon_layer<R: Runtime>(
         params![set_id],
         |row| row.get(0),
     )?;
-    let lives = (run.lives - wrong).max(0);
+    let base_lives = (run.lives - wrong).max(0);
+    // ④（S8）：连对回护——本层最长连对 ≥ 阈值（默认 3）时结算回 1 生命，
+    // 每层至多一次（本题组逐答顺序判定）
+    let streak: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM practice_answers WHERE set_id = ?1 AND status = 'done'",
+        params![set_id],
+        |row| row.get(0),
+    )?;
+    let _ = streak;
+    let max_streak: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(streak), 0) FROM (
+            SELECT correct, COUNT(*) FILTER (WHERE correct) AS streak FROM (
+                SELECT correct, ROW_NUMBER() OVER (ORDER BY id) - ROW_NUMBER() OVER (PARTITION BY correct ORDER BY id) AS grp
+                FROM practice_answers WHERE set_id = ?1 AND status = 'done' AND question_id IN (SELECT id FROM practice_questions WHERE set_id = ?1)
+            ) GROUP BY correct, grp
+        ) WHERE correct = 1",
+        params![set_id],
+        |row| row.get(0),
+    )?;
+    // 回护仅在本层有扣命时生效（wrong > 0），恢复 1 点、每层至多一次
+    let streak_guard = max_streak >= config::DUNGEON_STREAK_GUARD_THRESHOLD && wrong > 0;
+    let lives = if streak_guard {
+        base_lives + 1
+    } else {
+        base_lives
+    };
     // ⑰（S4/C 方案）：秘境不发源能——「源能只来自学习新知识」的产品规则
     // 保住；等值并入能量（G-19）
     let essence_fold = config::DUNGEON_LAYER_ESSENCE_BASE
@@ -1135,7 +1199,22 @@ pub fn settle_dungeon_layer<R: Runtime>(
     let essence = run.reward_essence;
     if run.layer_kind == "reward" {
         vitality += config::DUNGEON_REWARD_LAYER_BONUS_VITALITY;
-        // 奖励关掉落 4★ 季节限定装备（池内随机，Phase 4）
+    }
+    // ⑯（S8）：惩罚关改「挑战关」——更难且奖励更高，不做剥夺
+    if run.layer_kind == "punish" {
+        vitality += config::DUNGEON_CHALLENGE_LAYER_BONUS_VITALITY;
+    }
+    // ⑤（S8）：降难重试的层奖励减半
+    let reward_halved: i64 = tx.query_row(
+        "SELECT reward_halved FROM game_dungeon_runs WHERE id = ?1",
+        params![run.id],
+        |row| row.get(0),
+    )?;
+    if reward_halved != 0 {
+        vitality /= 2;
+    }
+    if run.layer_kind == "reward" {
+        // 奖励关掉落 4★ 季节限定装备（池内随机）
         let pick = config::GACHA_FOUR_POOL[(roll_u64()? as usize) % config::GACHA_FOUR_POOL.len()];
         insert_inventory(&tx, pick, "reward-layer")?;
     }
@@ -1156,13 +1235,6 @@ pub fn settle_dungeon_layer<R: Runtime>(
             )?;
         }
     }
-    grant(
-        &tx,
-        "essence",
-        essence - run.reward_essence,
-        "dungeon_layer",
-        &format!("dungeon-{0}-layer-{1}-essence", run.id, run.current_layer),
-    )?;
     grant(
         &tx,
         "vitality",
@@ -1203,7 +1275,7 @@ pub fn settle_dungeon_layer<R: Runtime>(
     let kind = roll_layer_kind(roll_u64()?, next_layer);
     let absolute = i64::from(run.absolute_hit || kind == "absolute");
     tx.execute(
-        "UPDATE game_dungeon_runs SET current_layer = ?1, lives = ?2, layer_kind = ?3, layer_set_id = NULL, reward_essence = ?4, reward_vitality = ?5, absolute_hit = ?6, updated_at = ?7 WHERE id = ?8",
+        "UPDATE game_dungeon_runs SET current_layer = ?1, lives = ?2, layer_kind = ?3, layer_set_id = NULL, reward_essence = ?4, reward_vitality = ?5, absolute_hit = ?6, reward_halved = 0, updated_at = ?7 WHERE id = ?8",
         params![next_layer, lives, kind, essence, vitality, absolute, timestamp(now()?)?, run.id],
     )?;
     let event = Store::event(
@@ -1251,10 +1323,22 @@ pub fn ensure_dungeon_layer<R: Runtime>(
             return dungeon_state(state);
         }
     }
+    // ⑤（S8）：降难重试层按基础难度重出题组
+    let retry_halved: i64 = store.conn.query_row(
+        "SELECT reward_halved FROM game_dungeon_runs WHERE id = ?1",
+        params![run_id],
+        |row| row.get(0),
+    )?;
     let detail = crate::backend::practice::generate(
         app,
         practice,
-        random_layer_input(&run.line, &run.stage, &run.layer_kind, run.id),
+        random_layer_input(
+            &run.line,
+            &run.stage,
+            &run.layer_kind,
+            run.id,
+            retry_halved != 0,
+        ),
     )?;
     store.conn.execute(
         "UPDATE game_dungeon_runs SET layer_set_id = ?1, updated_at = ?2 WHERE id = ?3 AND status = 'active'",
@@ -1272,6 +1356,7 @@ pub fn revive_dungeon<R: Runtime>(
     state: &GameState,
     run_id: i64,
     request_id: Option<String>,
+    retry_mode: Option<String>,
 ) -> Result<DungeonState> {
     let store = state.store()?;
     // 折扣在开事务前结算：先取失败秘境的领域，再读携带技能聚合
@@ -1284,10 +1369,26 @@ pub fn revive_dungeon<R: Runtime>(
         )
         .optional()?
         .ok_or_else(|| BackendError::new("dungeon_not_failed", "秘境不在失败状态"))?;
-    let discount = carry_effects(&store.conn, &run_line)?
-        .revive_discount_pct
-        .min(50);
-    let revive_cost = config::DUNGEON_REVIVE_COST_VITALITY * (100 - discount) / 100;
+    let retry_lower = retry_mode.as_deref() == Some("retry_lower");
+    // ⑤（S8）：降难重试免费——恢复 1 点生命（非满额）、该层奖励减半、
+    // 题组按基础难度重出；复活照旧满生命全额奖励
+    let discount = if retry_lower {
+        100
+    } else {
+        carry_effects(&store.conn, &run_line)?
+            .revive_discount_pct
+            .min(50)
+    };
+    let restore_lives = if retry_lower {
+        1
+    } else {
+        config::DUNGEON_LIVES
+    };
+    let revive_cost = if retry_lower {
+        0
+    } else {
+        config::DUNGEON_REVIVE_COST_VITALITY * (100 - discount) / 100
+    };
     let tx = store.conn.unchecked_transaction()?;
     let run = tx
         .query_row(
@@ -1314,8 +1415,9 @@ pub fn revive_dungeon<R: Runtime>(
     // S1（§7.8）：requestId 幂等——同一请求重试不重复扣费，复活已生效时
     // 直接返回现状；缺省回退时间戳（旧客户端/测试口径）
     let revive_ref = format!(
-        "dungeon-revive-{}-{}",
+        "dungeon-revive-{}-{}-{}",
         run.id,
+        if retry_lower { "retry" } else { "revive" },
         request_id
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| (now.unix_timestamp_nanos() / 1_000_000).to_string())
@@ -1330,10 +1432,12 @@ pub fn revive_dungeon<R: Runtime>(
         drop(store);
         return dungeon_state(state);
     }
-    grant(&tx, "vitality", -revive_cost, "dungeon_revive", &revive_ref)?;
+    if revive_cost > 0 {
+        grant(&tx, "vitality", -revive_cost, "dungeon_revive", &revive_ref)?;
+    }
     tx.execute(
-        "UPDATE game_dungeon_runs SET status = 'active', lives = ?1, updated_at = ?2 WHERE id = ?3",
-        params![config::DUNGEON_LIVES, timestamp(now)?, run.id],
+        "UPDATE game_dungeon_runs SET status = 'active', lives = ?1, reward_halved = ?2, updated_at = ?3 WHERE id = ?4",
+        params![restore_lives, i64::from(retry_lower), timestamp(now)?, run.id],
     )?;
     let event = Store::event(&tx, "game.dungeon_revived", json!({ "runId": run.id }))?;
     tx.commit()?;
@@ -2058,12 +2162,31 @@ pub(crate) fn carry_effects(conn: &Connection, line: &str) -> Result<SkillAggreg
 
 /// 等级提升后的技能解锁：把目录中已达标且未解锁的技能写入 game_skills
 fn unlock_skills_for_level(conn: &Connection, line: &str, level: i64) -> Result<Vec<String>> {
+    unlock_skills_for_level_with_career(conn, line, None, level)
+}
+
+/// ⑭/S6：同上，另解锁门类技能线（career 存在时）——门类技能随转职后的
+/// 等级节点（Lv 70/90）解锁
+fn unlock_skills_for_level_with_career(
+    conn: &Connection,
+    line: &str,
+    career: Option<&str>,
+    level: i64,
+) -> Result<Vec<String>> {
     let now = timestamp(now()?)?;
     let mut unlocked_names = Vec::new();
-    for def in config::SKILL_CATALOG
+    let mut defs: Vec<_> = config::SKILL_CATALOG
         .iter()
         .filter(|def| def.line == line && def.unlock_level <= level)
-    {
+        .collect();
+    if let Some(career_id) = career {
+        defs.extend(
+            config::CAREER_SKILL_CATALOG
+                .iter()
+                .filter(|def| def.line == career_id && def.unlock_level <= level),
+        );
+    }
+    for def in defs {
         let inserted = conn.execute(
             "INSERT OR IGNORE INTO game_skills (line, skill_id, unlocked_at) VALUES (?1, ?2, ?3)",
             params![line, def.id, now],

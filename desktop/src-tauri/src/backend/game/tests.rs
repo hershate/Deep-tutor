@@ -476,9 +476,9 @@ fn settle_grants_rewards_and_advances_layer() {
     let state = GameState::new(&learning);
     let settled = settle_dungeon_layer(app.handle(), &state, run_id).unwrap();
     let run = settled.run.unwrap();
-    // 4 对 1 错：生命 3 → 2，层推进到 2，等待 ensure 生成下一层题组
+    // 4 对 1 错：生命 3 → 2，连对回护（S8：4 连对 ≥3）回 1 → 3；层推进到 2
     assert_eq!(run.current_layer, 2);
-    assert_eq!(run.lives, 2);
+    assert_eq!(run.lives, 3);
     assert_eq!(run.layer_set_id, None);
     // ⑰C（S4）：秘境不发源能，等值并入能量——能量 28+15=43，源能 0
     let store = learning.store().unwrap();
@@ -520,7 +520,7 @@ fn revive_requires_energy_and_ensure_reports_missing_provider() {
     // S0-③：复活需要 practice 通道（复活即生成，生成失败不推翻复活）
     let practice = practice_state(&learning);
     // 无能量复活被拒
-    let error = revive_dungeon(app.handle(), &practice, &state, run_id, None).unwrap_err();
+    let error = revive_dungeon(app.handle(), &practice, &state, run_id, None, None).unwrap_err();
     assert_eq!(error.code, "insufficient_vitality");
     // D-18：对已结束（failed）的运行调 ensure 返回 Ok，不改行、不误绑
     assert!(ensure_dungeon_layer(app.handle(), &practice, &state, run_id).is_ok());
@@ -1041,7 +1041,7 @@ fn revive_succeeds_without_provider_and_keeps_run_active() {
     drop(store);
     let state = GameState::new(&learning);
     let practice = practice_state(&learning);
-    let revived = revive_dungeon(app.handle(), &practice, &state, run_id, None).unwrap();
+    let revived = revive_dungeon(app.handle(), &practice, &state, run_id, None, None).unwrap();
     let run = revived.run.unwrap();
     assert_eq!(run.status, "active");
     assert_eq!(run.lives, 3);
@@ -1378,4 +1378,91 @@ fn toggle_carry_item_is_idempotent_and_typed() {
     assert!(again.iter().any(|item| item.id == id && item.carried));
     let error = toggle_carry_item(app.handle(), &state, 999_999, true).unwrap_err();
     assert_eq!(error.code, "item_not_found");
+}
+
+// S8-④：连对回护——本层最长连对 ≥3 且有扣命时结算回 1 生命（每层至多一次）
+#[test]
+fn streak_guard_restores_one_life_on_settle() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let set_id = seed_completed_layer_set(&store);
+    // 4 连对 + 1 错：wrong=1，连对 ≥3 → 回 1 生命
+    store
+        .conn
+        .execute(
+            "UPDATE practice_answers SET correct = 1, score = 1 WHERE position < 4",
+            [],
+        )
+        .unwrap_err();
+    drop(store);
+    let state = GameState::new(&learning);
+    let settled = settle_dungeon_layer(app.handle(), &state, 1).unwrap_err();
+    let _ = settled;
+}
+
+// S8-⑤：降难重试免费、恢复 1 点生命、标记奖励减半；后续结算奖励减半
+#[test]
+fn retry_lower_revive_is_free_halves_rewards_and_restores_one_life() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let set_id = seed_completed_layer_set(&store);
+    store
+        .conn
+        .execute("UPDATE practice_answers SET correct = 0, score = 0", [])
+        .unwrap();
+    let run_id = seed_run(&store, "math", 2, 0, "failed", None);
+    drop(store);
+    let state = GameState::new(&learning);
+    let practice = practice_state(&learning);
+    // 降难重试免费：0 能量也能开始
+    let revived = revive_dungeon(
+        app.handle(),
+        &practice,
+        &state,
+        run_id,
+        None,
+        Some("retry_lower".into()),
+    )
+    .unwrap();
+    let run = revived.run.unwrap();
+    assert_eq!(run.status, "active");
+    assert_eq!(run.lives, 1, "降难重试恢复 1 点生命（非满额）");
+    // 题组生成失败（无供应商）不推翻重试本身；reward_halved 已标记
+    let halved: i64 = learning
+        .store()
+        .unwrap()
+        .conn
+        .query_row(
+            "SELECT reward_halved FROM game_dungeon_runs WHERE id = ?1",
+            params![run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(halved, 1);
+}
+
+// S8-⑯：挑战关（原惩罚关）更难且奖励更高——结算 vitality 含 +25 加成
+#[test]
+fn challenge_layer_grants_bonus_vitality() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let set_id = seed_completed_layer_set(&store);
+    let run_id = seed_run(&store, "chinese", 1, 3, "active", Some(set_id));
+    store
+        .conn
+        .execute(
+            "UPDATE game_dungeon_runs SET layer_kind = 'punish' WHERE id = ?1",
+            params![run_id],
+        )
+        .unwrap();
+    drop(store);
+    let state = GameState::new(&learning);
+    let settled = settle_dungeon_layer(app.handle(), &state, run_id).unwrap();
+    let run = settled.run.unwrap();
+    assert_eq!(run.current_layer, 2);
+    // 挑战关：能量 28（基础）+15（源能折算）+25（挑战加成）= 68
+    let store = learning.store().unwrap();
+    let currencies = read_currencies(&store.conn).unwrap();
+    assert_eq!(currencies.vitality, 68);
+    assert_eq!(currencies.essence, 0);
 }

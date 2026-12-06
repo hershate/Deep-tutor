@@ -161,7 +161,8 @@ fn cleanup_preserves_valid_data_and_vacuum_reports_actual_results() {
     // v11：边界加固（CHECK 约束重建、单活跃秘境索引、库存聚合，S1）
     // v12：主观题草稿（practice_answer_drafts，B-s10/S2）
     // v13：难度带状态（practice_difficulty_state，S5/G-07）
-    assert_eq!(report["database"]["schemaVersion"], 13);
+    // v14：降难重试标记（reward_halved，S8）+ level CHECK 放宽到 100（S6/⑭）
+    assert_eq!(report["database"]["schemaVersion"], 14);
     assert_eq!(report["orphans"]["originals"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["scratch"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["plugins"].as_array().unwrap().len(), 2);

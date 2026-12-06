@@ -21,6 +21,8 @@ pub const INITIAL_MOOD: i64 = 80;
 
 /// 预大学等级上限（转职资格线，Phase 5/6 开放转职）
 pub const PRE_UNIVERSITY_LEVEL_CAP: i64 = 60;
+/// ⑭（S6）：转职后的等级上限（门类技能线随等级节点解锁）
+pub const CAREER_LEVEL_CAP: i64 = 100;
 
 /// 升级消耗：从 n 级升到 n+1 级消耗 20 + n*10 源能（消费制，账本为余额唯一来源）
 pub fn level_up_cost(current_level: i64) -> i64 {
@@ -73,6 +75,13 @@ pub const DUNGEON_LAYER_ESSENCE_PER_LAYER: i64 = 5;
 pub const DUNGEON_LAYER_VITALITY_BASE: i64 = 20;
 pub const DUNGEON_LAYER_VITALITY_PER_LAYER: i64 = 8;
 pub const DUNGEON_REWARD_LAYER_BONUS_VITALITY: i64 = 30;
+/// ⑯（S4/S8）：挑战关（原惩罚关）奖励加成——更难且奖励更高（B 方案），
+/// 不做「掉装备」剥夺（T3/T4/T8/T12）
+pub const DUNGEON_CHALLENGE_LAYER_BONUS_VITALITY: i64 = 25;
+/// ⑤（S4/S8）：降难重试的奖励折减系数（奖励减半）
+pub const DUNGEON_RETRY_REWARD_HALF: i64 = 2;
+/// ④（S4/S8）：连对回护触发阈值（每层至多一次，结算时回 1 生命）
+pub const DUNGEON_STREAK_GUARD_THRESHOLD: i64 = 3;
 pub const DUNGEON_REVIVE_COST_VITALITY: i64 = 50;
 
 /// 祈愿参数（登记表第七节，初始照原神公示口径）：概率与保底
@@ -490,6 +499,193 @@ pub struct CareerDef {
     pub trait_slots: &'static [&'static str],
     pub source_lines: &'static [&'static str],
 }
+
+/// ⑭/S6：门类技能线基础——每门类 2 条（Lv 70/90 解锁），效果沿用技能枚举。
+/// id 前缀 csk-；line 字段存门类 id（转职后的宠物按 career 解锁/携带）
+pub const CAREER_SKILL_CATALOG: &[SkillDef] = &[
+    SkillDef {
+        id: "csk-phi-dialectic",
+        line: "philosophy",
+        name: "思辨辩证",
+        unlock_level: 70,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-phi-reflect",
+        line: "philosophy",
+        name: "静观自省",
+        unlock_level: 90,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+    SkillDef {
+        id: "csk-eco-ledger",
+        line: "economics",
+        name: "复式账目",
+        unlock_level: 70,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-eco-insight",
+        line: "economics",
+        name: "洞悉周期",
+        unlock_level: 90,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+    SkillDef {
+        id: "csk-law-precedent",
+        line: "law",
+        name: "判例推演",
+        unlock_level: 70,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-law-defense",
+        line: "law",
+        name: "庭辩守御",
+        unlock_level: 90,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "csk-edu-mentor",
+        line: "education",
+        name: "循循善诱",
+        unlock_level: 70,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-edu-scaffold",
+        line: "education",
+        name: "阶梯教学",
+        unlock_level: 90,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+    SkillDef {
+        id: "csk-lit-annot",
+        line: "literature",
+        name: "批注笺注",
+        unlock_level: 70,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-lit-lyric",
+        line: "literature",
+        name: "吟咏成章",
+        unlock_level: 90,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+    SkillDef {
+        id: "csk-his-chronicle",
+        line: "history",
+        name: "编年钩沉",
+        unlock_level: 70,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-his-context",
+        line: "history",
+        name: "以史为鉴",
+        unlock_level: 90,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "csk-sci-method",
+        line: "science",
+        name: "科学方法",
+        unlock_level: 70,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-sci-rigor",
+        line: "science",
+        name: "严格论证",
+        unlock_level: 90,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-eng-modular",
+        line: "engineering",
+        name: "模块化思维",
+        unlock_level: 70,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-eng-prototype",
+        line: "engineering",
+        name: "快速原型",
+        unlock_level: 90,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "csk-agr-cultivate",
+        line: "agriculture",
+        name: "深耕细作",
+        unlock_level: 70,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+    SkillDef {
+        id: "csk-agr-ecology",
+        line: "agriculture",
+        name: "生态循环",
+        unlock_level: 90,
+        effect: SkillEffect::DungeonLifeBonus(1),
+    },
+    SkillDef {
+        id: "csk-med-diagnose",
+        line: "medicine",
+        name: "辨证诊断",
+        unlock_level: 70,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-med-care",
+        line: "medicine",
+        name: "仁心仁术",
+        unlock_level: 90,
+        effect: SkillEffect::ReviveDiscountPct(10),
+    },
+    SkillDef {
+        id: "csk-mgmt-coordinate",
+        line: "management",
+        name: "统筹协调",
+        unlock_level: 70,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+    SkillDef {
+        id: "csk-mgmt-review",
+        line: "management",
+        name: "复盘方法",
+        unlock_level: 90,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-art-appreciate",
+        line: "arts",
+        name: "审美鉴赏",
+        unlock_level: 70,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-art-create",
+        line: "arts",
+        name: "创作表达",
+        unlock_level: 90,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+    SkillDef {
+        id: "csk-inter-synthesis",
+        line: "interdisciplinary",
+        name: "交叉综合",
+        unlock_level: 70,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
+    },
+    SkillDef {
+        id: "csk-inter-bridge",
+        line: "interdisciplinary",
+        name: "跨界迁移",
+        unlock_level: 90,
+        effect: SkillEffect::CheckinVitalityBonus(4),
+    },
+];
 
 /// 捏脸自由参数白名单（键与取值域；固定特征槽位不可改）
 pub const APPEARANCE_KEYS: &[(&str, &[&str])] = &[

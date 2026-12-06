@@ -14,7 +14,7 @@ const petLineNames: Record<string, string> = {
   biology: '生物', politics: '政治', history: '历史', geography: '地理',
 }
 const layerKindNames: Record<string, string> = {
-  normal: '普通层', reward: '奖励关', punish: '惩罚关', absolute: '绝对限定',
+  normal: '普通层', reward: '奖励关', punish: '挑战关', absolute: '绝对限定',
 }
 
 export default function Dungeon({ notify }: { notify: (message: string) => void }) {
@@ -255,8 +255,8 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
         </div>
       })}
     </section>}
-    {run?.status === 'active' && detail?.set.status === 'completed' && <section className="surface"><SectionHeader title="本层完成" description="结算后进入下一层；下一层题组在结算后生成，需要已配置的模型供应商。" /><Button size="lg" disabled={busy !== ''} onClick={settle}>{busy === 'settle' ? '结算中…' : '结算本层并进入下一层'}</Button></section>}
-    {run?.status === 'failed' && <section className="surface dungeon-dead"><p>生命耗尽，秘境挑战失败。已得奖励已保留；可以消耗 50 能量复活并重打本层（复活后立即生成新题组），或放弃本次秘境保留奖励退出。</p><div className="pet-actions"><Button disabled={busy !== ''} onClick={() => setReviveOpen(true)}>复活（50 能量）</Button><Button variant="secondary" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button></div></section>}
+    {run?.status === 'active' && detail?.set.status === 'completed' && <section className="surface"><SectionHeader title="本层完成" description="结算后进入下一层；下一层题组在结算后生成，需要已配置的模型供应商。" /><div className="pet-actions"><Button size="lg" disabled={busy !== ''} onClick={settle}>{busy === 'settle' ? '结算中…' : '结算本层并进入下一层'}</Button><Button variant="secondary" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>带着已得奖励结束本次秘境（见好就收）</Button></div></section>}
+    {run?.status === 'failed' && <section className="surface dungeon-dead"><p>生命耗尽，秘境挑战失败。已得奖励已保留：可以消耗 50 能量复活（满生命、全额奖励），或降难重试本层（免费、恢复 1 点生命、本层奖励减半），或放弃本次秘境保留奖励退出。</p><div className="pet-actions"><Button disabled={busy !== ''} onClick={() => setReviveOpen(true)}>复活（50 能量）</Button><Button variant="secondary" disabled={busy !== ''} onClick={() => withBusy('retry', () => gameBackend.reviveDungeon(run.id, localId(), 'retry_lower'), '降难重试已开始，正在生成本层新题组')}>{busy === 'retry' ? '正在开始…' : '降难重试（免费）'}</Button><Button variant="ghost" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button></div></section>}
     {run && ['completed', 'failed', 'abandoned'].includes(run.status) && <Button variant="secondary" onClick={refresh}><RefreshCw size={15} />刷新秘境状态</Button>}
     {dungeon && dungeon.history.length > 0 && <section className="surface"><SectionHeader title="最近 10 次秘境" description="点击任意一条回到对应状态（仅最新一条可继续）。" /><div className="practice-history-list">{dungeon.history.map(item => <button key={item.id} onClick={refresh}><span><Badge tone={item.status === 'completed' ? 'green' : item.status === 'failed' ? 'red' : 'neutral'}>{item.status === 'completed' ? '通关' : item.status === 'failed' ? '失败' : item.status === 'abandoned' ? '已放弃' : '进行中'}</Badge> <strong>{petLineNames[item.line] ?? item.line}线 · {item.stage === 'junior' ? '初中' : '高中'}</strong><small>到第 {Math.min(item.currentLayer, item.totalLayers)}/{item.totalLayers} 层 · 奖励 源能 {item.rewardEssence} / 能量 {item.rewardVitality}</small></span></button>)}</div></section>}
     {!detail && run?.status === 'active' && run.layerSetId !== null && !layerGenerateFailed && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取本层题组…</div>}
