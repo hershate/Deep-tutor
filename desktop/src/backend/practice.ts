@@ -141,4 +141,9 @@ export const practiceBackend = {
   // 123#7：主观评分永久失败的终局出口——显式放弃该题按 0 分收尾
   abandonAnswer: (answerId: number) => invoke<PracticeDetail>('abandon_practice_answer', { answerId }),
   submitExam: (id: number) => invoke<PracticeDetail>('submit_exam', { id }),
+  // B-s10（S2）：主观题草稿三命令——写侧 800ms 防抖在前端
+  getAnswerDraft: (questionId: number) => invoke<string>('get_practice_answer_draft', { questionId }),
+  setAnswerDraft: (questionId: number, text: string) =>
+    invoke<void>('set_practice_answer_draft', { questionId, text }),
+  clearAnswerDraft: (questionId: number) => invoke<void>('clear_practice_answer_draft', { questionId }),
 }

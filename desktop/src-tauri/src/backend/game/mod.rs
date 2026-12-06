@@ -848,6 +848,8 @@ pub struct DungeonRun {
 #[serde(rename_all = "camelCase")]
 pub struct DungeonState {
     pub run: Option<DungeonRun>,
+    /// G-12（S2）：最近 10 次秘境（含本次），按时间倒序
+    pub history: Vec<DungeonRun>,
 }
 
 fn roll_u64() -> Result<u64> {
@@ -920,7 +922,13 @@ pub fn dungeon_state(state: &GameState) -> Result<DungeonState> {
             dungeon_row,
         )
         .optional()?;
-    Ok(DungeonState { run })
+    let mut history_statement = store.conn.prepare(&format!(
+        "SELECT {DUNGEON_RUN_COLUMNS} FROM game_dungeon_runs ORDER BY id DESC LIMIT 10"
+    ))?;
+    let history = history_statement
+        .query_map([], dungeon_row)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(DungeonState { run, history })
 }
 
 /// 开启秘境：同一时刻只允许一个进行中的秘境；首层固定普通层并同步生成
@@ -1450,6 +1458,21 @@ pub struct ShopEntry {
 pub struct ShopView {
     pub balance_vitality: i64,
     pub entries: Vec<ShopEntry>,
+    /// G-04（S2）：两个卡池的保底进度与规则版本（界面直出，用户可核对）
+    pub pools: Vec<GachaPoolView>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GachaPoolView {
+    pub pool: String,
+    pub five_pity: i64,
+    pub four_pity: i64,
+    pub guaranteed_up: bool,
+    pub fate_point: i64,
+    pub total_pulls: i64,
+    /// §6.5.1（T9）：规则版本——参数调整时递增，公示文本随之重生成
+    pub rule_version: i64,
 }
 
 fn catalog_name(item_id: &str) -> String {
@@ -1503,11 +1526,29 @@ pub fn list_inventory(state: &GameState) -> Result<Vec<InventoryItem>> {
     Ok(rows)
 }
 
-pub fn list_gacha_history(state: &GameState) -> Result<Vec<GachaHistoryEntry>> {
+pub fn list_gacha_history(
+    state: &GameState,
+    before_id: Option<i64>,
+    limit: Option<i64>,
+) -> Result<Vec<GachaHistoryEntry>> {
     let store = state.store()?;
-    let mut statement = store.conn.prepare(
-        "SELECT id, pool, seed, item_id, stars, is_up, created_at FROM game_gacha_history ORDER BY id DESC LIMIT 90",
-    )?;
+    let limit = match limit {
+        Some(value) if (1..=200).contains(&value) => value,
+        Some(_) => {
+            return Err(BackendError::new(
+                "invalid_gacha_history_limit",
+                "抽卡历史单页上限 200 条",
+            ))
+        }
+        None => 90,
+    };
+    let mut statement = store.conn.prepare(&format!(
+        "SELECT id, pool, seed, item_id, stars, is_up, created_at FROM game_gacha_history {} ORDER BY id DESC LIMIT {limit}",
+        match before_id {
+            Some(before) => format!("WHERE id < {before}"),
+            None => String::new(),
+        }
+    ))?;
     let rows = statement
         .query_map([], |row| {
             let item_id: String = row.get(3)?;
@@ -1543,9 +1584,28 @@ pub fn get_shop(state: &GameState) -> Result<ShopView> {
             cost: *cost,
         })
         .collect();
+    let mut pools = Vec::new();
+    for pool in ["standard", "banner"] {
+        let row: (i64, i64, i64, i64, i64) = store.conn.query_row(
+            "SELECT five_pity, four_pity, guaranteed_up, fate_point, total_pulls FROM game_gacha_state WHERE pool = ?1",
+            params![pool],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )?;
+        pools.push(GachaPoolView {
+            pool: pool.to_owned(),
+            five_pity: row.0,
+            four_pity: row.1,
+            guaranteed_up: row.2 != 0,
+            fate_point: row.3,
+            total_pulls: row.4,
+            // 规则版本 v1：初始公示口径（命定值 2、大小保底 50/50；§5.2.8 第 2 条）
+            rule_version: 1,
+        });
+    }
     Ok(ShopView {
         balance_vitality,
         entries,
+        pools,
     })
 }
 
@@ -1809,7 +1869,8 @@ pub fn gacha_pull<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
-    list_gacha_history(state)
+    // 返回本次条目（G-03）：pull 已返回全部历史，此处刷新页面顶部的最近列表
+    list_gacha_history(state, None, None)
 }
 
 /// 携带技能聚合效果（同类相加）：供秘境/判分奖励等接入点读取

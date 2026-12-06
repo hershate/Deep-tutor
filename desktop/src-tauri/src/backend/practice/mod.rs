@@ -411,6 +411,63 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         "dungeon_run_id",
         "dungeon_run_id INTEGER",
     )?;
+    // v12（B-s10/S2）：主观题草稿落库——应用被意外关闭后回到原题原文
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS practice_answer_drafts (
+            question_id INTEGER PRIMARY KEY REFERENCES practice_questions(id) ON DELETE CASCADE,
+            text TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );",
+    )?;
+    Ok(())
+}
+
+/// B-s10（S2）：读取某题的草稿（无草稿返回空串）
+pub fn get_answer_draft(state: &PracticeState, question_id: i64) -> Result<String> {
+    let store = state.store()?;
+    Ok(store
+        .conn
+        .query_row(
+            "SELECT text FROM practice_answer_drafts WHERE question_id = ?1",
+            params![question_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
+/// B-s10（S2）：保存草稿（800ms 防抖由前端负责；文本上限与作答一致 30000 字节）
+pub fn set_answer_draft(state: &PracticeState, question_id: i64, text: &str) -> Result<()> {
+    if text.len() > 30_000 {
+        return Err(BackendError::new(
+            "draft_too_long",
+            "草稿不能超过 30000 字节",
+        ));
+    }
+    let store = state.store()?;
+    let question_exists: bool = store.conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM practice_questions WHERE id = ?1)",
+        params![question_id],
+        |row| row.get(0),
+    )?;
+    if !question_exists {
+        return Err(BackendError::new("not_found", "题目不存在"));
+    }
+    store.conn.execute(
+        "INSERT INTO practice_answer_drafts (question_id, text, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(question_id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at",
+        params![question_id, text, now()?],
+    )?;
+    Ok(())
+}
+
+/// B-s10（S2）：清除草稿——提交、取消、放弃时调用（幂等，无草稿也 Ok）
+pub fn clear_answer_draft(state: &PracticeState, question_id: i64) -> Result<()> {
+    let store = state.store()?;
+    store.conn.execute(
+        "DELETE FROM practice_answer_drafts WHERE question_id = ?1",
+        params![question_id],
+    )?;
     Ok(())
 }
 
@@ -1883,6 +1940,8 @@ pub fn submit<R: Runtime>(
         events.extend(finalize_deferred_set(&tx, &set, &timestamp)?);
     }
     tx.commit()?;
+    // B-s10（S2）：提交成功即清草稿（草稿与作答分离存储，清理幂等）
+    clear_answer_draft(state, question_id)?;
     for event in events {
         emit(app, &event);
     }

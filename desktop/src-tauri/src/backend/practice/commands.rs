@@ -188,3 +188,28 @@ pub fn abandon_practice_answer<R: Runtime>(
 ) -> Result<PracticeSetDetail> {
     super::subjective::abandon(&app, &state.practice, answer_id)
 }
+
+// B-s10（S2）：主观题草稿三命令——读/写/清；写走后台（文本上限 30000 字节校验）
+#[tauri::command]
+pub fn get_practice_answer_draft(
+    state: State<'_, BackendState>,
+    questionId: i64,
+) -> Result<String> {
+    super::get_answer_draft(&state.practice, questionId)
+}
+
+#[tauri::command]
+pub fn set_practice_answer_draft<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    questionId: i64,
+    text: String,
+) -> Result<()> {
+    let _ = &app;
+    super::set_answer_draft(&state.practice, questionId, &text)
+}
+
+#[tauri::command]
+pub fn clear_practice_answer_draft(state: State<'_, BackendState>, questionId: i64) -> Result<()> {
+    super::clear_answer_draft(&state.practice, questionId)
+}

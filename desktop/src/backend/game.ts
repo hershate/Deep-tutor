@@ -54,6 +54,8 @@ export interface DungeonRun {
 
 export interface DungeonState {
   run: DungeonRun | null
+  /** 最近 10 次秘境（含本次），按时间倒序（G-12） */
+  history: DungeonRun[]
 }
 
 export interface InventoryItem {
@@ -86,9 +88,21 @@ export interface ShopEntry {
   cost: number
 }
 
+export interface GachaPoolView {
+  pool: string
+  fivePity: number
+  fourPity: number
+  guaranteedUp: boolean
+  fatePoint: number
+  totalPulls: number
+  ruleVersion: number
+}
+
 export interface ShopView {
   balanceVitality: number
   entries: ShopEntry[]
+  /** G-04（S2）：两个卡池的保底进度与规则版本 */
+  pools: GachaPoolView[]
 }
 
 export const gameBackend = {
@@ -109,7 +123,9 @@ export const gameBackend = {
   abandonDungeon: (runId: number) => invoke<DungeonState>('abandon_dungeon', { runId }),
   gachaPull: (pool: 'standard' | 'banner', pulls: 1 | 10, requestId: number | string) =>
     invoke<GachaHistoryEntry[]>('gacha_pull', { pool, pulls, requestId: String(requestId) }),
-  listGachaHistory: () => invoke<GachaHistoryEntry[]>('list_gacha_history'),
+  // G-11（S2）：游标分页（limit 上限 200，默认 90）
+  listGachaHistory: (beforeId?: number, limit?: number) =>
+    invoke<GachaHistoryEntry[]>('list_gacha_history', { beforeId, limit }),
   listInventory: () => invoke<InventoryItem[]>('list_inventory'),
   getShop: () => invoke<ShopView>('get_shop'),
   buyEquipment: (itemId: string, requestId: number | string) =>

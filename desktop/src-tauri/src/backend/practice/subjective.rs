@@ -197,6 +197,12 @@ pub fn submit<R: Runtime>(
         "practice.answer_submitted",
         json!({"setId": set_id, "questionId": question_id, "answerId": answer_id, "status": "grading"}),
     )?;
+    // B-s10：草稿随提交清空——在外层事务内直接删（clear_answer_draft 会新开
+    // 连接，IMMEDIATE 写锁未释放时立刻 database_busy）
+    tx.execute(
+        "DELETE FROM practice_answer_drafts WHERE question_id = ?1",
+        params![question_id],
+    )?;
     // 141#1：登记收窄为锁内瞬时插入（agent send 同款）——原先
     // grading_active.lock() 覆盖整个 IMMEDIATE 事务，BEGIN 在 busy_timeout
     // 上等待长写事务期间锁不释放，cancel/stop 在同一把锁上排队，取消入口
@@ -798,6 +804,7 @@ pub fn abandon<R: Runtime>(
         json!({"setId": task.set_id, "questionId": task.question_id, "answerId": answer_id, "answered": answered}),
     )?;
     tx.commit()?;
+    super::clear_answer_draft(state, task.question_id)?;
     emit(app, &event);
     super::detail(state, task.set_id)
 }

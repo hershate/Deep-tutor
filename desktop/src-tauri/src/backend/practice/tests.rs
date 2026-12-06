@@ -46,6 +46,9 @@ fn setup() -> (tauri::App<tauri::test::MockRuntime>, PracticeState) {
             super::commands::cancel_practice_answer,
             super::commands::resume_practice_answer,
             super::commands::abandon_practice_answer,
+            super::commands::get_practice_answer_draft,
+            super::commands::set_practice_answer_draft,
+            super::commands::clear_practice_answer_draft,
             crate::backend::providers::commands::get_provider_chat,
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))

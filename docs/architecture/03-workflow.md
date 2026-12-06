@@ -246,7 +246,7 @@ JWT 使用 HS256 和 7 天有效期；单活动会话在签发时撤销旧会话
 
 ## 8. 命令与事件一致性
 
-- `main.rs` 注册 210 个命令，前端直接调用 210 个（28 个后端客户端文件中 23 个含直接 `invoke(` 调用点，其余 5 个经 `client.ts` 封装）；命令名和 camelCase 参数由 IPC 测试与 TypeScript 类型共同约束。
+- `main.rs` 注册 213 个命令，前端直接调用 213 个（28 个后端客户端文件中 23 个含直接 `invoke(` 调用点，其余 5 个经 `client.ts` 封装）；命令名和 camelCase 参数由 IPC 测试与 TypeScript 类型共同约束。
 - `read_shared_plan_package`（按分享包字符串读取）只有客户端封装 `sharingBackend.readPackage`，没有页面调用方；SharedPlan 页实际只调用 `read_shared_plan`（令牌）与 `read_shared_plan_file`（文件路径）。
 - `events_since` 仅在 `cfg(test)` 构建中保留；`stream_provider_chat` 和 `get_agent_run` 已删除，当前读取与执行分别使用 `route_provider_chat` 和 `get_agent_session`。`fetch_webpage` IPC 壳已删除。
 - 所有后端事件使用 `{id,kind,payload,createdAt}` 和唯一 `backend://event` 通道。
