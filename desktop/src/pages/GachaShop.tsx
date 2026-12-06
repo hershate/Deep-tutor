@@ -70,7 +70,7 @@ export default function GachaShop({ notify }: { notify: (message: string) => voi
       </section>
       <section className="surface">
         <SectionHeader title="装备背包" description="点击切换携带状态；最多同时携带 4 件。" />
-        {inventory.length ? <div className="pet-actions">{inventory.map(item => <Button key={item.id} variant={item.carried ? 'primary' : 'ghost'} size="sm" disabled={busy !== ''} onClick={() => withBusy(`carry-${item.id}`, () => gameBackend.toggleCarryItem(item.id))}>{item.name}（{starLabel(item.stars)}{item.carried ? ' · 携带中' : ''} · {item.acquiredVia}）</Button>)}</div> : <p className="form-help">背包是空的：通过祈愿、商店或秘境获得装备。</p>}
+        {inventory.length ? <div className="pet-actions">{inventory.map(item => <Button key={item.id} variant={item.carried ? 'primary' : 'ghost'} size="sm" disabled={busy !== ''} onClick={() => withBusy(`carry-${item.id}`, () => gameBackend.toggleCarryItem(item.id))}>{item.name}（{starLabel(item.stars)}{item.carried ? ' · 携带中' : ''} · 已拥有 {item.count} 件）</Button>)}</div> : <p className="form-help">背包是空的：通过祈愿、商店或秘境获得装备。</p>}
       </section>
       <section className="surface">
         <SectionHeader title="抽卡历史（最近 90 抽）" description="种子逐抽落库，结果可复现审计。" />

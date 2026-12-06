@@ -307,6 +307,10 @@ pub fn migrate(conn: &Connection) -> Result<()> {
              PRAGMA foreign_keys = ON;",
         )?;
     }
+    // v11（S1-c）：题组归属——秘境代出题时记录所属运行，供练习页隔离与
+    // 「秘境题组只接受所属运行正在进行时的作答」校验使用（D-14 隔离部分）。
+    // 必须在基础建表与 v7 重建都结束之后执行：空库上表尚不存在，重建按
+    // 显式列拷贝会连带删掉先补的列
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS practice_sets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -314,6 +318,8 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             status TEXT NOT NULL,
             -- v7：随机/秘境模式无方案锚定，plan_id 放宽为可空（NULL=随机题组）
             plan_id INTEGER REFERENCES learning_plans(id) ON DELETE CASCADE,
+            -- v11（S1-c）：秘境代出题时的所属运行，普通/随机练习为 NULL
+            dungeon_run_id INTEGER,
             stage_id TEXT,
             provider_id TEXT NOT NULL,
             difficulty TEXT NOT NULL,
@@ -392,6 +398,16 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     subjective::migrate(conn)?;
     variants::migrate(conn)?;
     exams::migrate(conn)?;
+    // v11（S1-c）：题组归属——秘境代出题时记录所属运行，供练习页隔离与
+    // 「秘境题组只接受所属运行正在进行时的作答」校验使用（D-14 隔离部分）。
+    // 必须在基础建表与 v7 重建都结束之后执行：空库上表尚不存在，重建按
+    // 显式列拷贝会连带删掉先补的列；新库由基础 CREATE 直接带此列
+    crate::backend::store::ensure_column(
+        conn,
+        "practice_sets",
+        "dungeon_run_id",
+        "dungeon_run_id INTEGER",
+    )?;
     Ok(())
 }
 

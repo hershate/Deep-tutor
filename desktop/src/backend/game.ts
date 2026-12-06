@@ -48,6 +48,8 @@ export interface InventoryItem {
   stars: number
   carried: boolean
   acquiredVia: string
+  /** 同名聚合后的件数（S1/G-11） */
+  count: number
   createdAt: string
 }
 

@@ -626,12 +626,16 @@ fn gacha_pull_charges_energy_and_fills_history() {
         )
         .unwrap();
     assert_eq!(state_rows, 10);
-    // 库存同步入账 10 件
-    let inventory: i64 = store
+    // 库存同步入账 10 件（S1 聚合口径：按同名合并，行数=物品种数，计数和=10）
+    let inventory_total: i64 = store
         .conn
-        .query_row("SELECT COUNT(*) FROM game_inventory", [], |row| row.get(0))
+        .query_row(
+            "SELECT COALESCE(SUM(count), 0) FROM game_inventory",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
-    assert_eq!(inventory, 10);
+    assert_eq!(inventory_total, 10);
     // 种子已落库：再次十连使用延续链
     let history = gacha_pull(app.handle(), &state, "standard", 1).unwrap();
     assert_eq!(history.len(), 11);
@@ -659,15 +663,23 @@ fn shop_purchase_deducts_and_fails_without_balance() {
 fn toggle_carry_enforces_limit_of_four() {
     let (app, learning) = setup();
     let state = GameState::new(&learning);
-    let mut inventory_ids = Vec::new();
-    {
+    // S1 聚合口径后「买 5 件同名」只有一行，携带上限改用 5 件不同名装备验证
+    let inventory_ids: Vec<i64> = {
         let store = learning.store().unwrap();
-        grant(&store.conn, "vitality", 1000, "test", "t1").unwrap();
-    }
-    for _index in 0..5 {
-        let inventory = buy_equipment(app.handle(), &state, "eq-1-standard").unwrap();
-        inventory_ids.push(inventory[0].id);
-    }
+        ["eq-5-up", "eq-5-plain", "eq-4-up", "eq-4-a", "eq-4-b"]
+            .iter()
+            .map(|item_id| {
+                store
+                    .conn
+                    .execute(
+                        "INSERT INTO game_inventory (item_id, carried, acquired_via, count, created_at) VALUES (?1, 0, 'test', 1, '2026-12-06T00:00:00Z')",
+                        [item_id],
+                    )
+                    .unwrap();
+                store.conn.last_insert_rowid()
+            })
+            .collect()
+    };
     for id in inventory_ids.iter().take(4) {
         let updated = toggle_carry_item(app.handle(), &state, *id).unwrap();
         assert!(updated.iter().any(|item| item.id == *id && item.carried));
@@ -984,4 +996,206 @@ fn revive_succeeds_without_provider_and_keeps_run_active() {
     assert_eq!(run.status, "active");
     assert_eq!(run.lives, 3);
     assert_eq!(run.layer_set_id, None);
+}
+
+// S1-a（v11 CHECK）：越界写入被数据库约束拒绝，而不是被静默接受
+#[test]
+fn constraints_reject_out_of_range_writes() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    // 图鉴播种先行：空表上的 UPDATE 影响 0 行，不会触发约束
+    ensure_pets(&store.conn).unwrap();
+    store
+        .conn
+        .execute(
+            "UPDATE game_pets SET level = 999 WHERE line = 'chinese'",
+            [],
+        )
+        .unwrap_err();
+    store
+        .conn
+        .execute(
+            "UPDATE game_pets SET hunger = -5 WHERE line = 'chinese'",
+            [],
+        )
+        .unwrap_err();
+    store
+        .conn
+        .execute(
+            "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, created_at, updated_at) VALUES ('math', 'college', 'active', 1, 3, 3, 'normal', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')",
+            [],
+        )
+        .unwrap_err();
+    store
+        .conn
+        .execute(
+            "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, created_at, updated_at) VALUES ('math', 'senior', 'bogus', 1, 3, 3, 'normal', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')",
+            [],
+        )
+        .unwrap_err();
+    // 单活跃秘境：第二条 active 被（v11）部分唯一索引拒绝
+    let now = timestamp(now().unwrap()).unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, created_at, updated_at) VALUES ('math', 'senior', 'active', 1, 3, 3, 'normal', ?1, ?1)",
+            params![now],
+        )
+        .unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, created_at, updated_at) VALUES ('english', 'senior', 'active', 1, 3, 3, 'normal', ?1, ?1)",
+            params![now],
+        )
+        .unwrap_err();
+}
+
+// S1-a（G-11 聚合口径）：同名装备计数 +1，不再逐件成行
+#[test]
+fn inventory_aggregates_by_item() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    {
+        let store = learning.store().unwrap();
+        grant(&store.conn, "vitality", 1000, "test", "t1").unwrap();
+    }
+    let first = buy_equipment(app.handle(), &state, "eq-1-standard").unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].count, 1);
+    let second = buy_equipment(app.handle(), &state, "eq-1-standard").unwrap();
+    assert_eq!(second.len(), 1, "同名装备聚合同一行");
+    assert_eq!(second[0].id, first[0].id);
+    assert_eq!(second[0].count, 2);
+    // 运行期入账（秘境奖励关）同样走聚合
+    insert_inventory(
+        &learning.store().unwrap().conn,
+        "eq-1-standard",
+        "reward-layer",
+    )
+    .unwrap();
+    let rows = buy_equipment(app.handle(), &state, "eq-1-standard").unwrap();
+    assert_eq!(rows.len(), 1);
+    // 买 1（1）+ 买 2（2）+ 运行期入账（3）+ 买 3（4）
+    assert_eq!(rows[0].count, 4);
+}
+
+// S3/D-06：绝对限定「每安装一次」——结算按账本标记掉落一次；迁移对
+// 「遇过但未标记」的运行补发一次，重复迁移不重复补发
+#[test]
+fn absolute_layer_drops_once_per_install() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let now = timestamp(now().unwrap()).unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO practice_sets (id, mode, status, provider_id, difficulty, feedback_mode, kinds_json, total_questions, created_at, updated_at) VALUES (1, 'random', 'completed', 'test', 'adaptive', 'immediate', '[\"choice\"]', 5, ?1, ?1)",
+            params![now],
+        )
+        .unwrap();
+    let run_id = seed_run(&store, "math", 1, 3, "active", Some(1));
+    drop(store);
+    let state = GameState::new(&learning);
+    // 把首层设为绝对限定层并结算：掉落一次 + 写一次账本标记
+    {
+        let store = learning.store().unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE game_dungeon_runs SET layer_kind = 'absolute' WHERE id = ?1",
+                params![run_id],
+            )
+            .unwrap();
+    }
+    settle_dungeon_layer(app.handle(), &state, run_id).unwrap();
+    // 绝对限定层的掉落由账本标记判定（见下方断言）；结算返回里的
+    // absolute_hit 反映的是下一层掷签，值随机，不在此断言
+    {
+        let store = learning.store().unwrap();
+        let items: i64 = store
+            .conn
+            .query_row(
+                "SELECT COALESCE(SUM(count), 0) FROM game_inventory WHERE item_id = 'eq-absolute'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(items, 1, "绝对限定结算掉落一次");
+        let markers: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM game_currency_ledger WHERE source_type = 'absolute_drop'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(markers, 1);
+    }
+    // 迁移补发：构造「absolute_hit = 1 且已终态且无标记」的旧运行，重跑迁移补一次；
+    // 再跑一次不重复（幂等）
+    {
+        let store = learning.store().unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, layer_set_id, absolute_hit, created_at, updated_at) VALUES ('math', 'senior', 'completed', 2, 3, 1, 'absolute', NULL, 1, ?1, ?1)",
+                params![now],
+            )
+            .unwrap();
+        crate::backend::game::migrate(&store.conn).unwrap();
+        let items: i64 = store
+            .conn
+            .query_row(
+                "SELECT COALESCE(SUM(count), 0) FROM game_inventory WHERE item_id = 'eq-absolute'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(items, 2, "迁移补发一次");
+        crate::backend::game::migrate(&store.conn).unwrap();
+        let items: i64 = store
+            .conn
+            .query_row(
+                "SELECT COALESCE(SUM(count), 0) FROM game_inventory WHERE item_id = 'eq-absolute'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(items, 2, "重复迁移不重复补发");
+    }
+}
+
+// S1-a（D-09）：清空全部数据时技能表一并清空
+#[test]
+fn clear_all_also_clears_skills() {
+    let (app, learning) = setup();
+    {
+        let store = learning.store().unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO game_skills (line, skill_id, unlocked_at) VALUES ('chinese', 'checkin-vitality-2', '2026-12-06T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .conn
+                .query_row("SELECT COUNT(*) FROM game_skills", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        super::clear_all(&store.conn).unwrap();
+        assert_eq!(
+            store
+                .conn
+                .query_row("SELECT COUNT(*) FROM game_skills", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "重置后技能表必须清空（D-09）"
+        );
+    }
 }

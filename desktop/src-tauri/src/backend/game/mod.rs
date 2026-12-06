@@ -36,10 +36,10 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             line TEXT NOT NULL UNIQUE,
             active INTEGER NOT NULL DEFAULT 0,
-            level INTEGER NOT NULL DEFAULT 1,
-            hunger INTEGER NOT NULL DEFAULT 80,
-            cleanliness INTEGER NOT NULL DEFAULT 80,
-            mood INTEGER NOT NULL DEFAULT 80,
+            level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 60),
+            hunger INTEGER NOT NULL DEFAULT 80 CHECK (hunger BETWEEN 0 AND 100),
+            cleanliness INTEGER NOT NULL DEFAULT 80 CHECK (cleanliness BETWEEN 0 AND 100),
+            mood INTEGER NOT NULL DEFAULT 80 CHECK (mood BETWEEN 0 AND 100),
             career TEXT,
             appearance_json TEXT NOT NULL DEFAULT '{}',
             carried_skills TEXT NOT NULL DEFAULT '[]',
@@ -62,12 +62,12 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS game_dungeon_runs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             line TEXT NOT NULL,
-            stage TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'active',
+            stage TEXT NOT NULL CHECK (stage IN ('junior', 'senior')),
+            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'failed', 'abandoned')),
             current_layer INTEGER NOT NULL DEFAULT 1,
-            total_layers INTEGER NOT NULL,
-            lives INTEGER NOT NULL,
-            layer_kind TEXT NOT NULL DEFAULT 'normal',
+            total_layers INTEGER NOT NULL CHECK (total_layers > 0),
+            lives INTEGER NOT NULL CHECK (lives >= 0),
+            layer_kind TEXT NOT NULL DEFAULT 'normal' CHECK (layer_kind IN ('normal', 'reward', 'punish', 'absolute')),
             layer_set_id INTEGER,
             reward_essence INTEGER NOT NULL DEFAULT 0,
             reward_vitality INTEGER NOT NULL DEFAULT 0,
@@ -80,6 +80,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             item_id TEXT NOT NULL,
             carried INTEGER NOT NULL DEFAULT 0,
             acquired_via TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS game_gacha_state (
@@ -107,6 +108,159 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             unlocked_at TEXT NOT NULL
         );",
     )?;
+    migrate_v11(conn)?;
+    Ok(())
+}
+
+/// v11 迁移（计划 §10.3）：给既有库补 CHECK 约束、单活跃秘境部分唯一索引、
+/// 库存同名聚合；并把「遇过绝对限定层且已结算」的运行补发绝·星陨核（S3）。
+/// 重建表按官方 12 步包进一个事务（§7.2/§10.3 三条硬规则）：关外键在
+/// 事务之外、`foreign_key_check` 在提交之前、顺序为建新表→拷数据→删旧表→
+/// 改名（v7 的「先建新表」顺序是对的，这里沿用并补上它缺的事务与检查）
+fn migrate_v11(conn: &Connection) -> Result<()> {
+    let pets_has_check: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'game_pets' AND sql LIKE '%CHECK%level%')",
+        [],
+        |row| row.get(0),
+    )?;
+    let runs_has_check: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'game_dungeon_runs' AND sql LIKE '%CHECK%status%')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !pets_has_check || !runs_has_check {
+        // 空库（首启）由上面的 CREATE IF NOT EXISTS 直接建成新形态，无需重建
+        let level_cap = config::PRE_UNIVERSITY_LEVEL_CAP;
+        let pets = format!(
+            "CREATE TABLE game_pets_v11 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                line TEXT NOT NULL UNIQUE,
+                active INTEGER NOT NULL DEFAULT 0,
+                level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND {level_cap}),
+                hunger INTEGER NOT NULL DEFAULT 80 CHECK (hunger BETWEEN 0 AND 100),
+                cleanliness INTEGER NOT NULL DEFAULT 80 CHECK (cleanliness BETWEEN 0 AND 100),
+                mood INTEGER NOT NULL DEFAULT 80 CHECK (mood BETWEEN 0 AND 100),
+                career TEXT,
+                appearance_json TEXT NOT NULL DEFAULT '{{}}',
+                carried_skills TEXT NOT NULL DEFAULT '[]',
+                last_settled_at TEXT NOT NULL DEFAULT '',
+                weakened_since TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO game_pets_v11 (
+                id, line, active, level, hunger, cleanliness, mood, career,
+                appearance_json, carried_skills, last_settled_at, weakened_since, created_at, updated_at
+            )
+            SELECT id, line, active,
+                MIN(MAX(level, 1), {level_cap}),
+                MIN(MAX(hunger, 0), 100),
+                MIN(MAX(cleanliness, 0), 100),
+                MIN(MAX(mood, 0), 100),
+                career, appearance_json, carried_skills, last_settled_at, weakened_since, created_at, updated_at
+            FROM game_pets;
+            DROP TABLE game_pets;
+            ALTER TABLE game_pets_v11 RENAME TO game_pets;"
+        );
+        let runs = String::from(
+            "CREATE TABLE game_dungeon_runs_v11 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                line TEXT NOT NULL,
+                stage TEXT NOT NULL CHECK (stage IN ('junior', 'senior')),
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'failed', 'abandoned')),
+                current_layer INTEGER NOT NULL DEFAULT 1,
+                total_layers INTEGER NOT NULL CHECK (total_layers > 0),
+                lives INTEGER NOT NULL CHECK (lives >= 0),
+                layer_kind TEXT NOT NULL DEFAULT 'normal' CHECK (layer_kind IN ('normal', 'reward', 'punish', 'absolute')),
+                layer_set_id INTEGER,
+                reward_essence INTEGER NOT NULL DEFAULT 0,
+                reward_vitality INTEGER NOT NULL DEFAULT 0,
+                absolute_hit INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO game_dungeon_runs_v11 (
+                id, line, stage, status, current_layer, total_layers, lives, layer_kind,
+                layer_set_id, reward_essence, reward_vitality, absolute_hit, created_at, updated_at
+            )
+            SELECT id, line, stage, status,
+                MIN(MAX(current_layer, 1), total_layers + 1),
+                total_layers,
+                MAX(lives, 0),
+                layer_kind,
+                layer_set_id, reward_essence, reward_vitality, absolute_hit, created_at, updated_at
+            FROM game_dungeon_runs;
+            DROP TABLE game_dungeon_runs;
+            ALTER TABLE game_dungeon_runs_v11 RENAME TO game_dungeon_runs;",
+        );
+        let mut batch = String::from("PRAGMA foreign_keys = OFF;\nBEGIN IMMEDIATE;\n");
+        if !pets_has_check {
+            batch.push_str(&pets);
+            batch.push('\n');
+        }
+        if !runs_has_check {
+            batch.push_str(&runs);
+            batch.push('\n');
+        }
+        // 官方第 10 步：提交前核验外键（game 表没有入向外键，此处为护栏）
+        batch.push_str("PRAGMA foreign_key_check;\nCOMMIT;\nPRAGMA foreign_keys = ON;");
+        conn.execute_batch(&batch)?;
+        let violations: i64 =
+            conn.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        if violations > 0 {
+            return Err(BackendError::new(
+                "migration_failed",
+                "数据库迁移后的外键校验未通过，请从备份恢复后重试",
+            ));
+        }
+    }
+    // 单活跃秘境：先把多余 active（保留最新一条）标记为放弃，再由数据库兜底
+    conn.execute(
+        "UPDATE game_dungeon_runs SET status = 'abandoned', updated_at = ?1 WHERE status = 'active' AND id NOT IN (SELECT MAX(id) FROM game_dungeon_runs WHERE status = 'active')",
+        params![timestamp(now()?)?],
+    )?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS game_one_active_dungeon
+            ON game_dungeon_runs(status) WHERE status = 'active';",
+    )?;
+    // 库存同名聚合：仅在存在重名行时合并一次（保留最早行，计数求和、携带取或）
+    let has_duplicates: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM game_inventory GROUP BY item_id HAVING COUNT(*) > 1)",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_duplicates {
+        conn.execute_batch(
+            "UPDATE game_inventory SET
+                count = (SELECT COALESCE(SUM(d.count), 0) FROM game_inventory d WHERE d.item_id = game_inventory.item_id),
+                carried = (SELECT MAX(d.carried) FROM game_inventory d WHERE d.item_id = game_inventory.item_id)
+             WHERE id IN (SELECT MIN(id) FROM game_inventory GROUP BY item_id);
+             DELETE FROM game_inventory WHERE id NOT IN (SELECT MIN(id) FROM game_inventory GROUP BY item_id);",
+        )?;
+    }
+    // S3：为「遇过绝对限定层且该层已结算」的运行补发绝·星陨核；账本标记
+    // absolute-drop-{run_id} 是「每安装一次」的持久判定（与运行期同一口径）
+    let missed: Vec<i64> = {
+        let mut statement = conn.prepare(
+            "SELECT id FROM game_dungeon_runs WHERE absolute_hit = 1 AND status != 'active'",
+        )?;
+        let rows = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        rows
+    };
+    for run_id in missed {
+        let marker = format!("absolute-drop-{run_id}");
+        let inserted = conn.execute(
+            "INSERT OR IGNORE INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES ('vitality', 0, 'absolute_drop', ?1, ?2)",
+            params![marker, timestamp(now()?)?],
+        )?;
+        if inserted > 0 {
+            insert_inventory(conn, "eq-absolute", "absolute-compensation")?;
+        }
+    }
     Ok(())
 }
 
@@ -117,6 +271,8 @@ pub fn clear_all(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM game_inventory", [])?;
     conn.execute("DELETE FROM game_gacha_state", [])?;
     conn.execute("DELETE FROM game_gacha_history", [])?;
+    // D-09（S1）：技能表一并清空——此前漏掉，重置后 1 级宠物仍可携带高级技能
+    conn.execute("DELETE FROM game_skills", [])?;
     Ok(())
 }
 
@@ -759,9 +915,22 @@ pub fn settle_dungeon_layer<R: Runtime>(
         let pick = config::GACHA_FOUR_POOL[(roll_u64()? as usize) % config::GACHA_FOUR_POOL.len()];
         insert_inventory(&tx, pick, "reward-layer")?;
     }
-    if run.layer_kind == "absolute" && !run.absolute_hit {
-        // 绝对限定关：每安装限定一次，5★ 绝·星陨核
-        insert_inventory(&tx, "eq-absolute", "absolute-layer")?;
+    if run.layer_kind == "absolute" {
+        // S3/D-06：以账本标记判定「每安装一次」。旧条件 `!run.absolute_hit`
+        // 恒假——≥2 层的绝对限定在上一层结算掷签时已把 absolute_hit 置 1
+        let marker = format!("absolute-drop-{}", run.id);
+        let marked: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE source_type = 'absolute_drop' AND ref_id = ?1)",
+            params![marker],
+            |row| row.get(0),
+        )?;
+        if !marked {
+            insert_inventory(&tx, "eq-absolute", "absolute-layer")?;
+            tx.execute(
+                "INSERT OR IGNORE INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES ('vitality', 0, 'absolute_drop', ?1, ?2)",
+                params![marker, timestamp(now()?)?],
+            )?;
+        }
     }
     grant(
         &tx,
@@ -1074,6 +1243,8 @@ pub struct InventoryItem {
     pub stars: i64,
     pub carried: bool,
     pub acquired_via: String,
+    /// 同名聚合后的件数（S1/G-11）
+    pub count: i64,
     pub created_at: String,
 }
 
@@ -1119,17 +1290,25 @@ fn catalog_stars(item_id: &str) -> i64 {
 }
 
 fn insert_inventory(conn: &Connection, item_id: &str, acquired_via: &str) -> Result<()> {
-    conn.execute(
-        "INSERT INTO game_inventory (item_id, carried, acquired_via, created_at) VALUES (?1, 0, ?2, ?3)",
-        params![item_id, acquired_via, timestamp(now()?)?],
+    // S1 聚合口径：同名装备计数 +1（保留最早的获得来源与携带标记），没有
+    // 同名行才插入新行——陪跑逐件入库不再让背包无限增长（G-11 的聚合部分）
+    let updated = conn.execute(
+        "UPDATE game_inventory SET count = count + 1 WHERE item_id = ?1",
+        params![item_id],
     )?;
+    if updated == 0 {
+        conn.execute(
+            "INSERT INTO game_inventory (item_id, carried, acquired_via, count, created_at) VALUES (?1, 0, ?2, 1, ?3)",
+            params![item_id, acquired_via, timestamp(now()?)?],
+        )?;
+    }
     Ok(())
 }
 
 pub fn list_inventory(state: &GameState) -> Result<Vec<InventoryItem>> {
     let store = state.store()?;
     let mut statement = store.conn.prepare(
-        "SELECT id, item_id, carried, acquired_via, created_at FROM game_inventory ORDER BY id DESC",
+        "SELECT id, item_id, carried, acquired_via, count, created_at FROM game_inventory ORDER BY id DESC",
     )?;
     let rows = statement
         .query_map([], |row| {
@@ -1141,7 +1320,8 @@ pub fn list_inventory(state: &GameState) -> Result<Vec<InventoryItem>> {
                 item_id,
                 carried: row.get::<_, i64>(2)? != 0,
                 acquired_via: row.get(3)?,
-                created_at: row.get(4)?,
+                count: row.get(4)?,
+                created_at: row.get(5)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;

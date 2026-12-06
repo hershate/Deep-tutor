@@ -158,7 +158,8 @@ fn cleanup_preserves_valid_data_and_vacuum_reports_actual_results() {
     // v8：秘境闯关（game_dungeon_runs，Phase 3 切片 C）
     // v9：祈愿与装备（库存/祈愿状态/祈愿历史，Phase 4）
     // v10：技能与转职（game_skills；game_pets 增列，Phase 5/6）
-    assert_eq!(report["database"]["schemaVersion"], 10);
+    // v11：边界加固（CHECK 约束重建、单活跃秘境索引、库存聚合，S1）
+    assert_eq!(report["database"]["schemaVersion"], 11);
     assert_eq!(report["orphans"]["originals"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["scratch"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["plugins"].as_array().unwrap().len(), 2);
