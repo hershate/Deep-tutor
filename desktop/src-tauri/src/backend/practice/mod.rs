@@ -419,7 +419,62 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             updated_at TEXT NOT NULL
         );",
     )?;
+    // v13（S5/G-07）：难度带状态——按「领域 × 学段」维护首答正确率 EMA
+    // 与当前难度档（§8.3，目标正确率约 85%）
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS practice_difficulty_state (
+            line TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            ema_correct REAL NOT NULL DEFAULT 0.85,
+            samples INTEGER NOT NULL DEFAULT 0,
+            current_difficulty REAL NOT NULL DEFAULT 3,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (line, stage)
+        );",
+    )?;
     Ok(())
+}
+
+/// S5/G-07：读取难度带（无状态行返回默认：EMA 0.85、档位 3）
+fn difficulty_band(conn: &Connection, line: &str, stage: &str) -> Result<(f64, f64)> {
+    let row = conn
+        .query_row(
+            "SELECT ema_correct, current_difficulty FROM practice_difficulty_state WHERE line = ?1 AND stage = ?2",
+            params![line, stage],
+            |row| Ok((row.get::<_, f64>(0)?, row.get::<_, f64>(1)?)),
+        )
+        .optional()?;
+    Ok(row.unwrap_or((0.85, 3.0)))
+}
+
+/// S5/G-07：首答结果回写难度带——EMA 半衰期 10 题；正确率 <80% 档位下调
+/// 半档、>90% 上调半档，钳到 1..=5。返回（ema, difficulty）供测试与日志
+fn record_difficulty_outcome(
+    conn: &Connection,
+    line: &str,
+    stage: &str,
+    correct: bool,
+) -> Result<(f64, f64)> {
+    let now = now()?;
+    conn.execute(
+        "INSERT INTO practice_difficulty_state (line, stage, ema_correct, samples, current_difficulty, updated_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)
+         ON CONFLICT(line, stage) DO NOTHING",
+        params![line, stage, 0.85, 3.0, now],
+    )?;
+    conn.execute(
+        "UPDATE practice_difficulty_state SET
+            samples = samples + 1,
+            ema_correct = (ema_correct * 9.0 + ?3) / 10.0,
+            current_difficulty = MAX(1.0, MIN(5.0, current_difficulty
+                + CASE WHEN (ema_correct * 9.0 + ?3) / 10.0 < 0.80 THEN -0.5
+                       WHEN (ema_correct * 9.0 + ?3) / 10.0 > 0.90 THEN 0.5
+                       ELSE 0.0 END)),
+            updated_at = ?4
+         WHERE line = ?1 AND stage = ?2",
+        params![line, stage, if correct { 1.0 } else { 0.0 }, now],
+    )?;
+    let (ema, difficulty) = difficulty_band(conn, line, stage)?;
+    Ok((ema, difficulty))
 }
 
 /// B-s10（S2）：读取某题的草稿（无草稿返回空串）
@@ -638,9 +693,35 @@ fn generation_prompt(
 /// v7 随机模式提示词：无方案无资料，按 9 领域与学段出通用题。响应 schema
 /// 与 generation_prompt 完全一致（同一 QuestionDraft 解析器消费），citations
 /// 与 nodeIds 必空
-fn random_generation_prompt(input: &GenerateInput, existing: &[String]) -> Result<String> {
+fn random_generation_prompt(
+    conn: &Connection,
+    input: &GenerateInput,
+    existing: &[String],
+) -> Result<String> {
     let subject = input.subject_line.as_deref().unwrap_or("general");
     let stage = input.subject_stage.as_deref().unwrap_or("senior");
+    // S5/G-07：难度带——「自适应」在随机模式下按 EMA 档位出题（每题在
+    // [d−1, d+1] 内随机并逐题标注难度），固定档仍按用户所选直出
+    let difficulty_instruction = if input.difficulty.as_deref() == Some("adaptive") {
+        if let (Some(line), Some(stage)) = (
+            input.subject_line.as_deref(),
+            input.subject_stage.as_deref(),
+        ) {
+            let (ema, band) = difficulty_band(conn, line, stage)?;
+            let low = (band - 1.0).max(1.0);
+            let high = (band + 1.0).min(5.0);
+            format!(
+                "按难度带出题：当前学习档位 {band:.1}（近期首答正确率 {ema:.2}），每题难度在 {low} 到 {high} 之间取整数，且必须逐题在 difficulty 字段标注难度值。目标首答正确率约 85%——略高于学习者当前水平。"
+            )
+        } else {
+            "难度：整体中等（3 上下），逐题标注难度。".to_string()
+        }
+    } else {
+        format!(
+            "难度：{}",
+            input.difficulty.as_deref().unwrap_or("adaptive")
+        )
+    };
     let kinds = input.kinds.clone().unwrap_or_else(|| {
         vec![
             "choice".into(),
@@ -655,7 +736,7 @@ fn random_generation_prompt(input: &GenerateInput, existing: &[String]) -> Resul
         stage,
         subject,
         serde_json::to_string(&kinds)?,
-        input.difficulty.as_deref().unwrap_or("adaptive"),
+        difficulty_instruction,
     );
     let mut prompt = if existing.is_empty() {
         prompt
@@ -1137,7 +1218,7 @@ fn generate_questions<R: Runtime>(
             &historical,
         )?,
         // v7：随机模式无方案锚定，走独立提示词（无资料无节点，citations 必空）
-        None => random_generation_prompt(&input, &historical)?,
+        None => random_generation_prompt(&store.conn, &input, &historical)?,
     };
     let messages = vec![
         ChatMessage {
@@ -1841,6 +1922,22 @@ pub fn submit<R: Runtime>(
         }
     };
     let timestamp = now()?;
+    // S5/G-07：随机模式首答回写难度带（objective 看对错）
+    if set.mode == "random" {
+        if let Some(stage) = set
+            .stage_id
+            .as_deref()
+            .and_then(|s| s.strip_prefix("random:"))
+        {
+            let (line, stage) = match stage.split_once(':') {
+                Some((line, stage)) => (line, stage),
+                None => ("", "senior"),
+            };
+            if !line.is_empty() {
+                record_difficulty_outcome(&tx, line, stage, correct)?;
+            }
+        }
+    }
     tx.execute(
         "INSERT INTO practice_answers (question_id, set_id, response_json, score, max_score, correct, feedback_json, status, created_at) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, 'done', ?7)",
         params![question_id, set_id, serde_json::to_string(&answer)?, if correct { 1.0 } else { 0.0 }, correct, serde_json::to_string(&json!({"answer": expected, "explanation": explanation}))?, timestamp],

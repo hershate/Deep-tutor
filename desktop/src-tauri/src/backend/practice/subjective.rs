@@ -559,6 +559,22 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
         "subjective_graded",
         &format!("subjective-answer-{}", task.answer_id),
     )?;
+    // S5/⑮（S4）：随机模式主观题得分 ≥60% 记为正确，回写难度带
+    if set.mode == "random" {
+        if let Some(stage) = set
+            .stage_id
+            .as_deref()
+            .and_then(|s| s.strip_prefix("random:"))
+        {
+            let (line, stage) = match stage.split_once(':') {
+                Some((line, stage)) => (line, stage),
+                None => ("", "senior"),
+            };
+            if !line.is_empty() {
+                super::record_difficulty_outcome(&tx, line, stage, score >= 0.6)?;
+            }
+        }
+    }
     // B-11（23#2）：hints 模式承诺「只给提示不显示答案」——主观题的总体反馈
     // 文本即答案信号，写错题本会经错题本 UI 与错题变式提示词（variants JOIN
     // practice_mistakes）两个旁路泄露；与客观题路径（practice/mod.rs）同守卫

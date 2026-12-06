@@ -62,6 +62,8 @@ pub(crate) const TABLES: &[&str] = &[
     "practice_bookmarks",
     // v12（B-s10/S2）：主观题草稿入备份——AGENTS.md 备份红线（新表必须登记）
     "practice_answer_drafts",
+    // v13（S5/G-07）：难度带状态入备份
+    "practice_difficulty_state",
     "review_cards",
     "review_history",
     "knowledge_sessions",
