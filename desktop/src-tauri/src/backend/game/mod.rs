@@ -465,7 +465,8 @@ pub fn level_up<R: Runtime>(
     if level >= config::PRE_UNIVERSITY_LEVEL_CAP {
         return Err(BackendError::new(
             "level_cap",
-            "预大学段等级已到上限，转职（化形）尚未开放",
+            // D-01/S0：转职已开放，上限文案必须指引到真实出口，不再写「尚未开放」
+            "已到预大学段上限，请前往养成所转职",
         ));
     }
     let cost = config::level_up_cost(level);

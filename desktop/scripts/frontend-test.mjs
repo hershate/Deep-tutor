@@ -1174,3 +1174,24 @@ test('P-163：隐藏文件输入退出 Tab 序并带可访问名', () => {
     '插件安装必须由真实按钮触发文件选择器',
   )
 })
+
+// S0-①（D-01/D-02 防复发，计划 §10.6）：game.ts 导出的每个命令封装必须被
+// backend 目录之外的页面或组件引用——「命令在、入口无」这类问题由测试挡住
+test('S0-①：game 客户端导出的每个封装都被页面或组件引用', () => {
+  const clientSource = stripLineComments(readSource('../src/backend/game.ts'))
+  const methods = [...clientSource.matchAll(/^  (\w+): \(/gm)].map(match => match[1])
+  assert.ok(
+    methods.length >= 20,
+    `game.ts 应导出全部命令封装，实际解析到 ${methods.length} 个`,
+  )
+  // 调用可能跨行（`gameBackend\n  .activatePet(...)`）：去掉全部空白后再匹配
+  const consumers = listSourceFiles()
+    .filter(url => !url.pathname.endsWith('backend/game.ts'))
+    .map(url => stripLineComments(readFileSync(url, 'utf8')).replace(/\s+/g, ''))
+  for (const name of methods) {
+    assert.ok(
+      consumers.some(text => text.includes(`Backend.${name}`)),
+      `game.ts 的 ${name} 没有任何页面或组件引用（D-01 类「命令在、入口无」）`,
+    )
+  }
+})

@@ -168,9 +168,13 @@ fn level_up_stops_at_pre_university_cap() {
             .unwrap();
         grant(&store.conn, "essence", 100000, "test", "t1").unwrap();
     }
-    assert_eq!(
-        ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap_err()["code"],
-        "level_cap"
+    let error = ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap_err();
+    assert_eq!(error["code"], "level_cap");
+    // S0-①：转职已开放，上限文案必须指引到真实出口，不再写「尚未开放」
+    assert!(
+        error["message"].as_str().unwrap().contains("养成所"),
+        "level_cap 文案应指引前往养成所转职：{}",
+        error["message"]
     );
     let reloaded = overview(&GameState::new(&learning)).unwrap();
     assert_eq!(reloaded.pets[0].level, 60);

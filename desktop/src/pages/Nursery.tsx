@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, RefreshCw } from '../components/icons'
 import { Badge, Button, EmptyState, SectionHeader } from '../components/UI'
-import { backendErrorMessage, reportBackendError } from '../backend/client'
+import { backendErrorMessage, reportBackendError, expectedOutcomeHint } from '../backend/client'
 import type { QuestionSubject } from '../backend/practice'
 import {
   gameBackend,
@@ -59,6 +59,38 @@ export default function Nursery({ notify }: { notify: (message: string) => void 
     void loadSkills(line).catch(reportBackendError)
   }
 
+  /** D-11 基础版：余额不足走引导提示，只有意外错误才进红色通道 */
+  const reportOrHint = (error: unknown) => {
+    const hint = expectedOutcomeHint(error)
+    if (hint) notify(hint)
+    else reportBackendError(error, 'write')
+  }
+
+  // D-02（S0-①）：「管理选中」与「出战」分离——首页照看永远作用于出战伙伴
+  const activate = (line: QuestionSubject) => {
+    if (busy) return
+    setBusy(`activate-${line}`)
+    void gameBackend
+      .activatePet(line)
+      .then(next => { setOverview(next); notify('已设为出战，首页照看将作用于这只伙伴') })
+      .catch(reportOrHint)
+      .finally(() => setBusy(''))
+  }
+
+  // D-01（S0-①）：升级入口——费用 20 + 等级×10 源能，余额不足禁用并显示差额
+  const upgrade = (line: QuestionSubject, level: number) => {
+    if (busy) return
+    setBusy(`upgrade-${line}`)
+    void gameBackend
+      .levelUp(line)
+      .then(next => {
+        setOverview(next)
+        notify(`已升级到 Lv.${(next.pets.find(item => item.line === line)?.level ?? level + 1)}`)
+      })
+      .catch(reportOrHint)
+      .finally(() => setBusy(''))
+  }
+
   const toggleSkill = (skill: PetSkill) => {
     if (!skills || busy) return
     const carried = skills.filter(item => item.carried).map(item => item.id)
@@ -101,12 +133,16 @@ export default function Nursery({ notify }: { notify: (message: string) => void 
     {!overview && !loadError && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取养成数据…</div>}
     {overview && <>
       <section className="surface">
-        <SectionHeader title="伙伴一览" description="点击切换正在管理的伙伴；各宠物独立成长。" />
-        <div className="pet-actions">{overview.pets.map(item => <Button key={item.line} variant={item.line === selectedLine ? 'primary' : 'ghost'} size="sm" onClick={() => selectLine(item.line as QuestionSubject)}>{petLineNames[item.line] ?? item.line} · Lv.{item.level}{item.career ? ' · 已转职' : ''}{item.weakenedSince ? ' · 虚弱' : ''}</Button>)}</div>
+        <SectionHeader title="伙伴一览" description="点击切换正在管理的伙伴；「设为出战」决定首页照看与升级作用的对象。各宠物独立成长。" />
+        <div className="pet-actions">{overview.pets.map(item => <span key={item.line} className="pet-entry"><Button variant={item.line === selectedLine ? 'primary' : 'ghost'} size="sm" onClick={() => selectLine(item.line as QuestionSubject)}>{petLineNames[item.line] ?? item.line} · Lv.{item.level}{item.career ? ' · 已转职' : ''}{item.weakenedSince ? ' · 虚弱' : ''}{item.active ? ' · 出战中' : ''}</Button>{!item.active && <Button variant="secondary" size="sm" disabled={busy !== ''} title="首页照看与首页升级将作用于出战的伙伴" onClick={() => activate(item.line as QuestionSubject)}>设为出战</Button>}</span>)}</div>
       </section>
       {pet && <section className="surface">
         <SectionHeader title={`${petLineNames[selectedLine] ?? selectedLine}伙伴状态`} description={pet.career ? `已转职：${pet.career}` : '预大学形态；满 60 级可在下方转职'} action={<Badge tone={pet.weakenedSince ? 'red' : 'green'}>{pet.weakenedSince ? '虚弱' : '健康'}</Badge>} />
-        <div className="pet-stats"><span>饱食 {pet.hunger}</span><span>清洁 {pet.cleanliness}</span><span>心情 {pet.mood}</span></div>
+        <div className="pet-stats"><span>饱食 {pet.hunger}</span><span>清洁 {pet.cleanliness}</span><span>心情 {pet.mood}</span><span>源能 {overview.currencies.essence}</span><span>能量 {overview.currencies.vitality}</span></div>
+        {/* D-01（S0-①）：升级入口——费用 20 + 等级×10 源能；到上限改指转职 */}
+        {pet.level < 60 ? <div className="pet-actions">
+          <Button size="sm" disabled={busy !== '' || overview.currencies.essence < 20 + pet.level * 10} title={overview.currencies.essence < 20 + pet.level * 10 ? `源能不足，还差 ${20 + pet.level * 10 - overview.currencies.essence}` : undefined} onClick={() => upgrade(selectedLine, pet.level)}>{busy === `upgrade-${selectedLine}` ? '正在升级…' : `升级到 Lv.${pet.level + 1}（${20 + pet.level * 10} 源能）`}</Button>
+        </div> : <p className="form-help">已到预大学段上限（60 级）：可在下方「门类转职」晋升。</p>}
       </section>}
       <section className="surface">
         <SectionHeader title="技能携带" description={`解锁后可携带；最多 4 个。携带技能的效果只作用于游戏经济与秘境辅助。`} />

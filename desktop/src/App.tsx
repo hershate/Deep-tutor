@@ -264,7 +264,9 @@ export default function App() {
       // （后端 learning/knowledge.rs 的 set_reading_progress），它既不改 kv
       // 集合也不发 state.changed，原前缀表漏配导致「今日」页的下一站目标
       // 持续指向已完成阶段，直到无关事件偶然命中前缀才自愈
-      if (active && ['state.changed', 'plan.', 'study.checkin', 'study.progress_changed', 'security.session_started', 'focus.', 'practice.', 'review.', 'game.'].some(prefix => event.kind.startsWith(prefix))) void load().catch(error => { if (active) { setHomeSummaryError(backendErrorMessage(error)); reportBackendError(error) } })
+      // D-19（S0-①）：补 lecture.——讲义单元完成发源能/能量但只发
+      // lecture.unit_completed，原前缀表漏配导致首页余额不刷新
+      if (active && ['state.changed', 'plan.', 'study.checkin', 'study.progress_changed', 'security.session_started', 'focus.', 'practice.', 'review.', 'game.', 'lecture.'].some(prefix => event.kind.startsWith(prefix))) void load().catch(error => { if (active) { setHomeSummaryError(backendErrorMessage(error)); reportBackendError(error) } })
     }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(reportBackendError)
     return () => { active = false; stop?.() }
   }, [ready, loginRequired, summaryReload])
