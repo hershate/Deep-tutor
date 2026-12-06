@@ -930,7 +930,8 @@ pub fn start_dungeon<R: Runtime>(
     let detail = crate::backend::practice::generate(
         app,
         practice,
-        random_layer_input(line, stage, layer_kind),
+        // 运行行尚未创建，归属在建行后回填（见下方 UPDATE）
+        random_layer_input(line, stage, layer_kind, 0),
     )?;
     store.conn.execute(
         "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, layer_set_id, created_at, updated_at) VALUES (?1, ?2, 'active', 1, ?3, ?4, 'normal', ?5, ?6, ?6)",
@@ -944,6 +945,11 @@ pub fn start_dungeon<R: Runtime>(
         ],
     )?;
     let run_id = store.conn.last_insert_rowid();
+    // D-14（S1）：首层题组的归属在建行后回填（出题先于建行，见上方原子性注释）
+    store.conn.execute(
+        "UPDATE practice_sets SET dungeon_run_id = ?1 WHERE id = ?2",
+        params![run_id, detail.set.id],
+    )?;
     let event = Store::event(
         &store.conn,
         "game.dungeon_started",
@@ -954,7 +960,7 @@ pub fn start_dungeon<R: Runtime>(
     dungeon_state(state)
 }
 
-fn random_layer_input(line: &str, stage: &str, kind: &str) -> GenerateInput {
+fn random_layer_input(line: &str, stage: &str, kind: &str, run_id: i64) -> GenerateInput {
     GenerateInput {
         plan_id: None,
         stage_id: None,
@@ -974,6 +980,9 @@ fn random_layer_input(line: &str, stage: &str, kind: &str) -> GenerateInput {
         pass_score_percent: None,
         subject_line: Some(line.to_owned()),
         subject_stage: Some(stage.to_owned()),
+        // D-14（S1）：题组归属——练习页据此把它隔离出历史，作答校验据此
+        // 限制「所属运行正在进行且是当前层」
+        dungeon_run_id: Some(run_id),
     }
 }
 
@@ -1145,7 +1154,7 @@ pub fn ensure_dungeon_layer<R: Runtime>(
     let detail = crate::backend::practice::generate(
         app,
         practice,
-        random_layer_input(&run.line, &run.stage, &run.layer_kind),
+        random_layer_input(&run.line, &run.stage, &run.layer_kind, run.id),
     )?;
     store.conn.execute(
         "UPDATE game_dungeon_runs SET layer_set_id = ?1, updated_at = ?2 WHERE id = ?3 AND status = 'active'",

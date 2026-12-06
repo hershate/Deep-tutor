@@ -80,6 +80,7 @@ fn input(plan_id: &str, count: u32, kinds: Vec<&str>, feedback: &str) -> Generat
         plan_id: Some(plan_id.into()),
         subject_line: None,
         subject_stage: None,
+        dungeon_run_id: None,
         stage_id: None,
         node_id: None,
         count: Some(count),
@@ -1076,6 +1077,7 @@ fn random_input(subject_line: Option<&str>, subject_stage: Option<&str>) -> Gene
         subject_line: subject_line.map(str::to_owned),
         subject_stage: subject_stage.map(str::to_owned),
         stage_id: None,
+        dungeon_run_id: None,
         node_id: None,
         count: Some(1),
         difficulty: Some("adaptive".into()),
@@ -1182,4 +1184,86 @@ fn mistakes_survive_random_sets_with_null_plan() {
     assert_eq!(list[0]["planId"], "");
     let export = super::export_mistakes(app.handle(), &state).unwrap();
     assert_eq!(export["mistakes"].as_array().unwrap().len(), 1);
+}
+
+// S1-c（D-14）：秘境题组不出现在练习页历史；只在「所属运行正在进行且是
+// 当前层」时可作答——运行结束或被顶替后作答返回 dungeon_set_closed
+#[test]
+fn dungeon_bound_sets_are_isolated_from_practice_page() {
+    let (app, state) = setup();
+    // 本用例需要窗口走 IPC：自行建「main」（既有用例各自建窗，setup 不建）
+    tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let window = app.get_webview_window("main").unwrap();
+    let now = "2026-12-06T00:00:00Z";
+    let (set_id, question_id, closed_run_id) = {
+        let store = state.store().unwrap();
+        // 一套「属于已结束秘境」的题组
+        store
+            .conn
+            .execute(
+                "INSERT INTO game_dungeon_runs (line, stage, status, current_layer, total_layers, lives, layer_kind, layer_set_id, created_at, updated_at) VALUES ('math', 'senior', 'abandoned', 1, 3, 0, 'normal', NULL, ?1, ?1)",
+                params![now],
+            )
+            .unwrap();
+        let closed_run = store.conn.last_insert_rowid();
+        store
+            .conn
+            .execute(
+                "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, dungeon_run_id, created_at, updated_at) VALUES ('random', 'ready', NULL, 'random:math:senior', 'test', 'adaptive', 'immediate', '[\"choice\"]', 1, ?1, ?2, ?2)",
+                params![closed_run, now],
+            )
+            .unwrap();
+        let set_id = store.conn.last_insert_rowid();
+        store
+            .conn
+            .execute(
+                "INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty) VALUES (?1, 0, 'choice', '2+2=?', '[\"4\",\"5\"]', '0', '', '4', '[]', '[]', 1)",
+                params![set_id],
+            )
+            .unwrap();
+        let question_id: i64 = store
+            .conn
+            .query_row(
+                "SELECT id FROM practice_questions WHERE set_id = ?1",
+                params![set_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        (set_id, question_id, closed_run)
+    };
+    // 练习页历史不列秘境题组
+    let history = ipc(&window, "list_practice_history", json!({})).unwrap();
+    assert!(history
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["id"] != set_id));
+    // 已结束运行的题组：作答被拒绝
+    let error = ipc(
+        &window,
+        "submit_practice_answer",
+        json!({ "setId": set_id, "questionId": question_id, "answer": 1 }),
+    )
+    .unwrap_err();
+    assert_eq!(error["code"], "dungeon_set_closed");
+    // 把运行改回进行中且当前层指向本题组：作答放行
+    {
+        let store = state.store().unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE game_dungeon_runs SET status = 'active', layer_set_id = ?1 WHERE id = ?2",
+                params![set_id, closed_run_id],
+            )
+            .unwrap();
+    }
+    let submitted = ipc(
+        &window,
+        "submit_practice_answer",
+        json!({ "setId": set_id, "questionId": question_id, "answer": 0 }),
+    )
+    .unwrap();
+    assert_eq!(submitted["answer"]["correct"], true);
 }

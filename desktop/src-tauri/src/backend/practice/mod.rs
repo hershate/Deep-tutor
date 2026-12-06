@@ -210,6 +210,9 @@ pub struct GenerateInput {
     /// 随机模式：9 大学习领域 id（chinese…geography）与学段标签
     pub subject_line: Option<String>,
     pub subject_stage: Option<String>,
+    /// S1（D-14）：秘境代出题时的所属运行——普通/随机练习为 None。
+    /// 带归属的题组不出现在练习页历史，也只在所属运行进行中时可作答
+    pub dungeon_run_id: Option<i64>,
 }
 
 /// 随机模式的学科领域白名单（B-s14/S0-②）：与 game/config.rs 的
@@ -895,8 +898,8 @@ pub fn generate<R: Runtime>(
         )?)?)
     };
     tx.execute(
-        "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, variant_of, exam_time_limit_minutes, pass_score_percent, total_questions, node_id, created_at, updated_at) VALUES (?1, 'generating', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
-        params![mode, plan_fk, stage_id, provider_id, input.difficulty.as_deref().unwrap_or("adaptive"), feedback_mode, serde_json::to_string(&kinds)?, input.variant_of, exam_config.map(|config| config.0), exam_config.map(|config| config.1), count, input.node_id, timestamp],
+        "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, variant_of, exam_time_limit_minutes, pass_score_percent, total_questions, node_id, dungeon_run_id, created_at, updated_at) VALUES (?1, 'generating', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
+        params![mode, plan_fk, stage_id, provider_id, input.difficulty.as_deref().unwrap_or("adaptive"), feedback_mode, serde_json::to_string(&kinds)?, input.variant_of, exam_config.map(|config| config.0), exam_config.map(|config| config.1), count, input.node_id, input.dungeon_run_id, timestamp],
     )?;
     let id = tx.last_insert_rowid();
     let event = Store::event(
@@ -1024,6 +1027,7 @@ fn generate_questions<R: Runtime>(
         pass_score_percent: None,
         subject_line,
         subject_stage,
+        dungeon_run_id: None,
     };
     let variant = variant_of
         .map(|source_id| {
@@ -1721,6 +1725,7 @@ pub fn submit<R: Runtime>(
             "练习尚未生成完成或已提交",
         ));
     }
+    ensure_set_answerable(&tx, set_id)?;
     exams::ensure_accepting(&set)?;
     let (kind, expected, explanation, nodes, options): (String, String, String, String, String) = tx.query_row(
         "SELECT kind, answer_json, explanation, node_ids_json, options_json FROM practice_questions WHERE id = ?1 AND set_id = ?2",
@@ -1903,11 +1908,39 @@ pub fn submit<R: Runtime>(
     })
 }
 
+/// D-14（S1）：秘境题组只接受「所属运行正在进行且本题组是当前层」时的作答；
+/// 普通练习与用户随机练习（无归属）不受限。这封住两条越线路径：
+/// 练习页绕过秘境页直接作答秘境题组、对已结束运行的旧题组继续刷题
+pub(crate) fn ensure_set_answerable(conn: &Connection, set_id: i64) -> Result<()> {
+    let dungeon_run_id: Option<i64> = conn.query_row(
+        "SELECT dungeon_run_id FROM practice_sets WHERE id = ?1",
+        params![set_id],
+        |row| row.get(0),
+    )?;
+    let Some(run_id) = dungeon_run_id else {
+        return Ok(());
+    };
+    let (status, layer_set_id): (String, Option<i64>) = conn.query_row(
+        "SELECT status, layer_set_id FROM game_dungeon_runs WHERE id = ?1",
+        params![run_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if status == "active" && layer_set_id == Some(set_id) {
+        return Ok(());
+    }
+    Err(BackendError::new(
+        "dungeon_set_closed",
+        "这道题属于已结束的秘境层，不能再作答",
+    ))
+}
+
 pub fn history(state: &PracticeState) -> Result<Vec<PracticeSet>> {
     let store = state.store()?;
-    let mut statement = store
-        .conn
-        .prepare("SELECT id FROM practice_sets ORDER BY id DESC LIMIT 50")?;
+    // D-14（S1）：秘境代出题的题组（dungeon_run_id 非空）不出现在练习页
+    // 历史——秘境层的入口只有秘境页，练习页的「恢复作答」不该触达它们
+    let mut statement = store.conn.prepare(
+        "SELECT id FROM practice_sets WHERE dungeon_run_id IS NULL ORDER BY id DESC LIMIT 50",
+    )?;
     let ids = statement
         .query_map([], |row| row.get::<_, i64>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;

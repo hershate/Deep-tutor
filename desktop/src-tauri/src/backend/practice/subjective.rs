@@ -150,6 +150,7 @@ pub fn submit<R: Runtime>(
             "练习尚未生成完成或已提交",
         ));
     }
+    super::ensure_set_answerable(&tx, set_id)?;
     super::exams::ensure_accepting(&set)?;
     let rubric: String = tx.query_row(
         "SELECT rubric_json FROM practice_questions WHERE id = ?1 AND set_id = ?2 AND kind IN ('short', 'essay')",

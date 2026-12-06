@@ -15,6 +15,7 @@ fn generate_subjectives(
             plan_id: Some(plan_id.into()),
             subject_line: None,
             subject_stage: None,
+            dungeon_run_id: None,
             stage_id: None,
             node_id: None,
             count: Some(2),

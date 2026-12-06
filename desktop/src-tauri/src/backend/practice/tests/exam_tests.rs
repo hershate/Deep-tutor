@@ -5,6 +5,7 @@ fn exam_input(plan_id: &str, count: u32, kinds: Vec<&str>) -> GenerateInput {
         plan_id: Some(plan_id.into()),
         subject_line: None,
         subject_stage: None,
+        dungeon_run_id: None,
         stage_id: None,
         node_id: None,
         count: Some(count),
