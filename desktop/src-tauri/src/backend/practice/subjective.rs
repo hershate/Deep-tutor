@@ -545,13 +545,13 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
     } else {
         crate::backend::game::config::GRANT_SUBJECTIVE_SHORT_VITALITY
     };
-    crate::backend::game::grant(
+    crate::backend::game::grant_relaxed(
         &tx,
         "vitality",
         base * (100 + bonus_pct) / 100,
         "subjective_graded",
         &format!("subjective-answer-{}", task.answer_id),
-    )?;
+    );
     // B-11（23#2）：hints 模式承诺「只给提示不显示答案」——主观题的总体反馈
     // 文本即答案信号，写错题本会经错题本 UI 与错题变式提示词（variants JOIN
     // practice_mistakes）两个旁路泄露；与客观题路径（practice/mod.rs）同守卫

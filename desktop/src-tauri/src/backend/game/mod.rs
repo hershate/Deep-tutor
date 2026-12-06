@@ -399,14 +399,21 @@ fn settle_pet(
     now: OffsetDateTime,
 ) -> Result<(i64, i64, i64, Option<String>, i64)> {
     let factor = if halved { 0.5 } else { 1.0 };
-    // 解析失败（含空串的新宠）视为刚结算，不衰减，只补记结算时间
+    // 解析失败（含空串的新宠）视为刚结算，不衰减，只补记结算时间。
+    // D-07（S1）：时钟回拨使 past 晚于 now 时 days 必须钳到 0——负天数会让
+    // 衰减反向增涨且无上限；大幅前拨按单次计入上限收敛（§7.4，可配置）
     let days = OffsetDateTime::parse(settled_at, &Rfc3339)
-        .map(|past| (now - past).as_seconds_f64() / 86_400.0)
+        .map(|past| {
+            ((now - past).as_seconds_f64() / 86_400.0)
+                .max(0.0)
+                .min(config::SETTLE_MAX_CATCHUP_DAYS as f64)
+        })
         .unwrap_or(0.0);
     let decay = |rate: f64| (rate * days * factor).floor() as i64;
-    let new_hunger = (hunger - decay(config::DECAY_HUNGER_PER_DAY)).max(0);
-    let new_cleanliness = (cleanliness - decay(config::DECAY_CLEANLINESS_PER_DAY)).max(0);
-    let new_mood = (mood - decay(config::DECAY_MOOD_PER_DAY)).max(0);
+    let new_hunger = (hunger - decay(config::DECAY_HUNGER_PER_DAY)).clamp(0, config::STAT_CAP);
+    let new_cleanliness =
+        (cleanliness - decay(config::DECAY_CLEANLINESS_PER_DAY)).clamp(0, config::STAT_CAP);
+    let new_mood = (mood - decay(config::DECAY_MOOD_PER_DAY)).clamp(0, config::STAT_CAP);
     let mut new_level = level;
     let mut weakened = weakened_since.map(str::to_owned);
     if new_hunger == 0 || new_cleanliness == 0 || new_mood == 0 {
@@ -476,7 +483,9 @@ fn settle_pets(conn: &Connection) -> Result<()> {
             now,
         )?;
         tx.execute(
-            "UPDATE game_pets SET hunger = ?1, cleanliness = ?2, mood = ?3, weakened_since = ?4, level = ?5, last_settled_at = ?6, updated_at = ?6 WHERE id = ?7",
+            // D-07（S1）：last_settled_at 只增不减——时钟回拨后回写更早的
+            // 时间戳会让下一轮把「倒流区间」重新衰减一遍
+            "UPDATE game_pets SET hunger = ?1, cleanliness = ?2, mood = ?3, weakened_since = ?4, level = ?5, last_settled_at = MAX(last_settled_at, ?6), updated_at = MAX(updated_at, ?6) WHERE id = ?7",
             params![hunger, cleanliness, mood, weakened, level, timestamp(now)?, id],
         )?;
     }
@@ -491,6 +500,7 @@ pub fn care_for_pet<R: Runtime>(
     state: &GameState,
     line: &str,
     action: &str,
+    request_id: Option<String>,
 ) -> Result<GameOverview> {
     if !config::ATTRIBUTE_LINES.contains(&line) {
         return Err(BackendError::new(
@@ -519,6 +529,16 @@ pub fn care_for_pet<R: Runtime>(
         params![line],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
+    // B-s8（S1）：状态已满是预期结果（stat_full），不扣费——旧实现先扣 5 能量
+    // 再把已经满的状态加到上限，白扣
+    let full = match action {
+        "feed" => hunger >= config::STAT_CAP,
+        "clean" => cleanliness >= config::STAT_CAP,
+        _ => mood >= config::STAT_CAP,
+    };
+    if full {
+        return Err(BackendError::new("stat_full", "该项状态已满，无需照看"));
+    }
     if vitality < config::CARE_COST_VITALITY {
         return Err(BackendError::new(
             "insufficient_vitality",
@@ -526,9 +546,13 @@ pub fn care_for_pet<R: Runtime>(
         ));
     }
     let now = now()?;
+    // S1：requestId 幂等键——同一请求重试不再二次扣费；缺省回退时间戳
+    // （旧客户端/测试口径）
     let ref_id = format!(
         "care-{line}-{action}-{}",
-        now.unix_timestamp_nanos() / 1_000_000
+        request_id
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| (now.unix_timestamp_nanos() / 1_000_000).to_string())
     );
     grant(
         &tx,
@@ -598,9 +622,11 @@ pub fn activate_pet<R: Runtime>(
 }
 
 pub fn level_up<R: Runtime>(
-    app: &tauri::AppHandle<R>,
+    app: &AppHandle<R>,
     state: &GameState,
     line: &str,
+    times: i64,
+    request_id: Option<String>,
 ) -> Result<GameOverview> {
     if !config::ATTRIBUTE_LINES.contains(&line) {
         return Err(BackendError::new(
@@ -608,16 +634,43 @@ pub fn level_up<R: Runtime>(
             "未知的宠物属性线",
         ));
     }
+    if !(1..=config::LEVEL_UP_MAX_TIMES).contains(&times) {
+        return Err(BackendError::new(
+            "invalid_level_up_times",
+            "单次升级的级数必须在 1 到 10 之间",
+        ));
+    }
     let mut store = state.store()?;
     let tx = store
         .conn
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure_pets(&tx)?;
-    let level: i64 = tx.query_row(
+    let mut level: i64 = tx.query_row(
         "SELECT level FROM game_pets WHERE line = ?1",
         params![line],
         |row| row.get(0),
     )?;
+    // S1（§6.2.2/§7.8）：批量升级在同一个事务内逐级推进，每级一个独立幂等键
+    // `level-up-{line}-{目标级}-{批次}`——同批次重放不重复扣费，直接跳到下一级
+    let batch = match request_id.filter(|value| !value.is_empty()) {
+        Some(value) => value,
+        None => format!("ts-{}", timestamp(now()?)?),
+    };
+    let batch_ref = format!("level-up-batch-{line}-{batch}");
+    // 批次完成标记：重试整批时直接返回现状。没有这层标记，重放会从「新等级」
+    // 继续往上升级（第一次成功把等级抬高，重放按新等级再计费）
+    let batch_done: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE source_type = 'level_up_batch' AND ref_id = ?1)",
+        params![batch_ref],
+        |row| row.get(0),
+    )?;
+    if batch_done {
+        drop(tx);
+        drop(store);
+        return overview(state);
+    }
+    // 起步就在上限：返回 level_cap（指引转职）；部分升级后触顶则算成功，
+    // 下一次调用自然返回 level_cap
     if level >= config::PRE_UNIVERSITY_LEVEL_CAP {
         return Err(BackendError::new(
             "level_cap",
@@ -625,37 +678,55 @@ pub fn level_up<R: Runtime>(
             "已到预大学段上限，请前往养成所转职",
         ));
     }
-    let cost = config::level_up_cost(level);
-    let balance: i64 = tx.query_row(
-        "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'essence'",
-        [],
-        |row| row.get(0),
-    )?;
-    if balance < cost {
-        return Err(BackendError::new(
-            "insufficient_essence",
-            "源能不足，无法升级",
-        ));
+    let mut last_cost = 0;
+    for _step in 0..times {
+        if level >= config::PRE_UNIVERSITY_LEVEL_CAP {
+            break;
+        }
+        let target = level + 1;
+        let cost = config::level_up_cost(level);
+        let balance: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'essence'",
+            [],
+            |row| row.get(0),
+        )?;
+        if balance < cost {
+            return Err(BackendError::new(
+                "insufficient_essence",
+                "源能不足，无法升级",
+            ));
+        }
+        // 账本即余额唯一来源：升级消耗以负入账登记，(source_type, ref_id) 幂等
+        // 挡住同批次内同目标级重复扣费
+        tx.execute(
+            "INSERT OR IGNORE INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES ('essence', ?1, 'level_up', ?2, ?3)",
+            params![-cost, format!("level-up-{line}-{target}-{batch}"), timestamp(now()?)?],
+        )?;
+        let inserted = tx.last_insert_rowid();
+        let changed = tx.execute(
+            "UPDATE game_pets SET level = level + 1, updated_at = ?1 WHERE line = ?2 AND level = ?3",
+            params![timestamp(now()?)?, line, level],
+        )?;
+        if inserted == 0 {
+            // 同批次重放：该目标级已在先前请求里扣过费、升过级，跳过
+            continue;
+        }
+        if changed == 0 {
+            return Err(BackendError::new("level_up_race", "升级并发冲突，请重试"));
+        }
+        unlock_skills_for_level(&tx, line, target)?;
+        level = target;
+        last_cost = cost;
     }
-    // 账本即余额唯一来源：升级消耗以负入账登记，(source_type, ref_id) 幂等
-    // 挡住同目标等级重复扣费
+    // 批次完成标记（与升级同事务）：整批重试时在函数入口直接返回现状
     tx.execute(
-        "INSERT OR IGNORE INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES ('essence', ?1, 'level_up', ?2, ?3)",
-        params![-cost, format!("{line}:{}", level + 1), timestamp(now()?)?],
+        "INSERT OR IGNORE INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES ('vitality', 0, 'level_up_batch', ?1, ?2)",
+        params![batch_ref, timestamp(now()?)?],
     )?;
-    let inserted = tx.last_insert_rowid();
-    let changed = tx.execute(
-        "UPDATE game_pets SET level = level + 1, updated_at = ?1 WHERE line = ?2 AND level = ?3",
-        params![timestamp(now()?)?, line, level],
-    )?;
-    if inserted == 0 || changed == 0 {
-        return Err(BackendError::new("level_up_race", "升级并发冲突，请重试"));
-    }
-    unlock_skills_for_level(&tx, line, level + 1)?;
     let event = Store::event(
         &tx,
         "game.pet_level_up",
-        json!({ "line": line, "level": level + 1, "cost": cost }),
+        json!({ "line": line, "level": level, "cost": last_cost }),
     )?;
     tx.commit()?;
     emit(app, &event);
@@ -675,6 +746,36 @@ pub(crate) fn grant(
         "INSERT OR IGNORE INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![kind, amount, source_type, ref_id, timestamp(now()?)?],
     )?;
+    Ok(())
+}
+
+/// 激励层「收入」入账的降级封装（§7.7/D-12）：入账失败不传播到学习调用方
+/// ——复习、练习、打卡、专注的学习事务照常提交；缺失的奖励记
+/// `game.reward_missed` 事件（尽力而为，事件写失败同样不传播）。
+/// 只用于收入入账；扣费类必须用严格的 grant 保证账目一致
+pub(crate) fn grant_relaxed(
+    conn: &Connection,
+    kind: &str,
+    amount: i64,
+    source_type: &str,
+    ref_id: &str,
+) -> Result<()> {
+    if let Err(error) = grant(conn, kind, amount, source_type, ref_id) {
+        eprintln!(
+            "grant_relaxed: {source_type}/{ref_id} 入账失败（{}：{}）",
+            error.code, error.message
+        );
+        let _ = Store::event(
+            conn,
+            "game.reward_missed",
+            json!({
+                "sourceType": source_type,
+                "refId": ref_id,
+                "kind": kind,
+                "amount": amount,
+            }),
+        );
+    }
     Ok(())
 }
 
@@ -795,7 +896,21 @@ pub fn start_dungeon<R: Runtime>(
             "未知的宠物属性线",
         ));
     }
+    // B-s4（S1）：学段白名单——此前原样进入出题提示词；practice 侧已有
+    // 同口径白名单（S0-②），这里是命令边界的第一道
+    if !["junior", "senior"].contains(&stage) {
+        return Err(BackendError::new(
+            "invalid_dungeon_stage",
+            "秘境学段只能是 junior（初中）或 senior（高中）",
+        ));
+    }
     let store = state.store()?;
+    // §7.8（S1）：历史上有 failed 的旧运行时先自动标记为放弃，让用户直接
+    // 开新秘境（失败态的「放弃」在 S0-③ 已放开，这里消灭开启前的手动一步）
+    store.conn.execute(
+        "UPDATE game_dungeon_runs SET status = 'abandoned', updated_at = ?1 WHERE status = 'failed'",
+        params![timestamp(now()?)?],
+    )?;
     let active: bool = store.conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM game_dungeon_runs WHERE status = 'active')",
         [],
@@ -1047,6 +1162,7 @@ pub fn revive_dungeon<R: Runtime>(
     practice: &crate::backend::practice::PracticeState,
     state: &GameState,
     run_id: i64,
+    request_id: Option<String>,
 ) -> Result<DungeonState> {
     let store = state.store()?;
     // 折扣在开事务前结算：先取失败秘境的领域，再读携带技能聚合
@@ -1079,7 +1195,6 @@ pub fn revive_dungeon<R: Runtime>(
         [],
         |row| row.get(0),
     )?;
-    let revive_cost = config::DUNGEON_REVIVE_COST_VITALITY * (100 - discount) / 100;
     if vitality < revive_cost {
         return Err(BackendError::new(
             "insufficient_vitality",
@@ -1087,17 +1202,26 @@ pub fn revive_dungeon<R: Runtime>(
         ));
     }
     let now = now()?;
-    grant(
-        &tx,
-        "vitality",
-        -revive_cost,
-        "dungeon_revive",
-        &format!(
-            "dungeon-revive-{}-{}",
-            run.id,
-            now.unix_timestamp_nanos() / 1_000_000
-        ),
+    // S1（§7.8）：requestId 幂等——同一请求重试不重复扣费，复活已生效时
+    // 直接返回现状；缺省回退时间戳（旧客户端/测试口径）
+    let revive_ref = format!(
+        "dungeon-revive-{}-{}",
+        run.id,
+        request_id
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| (now.unix_timestamp_nanos() / 1_000_000).to_string())
+    );
+    let already_revived: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE source_type = 'dungeon_revive' AND ref_id = ?1)",
+        params![revive_ref],
+        |row| row.get(0),
     )?;
+    if already_revived {
+        drop(tx);
+        drop(store);
+        return dungeon_state(state);
+    }
+    grant(&tx, "vitality", -revive_cost, "dungeon_revive", &revive_ref)?;
     tx.execute(
         "UPDATE game_dungeon_runs SET status = 'active', lives = ?1, updated_at = ?2 WHERE id = ?3",
         params![config::DUNGEON_LIVES, timestamp(now)?, run.id],
@@ -1374,17 +1498,32 @@ pub fn get_shop(state: &GameState) -> Result<ShopView> {
     })
 }
 
-/// 商店直购制式装备：能量扣费（按时间戳幂等键）+ 库存入账
+/// 商店直购制式装备：能量扣费（requestId 幂等）+ 库存入账
 pub fn buy_equipment<R: Runtime>(
     app: &AppHandle<R>,
     state: &GameState,
     item_id: &str,
+    request_id: Option<String>,
 ) -> Result<Vec<InventoryItem>> {
     let index = config::SHOP_EQUIPMENT
         .iter()
         .position(|entry| *entry == item_id)
         .ok_or_else(|| BackendError::new("unknown_shop_item", "商店没有这件装备"))?;
     let cost = config::SHOP_EQUIPMENT_COST[index];
+    // S1（§7.8）：requestId 幂等——同一请求重放不重复扣费也不重复入账
+    let purchase_ref = request_id
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("shop-{item_id}-{value}"));
+    if let Some(marker) = &purchase_ref {
+        let replay: bool = state.store()?.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE source_type = 'shop_purchase' AND ref_id = ?1)",
+            params![marker],
+            |row| row.get(0),
+        )?;
+        if replay {
+            return list_inventory(state);
+        }
+    }
     let mut store = state.store()?;
     let tx = store
         .conn
@@ -1401,13 +1540,17 @@ pub fn buy_equipment<R: Runtime>(
         ));
     }
     let now = now()?;
-    grant(
-        &tx,
-        "vitality",
-        -cost,
-        "shop_purchase",
-        &format!("shop-{item_id}-{}", now.unix_timestamp_nanos() / 1_000_000),
-    )?;
+    if let Some(marker) = &purchase_ref {
+        grant(&tx, "vitality", -cost, "shop_purchase", marker)?;
+    } else {
+        grant(
+            &tx,
+            "vitality",
+            -cost,
+            "shop_purchase",
+            &format!("shop-{item_id}-{}", now.unix_timestamp_nanos() / 1_000_000),
+        )?;
+    }
     insert_inventory(&tx, item_id, "shop")?;
     let event = Store::event(
         &tx,
@@ -1419,22 +1562,34 @@ pub fn buy_equipment<R: Runtime>(
     list_inventory(state)
 }
 
-/// 携带标记切换：同队携带上限 4 件
+/// 携带标记切换：同队携带上限 4 件；S1 改为显式目标值（幂等）——重试不再
+/// 把携带状态翻转回去；不存在的库存 id 返回类型化 item_not_found
 pub fn toggle_carry_item<R: Runtime>(
     app: &AppHandle<R>,
     state: &GameState,
     inventory_id: i64,
+    carried: bool,
 ) -> Result<Vec<InventoryItem>> {
     let mut store = state.store()?;
     let tx = store
         .conn
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let carried: i64 = tx.query_row(
-        "SELECT carried FROM game_inventory WHERE id = ?1",
-        params![inventory_id],
-        |row| row.get(0),
-    )?;
-    if carried == 0 {
+    let current: Option<i64> = tx
+        .query_row(
+            "SELECT carried FROM game_inventory WHERE id = ?1",
+            params![inventory_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let current = current
+        .ok_or_else(|| BackendError::new("item_not_found", "这件装备不在背包里，可能已被清理"))?;
+    if current == i64::from(carried) {
+        // 幂等：已是目标状态，直接返回现状
+        drop(tx);
+        drop(store);
+        return list_inventory(state);
+    }
+    if carried {
         let carrying: i64 = tx.query_row(
             "SELECT COUNT(*) FROM game_inventory WHERE carried = 1",
             [],
@@ -1448,13 +1603,13 @@ pub fn toggle_carry_item<R: Runtime>(
         }
     }
     tx.execute(
-        "UPDATE game_inventory SET carried = 1 - carried WHERE id = ?1",
-        params![inventory_id],
+        "UPDATE game_inventory SET carried = ?1 WHERE id = ?2",
+        params![i64::from(carried), inventory_id],
     )?;
     let event = Store::event(
         &tx,
         "game.item_carried",
-        json!({ "inventoryId": inventory_id, "carried": carried == 0 }),
+        json!({ "inventoryId": inventory_id, "carried": carried }),
     )?;
     tx.commit()?;
     emit(app, &event);
@@ -1468,6 +1623,7 @@ pub fn gacha_pull<R: Runtime>(
     state: &GameState,
     pool: &str,
     pulls: i64,
+    request_id: Option<String>,
 ) -> Result<Vec<GachaHistoryEntry>> {
     if !["standard", "banner"].contains(&pool) {
         return Err(BackendError::new("invalid_gacha_pool", "祈愿卡池无效"));
@@ -1482,6 +1638,21 @@ pub fn gacha_pull<R: Runtime>(
             ))
         }
     };
+    // S1（§7.8）：requestId 幂等——同一请求重放不重复扣费也不重复出卡，
+    // 返回空列表（前端按「本次没有新结果」处理）
+    let pull_ref = request_id
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("gacha-{pool}-{pulls}-{value}"));
+    if let Some(marker) = &pull_ref {
+        let replay: bool = state.store()?.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE source_type = 'gacha_pull' AND ref_id = ?1)",
+            params![marker],
+            |row| row.get(0),
+        )?;
+        if replay {
+            return Ok(Vec::new());
+        }
+    }
     let mut store = state.store()?;
     let tx = store
         .conn
@@ -1500,6 +1671,21 @@ pub fn gacha_pull<R: Runtime>(
             "insufficient_vitality",
             "能量不足，无法祈愿",
         ));
+    }
+    if let Some(marker) = &pull_ref {
+        grant(&tx, "vitality", -cost, "gacha_pull", marker)?;
+    } else {
+        let now = now()?;
+        grant(
+            &tx,
+            "vitality",
+            -cost,
+            "gacha_pull",
+            &format!(
+                "gacha-{pool}-{pulls}-{}",
+                now.unix_timestamp_nanos() / 1_000_000
+            ),
+        )?;
     }
     let (mut five_pity, mut four_pity, mut guaranteed_up, mut fate_point, mut user_seed, total_pulls): (
         i64,
@@ -1553,13 +1739,7 @@ pub fn gacha_pull<R: Runtime>(
         )?;
         insert_inventory(&tx, item_id, &format!("gacha-{pool}"))?;
     }
-    grant(
-        &tx,
-        "vitality",
-        -cost,
-        "gacha_cost",
-        &format!("gacha-{pool}-{}", now.unix_timestamp_nanos() / 1_000_000),
-    )?;
+    // 扣费已在祈愿前置检查处按 requestId 幂等完成（见上），不再二次扣费
     tx.execute(
         "UPDATE game_gacha_state SET five_pity = ?1, four_pity = ?2, guaranteed_up = ?3, fate_point = ?4, total_pulls = total_pulls + ?5 WHERE pool = ?6",
         params![
@@ -1708,6 +1888,17 @@ pub fn set_carried_skills<R: Runtime>(
             "最多携带 4 个技能",
         ));
     }
+    // D-08（S1）：拒绝重复 id——旧实现允许重复 id 进 JSON，
+    // carry_effects 按出现次数叠加效果
+    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+    for skill_id in ids {
+        if !seen.insert(skill_id.as_str()) {
+            return Err(BackendError::new(
+                "duplicate_skill_ids",
+                "携带列表里有重复的技能",
+            ));
+        }
+    }
     let mut store = state.store()?;
     let tx = store
         .conn
@@ -1716,13 +1907,16 @@ pub fn set_carried_skills<R: Runtime>(
         let known = config::SKILL_CATALOG
             .iter()
             .any(|def| def.id == skill_id.as_str() && def.line == line);
+        if !known {
+            return Err(BackendError::new("unknown_skill", "这个技能不属于当前领域"));
+        }
         let unlocked: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM game_skills WHERE skill_id = ?1)",
             params![skill_id],
             |row| row.get(0),
         )?;
-        if !known || !unlocked {
-            return Err(BackendError::new("invalid_skill", "技能不存在或尚未解锁"));
+        if !unlocked {
+            return Err(BackendError::new("skill_locked", "这个技能尚未解锁"));
         }
     }
     let payload = serde_json::to_string(ids)?;
@@ -1773,6 +1967,7 @@ pub fn promote_career<R: Runtime>(
     state: &GameState,
     line: &str,
     career_id: &str,
+    request_id: Option<String>,
 ) -> Result<GameOverview> {
     let career = config::career_by_id(career_id)
         .ok_or_else(|| BackendError::new("unknown_career", "未知的门类职业线"))?;
@@ -1791,6 +1986,32 @@ pub fn promote_career<R: Runtime>(
             "宠物等级未满 60 级，无法转职",
         ));
     }
+    // §7.8（S1）：重复转职同门类不重掷形象——已是目标门类时直接返回现状；
+    // requestId 重放（确认框重试）同样不再重掷
+    let current_career: Option<String> = tx.query_row(
+        "SELECT career FROM game_pets WHERE line = ?1",
+        params![line],
+        |row| row.get(0),
+    )?;
+    let promote_ref = request_id
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("career-{line}-{}-{value}", career.id));
+    if let Some(marker) = &promote_ref {
+        let replay: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE source_type = 'career_promote' AND ref_id = ?1)",
+            params![marker],
+            |row| row.get(0),
+        )?;
+        if replay || current_career.as_deref() == Some(career.id) {
+            drop(tx);
+            drop(store);
+            return overview(state);
+        }
+    } else if current_career.as_deref() == Some(career.id) {
+        drop(tx);
+        drop(store);
+        return overview(state);
+    }
     // 基础形象：种子确定性参数（表现层由资产渲染；捏脸自由参数随后可改）
     let seed = roll_u64()?;
     let hair_colors = ["black", "silver", "gold"];
@@ -1808,6 +2029,13 @@ pub fn promote_career<R: Runtime>(
         "UPDATE game_pets SET career = ?1, appearance_json = ?2, updated_at = ?3 WHERE line = ?4",
         params![career.id, appearance.to_string(), timestamp(now()?)?, line],
     )?;
+    // requestId 重放标记（§7.8）：重试不再重掷形象
+    if let Some(marker) = &promote_ref {
+        tx.execute(
+            "INSERT OR IGNORE INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES ('vitality', 0, 'career_promote', ?1, ?2)",
+            params![marker, timestamp(now()?)?],
+        )?;
+    }
     let event = Store::event(
         &tx,
         "game.career_promoted",

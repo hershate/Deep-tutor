@@ -44,7 +44,7 @@ export default function Dashboard({ tasks, setTasks, onNavigate, onFocus, notify
     if (!pet || upgrading || caringAction) return
     setUpgrading(true)
     void gameBackend
-      .levelUp(pet.line)
+      .levelUp(pet.line, 1, localId())
       .then(next => {
         const level = next.pets.find(item => item.line === pet.line)?.level ?? pet.level + 1
         notify(`已升级到 Lv.${level}`)
@@ -56,7 +56,7 @@ export default function Dashboard({ tasks, setTasks, onNavigate, onFocus, notify
     if (!pet || caringAction) return
     setCaringAction(action)
     void gameBackend
-      .careForPet(pet.line, action)
+      .careForPet(pet.line, action, localId())
       .then(() => notify(action === 'feed' ? '已喂食，饱食恢复' : action === 'clean' ? '已清洁，清洁度恢复' : '已哄慰，心情恢复'))
       .catch(reportOrHint)
       .finally(() => setCaringAction(''))

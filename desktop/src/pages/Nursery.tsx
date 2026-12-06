@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, RefreshCw } from '../components/icons'
 import { Badge, Button, EmptyState, SectionHeader } from '../components/UI'
 import { backendErrorMessage, reportBackendError, expectedOutcomeHint } from '../backend/client'
+import { localId } from '../ids'
 import type { QuestionSubject } from '../backend/practice'
 import {
   gameBackend,
@@ -82,7 +83,7 @@ export default function Nursery({ notify }: { notify: (message: string) => void 
     if (busy) return
     setBusy(`upgrade-${line}`)
     void gameBackend
-      .levelUp(line)
+      .levelUp(line, 1, localId())
       .then(next => {
         setOverview(next)
         notify(`已升级到 Lv.${(next.pets.find(item => item.line === line)?.level ?? level + 1)}`)
@@ -109,7 +110,7 @@ export default function Nursery({ notify }: { notify: (message: string) => void 
     if (busy) return
     setBusy(careerId)
     void nurseryBackend
-      .promoteCareer(selectedLine, careerId)
+      .promoteCareer(selectedLine, careerId, localId())
       .then(next => { setOverview(next); notify('转职完成，基础形象已生成') })
       .catch(error => reportBackendError(error, 'write'))
       .finally(() => setBusy(''))

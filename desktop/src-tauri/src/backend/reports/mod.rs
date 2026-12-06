@@ -417,13 +417,13 @@ fn finish_focus<R: Runtime>(
             crate::backend::game::config::FOCUS_DAILY_CAP_VITALITY,
         );
         if amount > 0 {
-            crate::backend::game::grant(
+            crate::backend::game::grant_relaxed(
                 &tx,
                 "vitality",
                 amount,
                 "focus_reward",
                 &format!("focus-reward-{today}-{id}"),
-            )?;
+            );
         }
     }
     let event = Store::event(
@@ -1229,13 +1229,13 @@ pub fn save_checkin<R: Runtime>(
     let tx = store.conn.unchecked_transaction()?;
     tx.execute("INSERT INTO study_checkins (date, minutes, note, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(date) DO UPDATE SET minutes = excluded.minutes, note = excluded.note, updated_at = excluded.updated_at", params![input.date, input.minutes as i64, note, timestamp(now()?)?])?;
     // 激励层：每日打卡发能量；(source_type, ref_id) 按日期幂等，当天重存不重复发
-    crate::backend::game::grant(
+    crate::backend::game::grant_relaxed(
         &tx,
         "vitality",
         crate::backend::game::config::GRANT_CHECKIN_VITALITY,
         "checkin",
         &format!("checkin-{}", input.date),
-    )?;
+    );
     let event = Store::event(
         &tx,
         "study.checkin_saved",

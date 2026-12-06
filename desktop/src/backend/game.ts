@@ -79,23 +79,29 @@ export interface ShopView {
 export const gameBackend = {
   overview: () => invoke<GameOverview>('get_game_overview'),
   activatePet: (line: string) => invoke<GameOverview>('activate_pet', { line }),
-  levelUp: (line: string) => invoke<GameOverview>('level_up', { line }),
-  careForPet: (line: string, action: 'feed' | 'clean' | 'comfort') =>
-    invoke<GameOverview>('care_for_pet', { line, action }),
+  // S1：times（1–10）与 requestId 幂等键（§7.8）
+  levelUp: (line: string, times: number, requestId: number | string) =>
+    invoke<GameOverview>('level_up', { line, times, requestId: String(requestId) }),
+  careForPet: (line: string, action: 'feed' | 'clean' | 'comfort', requestId: number | string) =>
+    invoke<GameOverview>('care_for_pet', { line, action, requestId: String(requestId) }),
   dungeonState: () => invoke<DungeonState>('get_dungeon_state'),
   startDungeon: (line: QuestionSubject, stage: 'junior' | 'senior') =>
     invoke<DungeonState>('start_dungeon', { line, stage }),
   settleDungeonLayer: (runId: number) => invoke<DungeonState>('settle_dungeon_layer', { runId }),
   ensureDungeonLayer: (runId: number) => invoke<DungeonState>('ensure_dungeon_layer', { runId }),
-  reviveDungeon: (runId: number) => invoke<DungeonState>('revive_dungeon', { runId }),
+  reviveDungeon: (runId: number, requestId: number | string) =>
+    invoke<DungeonState>('revive_dungeon', { runId, requestId: String(requestId) }),
   abandonDungeon: (runId: number) => invoke<DungeonState>('abandon_dungeon', { runId }),
-  gachaPull: (pool: 'standard' | 'banner', pulls: 1 | 10) =>
-    invoke<GachaHistoryEntry[]>('gacha_pull', { pool, pulls }),
+  gachaPull: (pool: 'standard' | 'banner', pulls: 1 | 10, requestId: number | string) =>
+    invoke<GachaHistoryEntry[]>('gacha_pull', { pool, pulls, requestId: String(requestId) }),
   listGachaHistory: () => invoke<GachaHistoryEntry[]>('list_gacha_history'),
   listInventory: () => invoke<InventoryItem[]>('list_inventory'),
   getShop: () => invoke<ShopView>('get_shop'),
-  buyEquipment: (itemId: string) => invoke<InventoryItem[]>('buy_equipment', { itemId }),
-  toggleCarryItem: (inventoryId: number) => invoke<InventoryItem[]>('toggle_carry_item', { inventoryId }),
+  buyEquipment: (itemId: string, requestId: number | string) =>
+    invoke<InventoryItem[]>('buy_equipment', { itemId, requestId: String(requestId) }),
+  // S1：显式目标值（幂等），不再翻转
+  toggleCarryItem: (inventoryId: number, carried: boolean) =>
+    invoke<InventoryItem[]>('toggle_carry_item', { inventoryId, carried }),
 }
 
 export interface PetSkill {
@@ -118,8 +124,8 @@ export const nurseryBackend = {
   setCarriedSkills: (line: QuestionSubject, ids: string[]) =>
     invoke<PetSkill[]>('set_carried_skills', { line, ids }),
   listCareers: () => invoke<CareerEntry[]>('list_careers'),
-  promoteCareer: (line: QuestionSubject, careerId: string) =>
-    invoke<GameOverview>('promote_career', { line, careerId }),
+  promoteCareer: (line: QuestionSubject, careerId: string, requestId: number | string) =>
+    invoke<GameOverview>('promote_career', { line, careerId, requestId: String(requestId) }),
   setAppearance: (line: QuestionSubject, appearance: Record<string, string>) =>
     invoke<GameOverview>('set_appearance', { line, appearance }),
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, RefreshCw, Sparkles } from '../components/icons'
 import { Badge, Button, SectionHeader } from '../components/UI'
 import { backendErrorMessage, reportBackendError } from '../backend/client'
+import { localId } from '../ids'
 import {
   gameBackend,
   type GachaHistoryEntry,
@@ -47,7 +48,7 @@ export default function GachaShop({ notify }: { notify: (message: string) => voi
   }
 
   const pull = (pool: 'standard' | 'banner', pulls: 1 | 10) =>
-    withBusy(`pull-${pool}-${pulls}`, () => gameBackend.gachaPull(pool, pulls), '祈愿完成，结果见抽卡历史')
+    withBusy(`pull-${pool}-${pulls}`, () => gameBackend.gachaPull(pool, pulls, localId()), '祈愿完成，结果见抽卡历史')
 
   return <div className="page gacha-page">
     <div className="page-heading"><div><h1><Sparkles size={22} /> 祈愿与商店</h1><p>能量只能来自真实学习：刷题、打卡、专注与秘境。无任何充值入口。</p></div><Button variant="ghost" onClick={() => void loadAll().catch(reportBackendError)}><RefreshCw size={15} />刷新</Button></div>
@@ -66,11 +67,11 @@ export default function GachaShop({ notify }: { notify: (message: string) => voi
       </section>
       <section className="surface">
         <SectionHeader title="商店 · 制式装备" description="能量直购；4★ 与 5★ 仅可通过祈愿与秘境获得。" />
-        <div className="pet-actions">{shop.entries.map(entry => <Button key={entry.itemId} variant="secondary" size="sm" disabled={busy !== '' || shop.balanceVitality < entry.cost} onClick={() => withBusy(`buy-${entry.itemId}`, () => gameBackend.buyEquipment(entry.itemId), `已购入 ${entry.name}`)}>{entry.name}（{starLabel(entry.stars)} · {entry.cost} 能量）</Button>)}</div>
+        <div className="pet-actions">{shop.entries.map(entry => <Button key={entry.itemId} variant="secondary" size="sm" disabled={busy !== '' || shop.balanceVitality < entry.cost} onClick={() => withBusy(`buy-${entry.itemId}`, () => gameBackend.buyEquipment(entry.itemId, localId()), `已购入 ${entry.name}`)}>{entry.name}（{starLabel(entry.stars)} · {entry.cost} 能量）</Button>)}</div>
       </section>
       <section className="surface">
         <SectionHeader title="装备背包" description="点击切换携带状态；最多同时携带 4 件。" />
-        {inventory.length ? <div className="pet-actions">{inventory.map(item => <Button key={item.id} variant={item.carried ? 'primary' : 'ghost'} size="sm" disabled={busy !== ''} onClick={() => withBusy(`carry-${item.id}`, () => gameBackend.toggleCarryItem(item.id))}>{item.name}（{starLabel(item.stars)}{item.carried ? ' · 携带中' : ''} · 已拥有 {item.count} 件）</Button>)}</div> : <p className="form-help">背包是空的：通过祈愿、商店或秘境获得装备。</p>}
+        {inventory.length ? <div className="pet-actions">{inventory.map(item => <Button key={item.id} variant={item.carried ? 'primary' : 'ghost'} size="sm" disabled={busy !== ''} onClick={() => withBusy(`carry-${item.id}`, () => gameBackend.toggleCarryItem(item.id, !item.carried))}>{item.name}（{starLabel(item.stars)}{item.carried ? ' · 携带中' : ''} · 已拥有 {item.count} 件）</Button>)}</div> : <p className="form-help">背包是空的：通过祈愿、商店或秘境获得装备。</p>}
       </section>
       <section className="surface">
         <SectionHeader title="抽卡历史（最近 90 抽）" description="种子逐抽落库，结果可复现审计。" />

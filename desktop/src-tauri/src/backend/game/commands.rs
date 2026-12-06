@@ -3,7 +3,13 @@ use super::{
 };
 use crate::backend::error::{BackendError, Result};
 use crate::backend::{game::GameState, BackendState};
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
+
+// S1（B-s1）：全部游戏命令 async 化——Tauri v2 的同步命令在主线程执行
+// （v2.tauri.app/develop/calling-rust），旧实现 16 个同步命令在主线程开关
+// SQLite 连接、跑事务，busy_timeout 最长 10 秒时整个窗口冻结。统一改为
+// `#[tauri::command(async)]` + `spawn_blocking` + `with_principal`，
+// 与本文件既有的 get_game_overview / ensure_dungeon_layer 同构
 
 // 聚合读按 get_dashboard 口径放阻塞线程，避免主线程热路径卡顿
 #[tauri::command(async)]
@@ -11,47 +17,82 @@ pub async fn get_game_overview<R: Runtime + 'static>(app: AppHandle<R>) -> Resul
     let principal = super::super::security::session_principal_existing(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         super::super::security::with_principal(principal, || {
-            let state = app.state::<BackendState>();
-            super::overview(&GameState::new(&state.learning))
+            let backend = app.state::<BackendState>();
+            super::overview(&GameState::new(&backend.learning))
         })
     })
     .await
     .map_err(|_| BackendError::new("internal_error", "激励层概览任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn activate_pet<R: Runtime>(
+#[tauri::command(async)]
+pub async fn activate_pet<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     line: String,
 ) -> Result<GameOverview> {
-    super::activate_pet(&app, &GameState::new(&state.learning), &line)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::activate_pet(&app, &GameState::new(&backend.learning), &line)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "切换出战伙伴任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn level_up<R: Runtime>(
+#[tauri::command(async)]
+pub async fn level_up<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     line: String,
+    times: i64,
+    requestId: Option<String>,
 ) -> Result<GameOverview> {
-    super::level_up(&app, &GameState::new(&state.learning), &line)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::level_up(
+                &app,
+                &GameState::new(&backend.learning),
+                &line,
+                times,
+                requestId,
+            )
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "伙伴升级任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn care_for_pet<R: Runtime>(
+#[tauri::command(async)]
+pub async fn care_for_pet<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     line: String,
     action: String,
+    requestId: Option<String>,
 ) -> Result<GameOverview> {
-    super::care_for_pet(&app, &GameState::new(&state.learning), &line, &action)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::care_for_pet(
+                &app,
+                &GameState::new(&backend.learning),
+                &line,
+                &action,
+                requestId,
+            )
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "照看伙伴任务执行异常终止"))?
 }
 
 // 秘境族：开始/层结算/复活涉及随机题组生成（内部 spawn worker），放阻塞线程
 #[tauri::command(async)]
 pub async fn start_dungeon<R: Runtime + 'static>(
     app: AppHandle<R>,
-    _state: State<'_, BackendState>,
     line: String,
     stage: String,
 ) -> Result<DungeonState> {
@@ -85,35 +126,49 @@ pub async fn get_dungeon_state<R: Runtime + 'static>(app: AppHandle<R>) -> Resul
     .map_err(|_| BackendError::new("internal_error", "秘境状态读取任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn settle_dungeon_layer<R: Runtime>(
+#[tauri::command(async)]
+pub async fn settle_dungeon_layer<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     runId: i64,
 ) -> Result<DungeonState> {
-    super::settle_dungeon_layer(&app, &GameState::new(&state.learning), runId)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::settle_dungeon_layer(&app, &GameState::new(&backend.learning), runId)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "秘境层结算任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn revive_dungeon<R: Runtime>(
+#[tauri::command(async)]
+pub async fn revive_dungeon<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     runId: i64,
+    requestId: Option<String>,
 ) -> Result<DungeonState> {
-    // D-17（S0-③）：复活后立即补齐当前层题组——需要 practice 通道
-    super::revive_dungeon(
-        &app,
-        &state.practice,
-        &GameState::new(&state.learning),
-        runId,
-    )
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::revive_dungeon(
+                &app,
+                &backend.practice,
+                &GameState::new(&backend.learning),
+                runId,
+                requestId,
+            )
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "秘境复活任务执行异常终止"))?
 }
 
 // 层题组生成涉及 LLM 供应商，保持 async + spawn_blocking
 #[tauri::command(async)]
 pub async fn ensure_dungeon_layer<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     runId: i64,
 ) -> Result<DungeonState> {
     let principal = super::super::security::session_principal_existing(&app)?;
@@ -132,120 +187,209 @@ pub async fn ensure_dungeon_layer<R: Runtime + 'static>(
     .map_err(|_| BackendError::new("internal_error", "秘境层题组生成任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn abandon_dungeon<R: Runtime>(
+#[tauri::command(async)]
+pub async fn abandon_dungeon<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     runId: i64,
 ) -> Result<DungeonState> {
-    super::abandon_dungeon(&app, &GameState::new(&state.learning), runId)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::abandon_dungeon(&app, &GameState::new(&backend.learning), runId)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "秘境放弃任务执行异常终止"))?
 }
 
 #[tauri::command(async)]
 pub async fn gacha_pull<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     pool: String,
     pulls: i64,
+    requestId: Option<String>,
 ) -> Result<Vec<GachaHistoryEntry>> {
     let principal = super::super::security::session_principal_existing(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         super::super::security::with_principal(principal, || {
             let backend = app.state::<BackendState>();
-            super::gacha_pull(&app, &GameState::new(&backend.learning), &pool, pulls)
+            super::gacha_pull(
+                &app,
+                &GameState::new(&backend.learning),
+                &pool,
+                pulls,
+                requestId,
+            )
         })
     })
     .await
     .map_err(|_| BackendError::new("internal_error", "祈愿任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn list_gacha_history<R: Runtime>(
+#[tauri::command(async)]
+pub async fn list_gacha_history<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
 ) -> Result<Vec<GachaHistoryEntry>> {
-    let _ = &app;
-    super::list_gacha_history(&GameState::new(&state.learning))
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::list_gacha_history(&GameState::new(&backend.learning))
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "抽卡历史读取任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn list_inventory<R: Runtime>(
+#[tauri::command(async)]
+pub async fn list_inventory<R: Runtime + 'static>(app: AppHandle<R>) -> Result<Vec<InventoryItem>> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::list_inventory(&GameState::new(&backend.learning))
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "背包读取任务执行异常终止"))?
+}
+
+#[tauri::command(async)]
+pub async fn get_shop<R: Runtime + 'static>(app: AppHandle<R>) -> Result<ShopView> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::get_shop(&GameState::new(&backend.learning))
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "商店读取任务执行异常终止"))?
+}
+
+#[tauri::command(async)]
+pub async fn buy_equipment<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
-) -> Result<Vec<InventoryItem>> {
-    let _ = &app;
-    super::list_inventory(&GameState::new(&state.learning))
-}
-
-#[tauri::command]
-pub fn get_shop<R: Runtime>(app: AppHandle<R>, state: State<'_, BackendState>) -> Result<ShopView> {
-    let _ = &app;
-    super::get_shop(&GameState::new(&state.learning))
-}
-
-#[tauri::command]
-pub fn buy_equipment<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, BackendState>,
     itemId: String,
+    requestId: Option<String>,
 ) -> Result<Vec<InventoryItem>> {
-    super::buy_equipment(&app, &GameState::new(&state.learning), &itemId)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::buy_equipment(&app, &GameState::new(&backend.learning), &itemId, requestId)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "装备购买任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn toggle_carry_item<R: Runtime>(
+#[tauri::command(async)]
+pub async fn toggle_carry_item<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     inventoryId: i64,
+    carried: bool,
 ) -> Result<Vec<InventoryItem>> {
-    super::toggle_carry_item(&app, &GameState::new(&state.learning), inventoryId)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::toggle_carry_item(
+                &app,
+                &GameState::new(&backend.learning),
+                inventoryId,
+                carried,
+            )
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "装备携带切换任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn list_pet_skills<R: Runtime>(
+#[tauri::command(async)]
+pub async fn list_pet_skills<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     line: String,
 ) -> Result<Vec<PetSkill>> {
-    let _ = &app;
-    super::list_pet_skills(&GameState::new(&state.learning), &line)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::list_pet_skills(&GameState::new(&backend.learning), &line)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "技能列表读取任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn set_carried_skills<R: Runtime>(
+#[tauri::command(async)]
+pub async fn set_carried_skills<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     line: String,
     ids: Vec<String>,
 ) -> Result<Vec<PetSkill>> {
-    super::set_carried_skills(&app, &GameState::new(&state.learning), &line, &ids)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::set_carried_skills(&app, &GameState::new(&backend.learning), &line, &ids)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "技能携带任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn list_careers<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, BackendState>,
-) -> Result<Vec<CareerEntry>> {
-    let _ = &app;
-    super::list_careers(&GameState::new(&state.learning))
+#[tauri::command(async)]
+pub async fn list_careers<R: Runtime + 'static>(app: AppHandle<R>) -> Result<Vec<CareerEntry>> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::list_careers(&GameState::new(&backend.learning))
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "门类目录读取任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn promote_career<R: Runtime>(
+#[tauri::command(async)]
+pub async fn promote_career<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     line: String,
     careerId: String,
+    requestId: Option<String>,
 ) -> Result<GameOverview> {
-    super::promote_career(&app, &GameState::new(&state.learning), &line, &careerId)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::promote_career(
+                &app,
+                &GameState::new(&backend.learning),
+                &line,
+                &careerId,
+                requestId,
+            )
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "门类转职任务执行异常终止"))?
 }
 
-#[tauri::command]
-pub fn set_appearance<R: Runtime>(
+#[tauri::command(async)]
+pub async fn set_appearance<R: Runtime + 'static>(
     app: AppHandle<R>,
-    state: State<'_, BackendState>,
     line: String,
     appearance: serde_json::Value,
 ) -> Result<GameOverview> {
-    super::set_appearance(&app, &GameState::new(&state.learning), &line, appearance)
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::set_appearance(&app, &GameState::new(&backend.learning), &line, appearance)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "形象保存任务执行异常终止"))?
 }

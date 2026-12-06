@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, RefreshCw, Trophy } from '../components/icons'
 import { Badge, Button, ConfirmDialog, EmptyState, ProgressBar, SectionHeader } from '../components/UI'
 import { backendErrorMessage, deltaThrottle, expectedOutcomeHint, onBackendEvent, reportBackendError } from '../backend/client'
+import { localId } from '../ids'
 import type { QuestionSubject } from '../backend/practice'
 import { practiceBackend, type PracticeDetail } from '../backend/practice'
 import { gameBackend, type DungeonRun } from '../backend/game'
@@ -197,7 +198,7 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
     {dungeon && !dungeon.run && !loadError && <EmptyState title="暂无秘境记录" description="开启第一次秘境挑战后，这里会显示历程。" />}
 
     <ConfirmDialog open={abandonOpen} onClose={() => setAbandonOpen(false)} onConfirm={() => { setAbandonOpen(false); if (run) withBusy('abandon', () => gameBackend.abandonDungeon(run.id), '已放弃本次秘境') }} title="放弃本次秘境？" description="放弃后已入账的奖励保留，未结算的本层进度作废；本条记录标记为已放弃，可随时开启新的秘境。" confirmLabel="放弃本次秘境" busy={busy !== ''} />
-    <ConfirmDialog open={reviveOpen} onClose={() => setReviveOpen(false)} onConfirm={() => { setReviveOpen(false); if (run) withBusy('revive', () => gameBackend.reviveDungeon(run.id), '复活成功，正在生成本层新题组') }} title="消耗 50 能量复活？" description="复活恢复满生命并重打本层，奖励按全额结算；若题组生成失败，可稍后在页面上一键重新生成。" confirmLabel="复活（50 能量）" busy={busy !== ''} />
+    <ConfirmDialog open={reviveOpen} onClose={() => setReviveOpen(false)} onConfirm={() => { setReviveOpen(false); if (run) withBusy('revive', () => gameBackend.reviveDungeon(run.id, localId()), '复活成功，正在生成本层新题组') }} title="消耗 50 能量复活？" description="复活恢复满生命并重打本层，奖励按全额结算；若题组生成失败，可稍后在页面上一键重新生成。" confirmLabel="复活（50 能量）" busy={busy !== ''} />
     <ConfirmDialog open={abandonQuestionOpen} onClose={() => setAbandonQuestionOpen(false)} onConfirm={confirmAbandonQuestion} title="放弃该题评分？" description="该题将按 0 分计入本层并标记为已放弃，不可撤销；原始作答保留，不会伪造模型评分。" confirmLabel="放弃本题，按 0 分计" busy={busy !== ''} />
   </div>
 }

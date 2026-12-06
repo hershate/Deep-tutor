@@ -118,14 +118,14 @@ fn level_up_consumes_essence_and_rejects_insufficient_balance() {
     let (app, learning) = setup();
     // 未发源能时升级拒绝
     assert_eq!(
-        ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap_err()["code"],
+        ipc(&app, "level_up", json!({ "line": "chinese", "times": 1 })).unwrap_err()["code"],
         "insufficient_essence"
     );
     {
         let store = learning.store().unwrap();
         grant(&store.conn, "essence", 100, "test", "t1").unwrap();
     }
-    let snapshot = ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
+    let snapshot = ipc(&app, "level_up", json!({ "line": "chinese", "times": 1 })).unwrap();
     assert_eq!(snapshot["pets"][0]["level"], 2);
     // 1→2 消耗 30，余额 70
     assert_eq!(snapshot["currencies"]["essence"], 70);
@@ -142,14 +142,14 @@ fn level_up_is_idempotent_per_target_level_against_replay() {
         let store = learning.store().unwrap();
         grant(&store.conn, "essence", 100, "test", "t1").unwrap();
     }
-    ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
+    ipc(&app, "level_up", json!({ "line": "chinese", "times": 1 })).unwrap();
     // 同一 (source_type, ref_id) 的重复入账不生效：直接重放 grant 不加钱
     {
         let store = learning.store().unwrap();
         grant(&store.conn, "essence", 100, "test", "t1").unwrap();
         grant(&store.conn, "essence", 100, "test", "t2").unwrap();
     }
-    let snapshot = ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
+    let snapshot = ipc(&app, "level_up", json!({ "line": "chinese", "times": 1 })).unwrap();
     assert_eq!(snapshot["pets"][0]["level"], 3);
     // 2→3 消耗 40：100 + 100（新入账）− 30 − 40 = 130
     assert_eq!(snapshot["currencies"]["essence"], 130);
@@ -168,7 +168,7 @@ fn level_up_stops_at_pre_university_cap() {
             .unwrap();
         grant(&store.conn, "essence", 100000, "test", "t1").unwrap();
     }
-    let error = ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap_err();
+    let error = ipc(&app, "level_up", json!({ "line": "chinese", "times": 1 })).unwrap_err();
     assert_eq!(error["code"], "level_cap");
     // S0-①：转职已开放，上限文案必须指引到真实出口，不再写「尚未开放」
     assert!(
@@ -322,19 +322,42 @@ fn care_spends_energy_caps_stat_and_rejects_without_balance() {
     // 80 + 40 封顶到 100；能量 10 - 5 = 5
     assert_eq!(after["pets"][0]["hunger"], 100);
     assert_eq!(after["currencies"]["vitality"], 5);
+    // B-s8（S1）：已满的照看是预期结果 stat_full，不扣费——旧实现再扣 5
+    // 能量把已满状态照旧封顶（白扣），能量直接清零
     let again = ipc(
         &app,
         "care_for_pet",
         json!({ "line": "chinese", "action": "feed" }),
     )
+    .unwrap_err();
+    assert_eq!(again["code"], "stat_full");
+    assert_eq!(again["message"], "该项状态已满，无需照看");
+    let snapshot = overview(&GameState::new(&learning)).unwrap();
+    assert_eq!(snapshot.currencies.vitality, 5);
+    // 没满的状态照常可照看：哄慰把心情 80 → 100，能量耗尽
+    let comforted = ipc(
+        &app,
+        "care_for_pet",
+        json!({ "line": "chinese", "action": "comfort" }),
+    )
     .unwrap();
-    assert_eq!(again["pets"][0]["hunger"], 100);
-    assert_eq!(again["currencies"]["vitality"], 0);
+    assert_eq!(comforted["pets"][0]["mood"], 100);
+    assert_eq!(comforted["currencies"]["vitality"], 0);
     assert_eq!(
         ipc(
             &app,
             "care_for_pet",
-            json!({ "line": "chinese", "action": "feed" })
+            json!({ "line": "chinese", "action": "comfort" })
+        )
+        .unwrap_err()["code"],
+        "stat_full"
+    );
+    // 另一只未满的宠物在能量为 0 时仍报 insufficient_vitality
+    assert_eq!(
+        ipc(
+            &app,
+            "care_for_pet",
+            json!({ "line": "math", "action": "feed" })
         )
         .unwrap_err()["code"],
         "insufficient_vitality"
@@ -496,7 +519,7 @@ fn revive_requires_energy_and_ensure_reports_missing_provider() {
     // S0-③：复活需要 practice 通道（复活即生成，生成失败不推翻复活）
     let practice = practice_state(&learning);
     // 无能量复活被拒
-    let error = revive_dungeon(app.handle(), &practice, &state, run_id).unwrap_err();
+    let error = revive_dungeon(app.handle(), &practice, &state, run_id, None).unwrap_err();
     assert_eq!(error.code, "insufficient_vitality");
     // D-18：对已结束（failed）的运行调 ensure 返回 Ok，不改行、不误绑
     assert!(ensure_dungeon_layer(app.handle(), &practice, &state, run_id).is_ok());
@@ -606,12 +629,12 @@ fn gacha_pull_charges_energy_and_fills_history() {
     let (app, learning) = setup();
     let state = GameState::new(&learning);
     // 无能量被拒
-    assert!(gacha_pull(app.handle(), &state, "standard", 1).is_err());
+    assert!(gacha_pull(app.handle(), &state, "standard", 1, None).is_err());
     {
         let store = learning.store().unwrap();
         grant(&store.conn, "vitality", 1000, "test", "t1").unwrap();
     }
-    let history = gacha_pull(app.handle(), &state, "standard", 10).unwrap();
+    let history = gacha_pull(app.handle(), &state, "standard", 10, None).unwrap();
     assert_eq!(history.len(), 10);
     let store = learning.store().unwrap();
     // 能量 1000 - 900 = 100
@@ -637,7 +660,7 @@ fn gacha_pull_charges_energy_and_fills_history() {
         .unwrap();
     assert_eq!(inventory_total, 10);
     // 种子已落库：再次十连使用延续链
-    let history = gacha_pull(app.handle(), &state, "standard", 1).unwrap();
+    let history = gacha_pull(app.handle(), &state, "standard", 1, None).unwrap();
     assert_eq!(history.len(), 11);
 }
 
@@ -645,18 +668,18 @@ fn gacha_pull_charges_energy_and_fills_history() {
 fn shop_purchase_deducts_and_fails_without_balance() {
     let (app, learning) = setup();
     let state = GameState::new(&learning);
-    assert!(buy_equipment(app.handle(), &state, "eq-2-standard").is_err());
+    assert!(buy_equipment(app.handle(), &state, "eq-2-standard", None).is_err());
     {
         let store = learning.store().unwrap();
         grant(&store.conn, "vitality", 200, "test", "t1").unwrap();
     }
-    let inventory = buy_equipment(app.handle(), &state, "eq-2-standard").unwrap();
+    let inventory = buy_equipment(app.handle(), &state, "eq-2-standard", None).unwrap();
     assert_eq!(inventory[0].item_id, "eq-2-standard");
     assert_eq!(inventory[0].stars, 2);
     let currencies = read_currencies(&learning.store().unwrap().conn).unwrap();
     assert_eq!(currencies.vitality, 50);
-    assert!(buy_equipment(app.handle(), &state, "eq-2-standard").is_err());
-    assert!(buy_equipment(app.handle(), &state, "eq-9-ghost").is_err());
+    assert!(buy_equipment(app.handle(), &state, "eq-2-standard", None).is_err());
+    assert!(buy_equipment(app.handle(), &state, "eq-9-ghost", None).is_err());
 }
 
 #[test]
@@ -681,18 +704,18 @@ fn toggle_carry_enforces_limit_of_four() {
             .collect()
     };
     for id in inventory_ids.iter().take(4) {
-        let updated = toggle_carry_item(app.handle(), &state, *id).unwrap();
+        let updated = toggle_carry_item(app.handle(), &state, *id, true).unwrap();
         assert!(updated.iter().any(|item| item.id == *id && item.carried));
     }
     // 第 5 件：携带上限 4 拒绝
-    let error = toggle_carry_item(app.handle(), &state, inventory_ids[4]).unwrap_err();
+    let error = toggle_carry_item(app.handle(), &state, inventory_ids[4], true).unwrap_err();
     assert_eq!(error.code, "carry_limit_reached");
     // 取消一件后可携带
-    let updated = toggle_carry_item(app.handle(), &state, inventory_ids[0]).unwrap();
+    let updated = toggle_carry_item(app.handle(), &state, inventory_ids[0], false).unwrap();
     assert!(updated
         .iter()
         .any(|item| item.id == inventory_ids[0] && !item.carried));
-    let updated = toggle_carry_item(app.handle(), &state, inventory_ids[4]).unwrap();
+    let updated = toggle_carry_item(app.handle(), &state, inventory_ids[4], true).unwrap();
     assert!(updated
         .iter()
         .any(|item| item.id == inventory_ids[4] && item.carried));
@@ -721,7 +744,7 @@ fn level_up_unlocks_catalog_skills_for_the_line() {
         .find(|skill| skill.id == "sk-cn-miaobi")
         .unwrap();
     assert!(!miaobi.unlocked);
-    ipc(&app, "level_up", json!({ "line": "chinese" })).unwrap();
+    ipc(&app, "level_up", json!({ "line": "chinese", "times": 1 })).unwrap();
     let skills = list_pet_skills(&state, "chinese").unwrap();
     let miaobi = skills
         .iter()
@@ -744,7 +767,8 @@ fn set_carried_skills_enforces_limit_unlock_and_membership() {
         &["sk-cn-miaobi".to_owned(), "sk-cn-haoran".to_owned()],
     )
     .unwrap_err();
-    assert_eq!(error.code, "invalid_skill");
+    // S1：错误码细分——已解锁校验失败是 skill_locked；不属于本线是 unknown_skill
+    assert_eq!(error.code, "skill_locked");
     {
         let store = learning.store().unwrap();
         let now = timestamp(now().unwrap()).unwrap();
@@ -776,7 +800,7 @@ fn set_carried_skills_enforces_limit_unlock_and_membership() {
     )
     .unwrap();
     assert!(skills.iter().filter(|skill| skill.carried).count() == 4);
-    // 其他线的技能不属于本线，拒绝
+    // 其他线的技能不属于本线，拒绝（S1：错误码细分 unknown_skill）
     let error = set_carried_skills(
         app.handle(),
         &state,
@@ -784,7 +808,7 @@ fn set_carried_skills_enforces_limit_unlock_and_membership() {
         &["sk-math-susuan".to_owned()],
     )
     .unwrap_err();
-    assert_eq!(error.code, "invalid_skill");
+    assert_eq!(error.code, "unknown_skill");
 }
 
 #[test]
@@ -838,7 +862,7 @@ fn promote_career_requires_level_60_and_persists_appearance() {
     let state = GameState::new(&learning);
     overview(&GameState::new(&learning)).unwrap();
     // 未满级被拒
-    let error = promote_career(app.handle(), &state, "chinese", "literature").unwrap_err();
+    let error = promote_career(app.handle(), &state, "chinese", "literature", None).unwrap_err();
     assert_eq!(error.code, "level_below_promotion");
     {
         let store = learning.store().unwrap();
@@ -847,7 +871,7 @@ fn promote_career_requires_level_60_and_persists_appearance() {
             .execute("UPDATE game_pets SET level = 60 WHERE line = 'chinese'", [])
             .unwrap();
     }
-    let overview = promote_career(app.handle(), &state, "chinese", "literature").unwrap();
+    let overview = promote_career(app.handle(), &state, "chinese", "literature", None).unwrap();
     let pet = overview
         .pets
         .iter()
@@ -855,7 +879,7 @@ fn promote_career_requires_level_60_and_persists_appearance() {
         .unwrap();
     assert_eq!(pet.career.as_deref(), Some("literature"));
     // 未知门类拒绝
-    assert!(promote_career(app.handle(), &state, "chinese", "military").is_err());
+    assert!(promote_career(app.handle(), &state, "chinese", "military", None).is_err());
 }
 
 #[test]
@@ -991,7 +1015,7 @@ fn revive_succeeds_without_provider_and_keeps_run_active() {
     drop(store);
     let state = GameState::new(&learning);
     let practice = practice_state(&learning);
-    let revived = revive_dungeon(app.handle(), &practice, &state, run_id).unwrap();
+    let revived = revive_dungeon(app.handle(), &practice, &state, run_id, None).unwrap();
     let run = revived.run.unwrap();
     assert_eq!(run.status, "active");
     assert_eq!(run.lives, 3);
@@ -1060,10 +1084,10 @@ fn inventory_aggregates_by_item() {
         let store = learning.store().unwrap();
         grant(&store.conn, "vitality", 1000, "test", "t1").unwrap();
     }
-    let first = buy_equipment(app.handle(), &state, "eq-1-standard").unwrap();
+    let first = buy_equipment(app.handle(), &state, "eq-1-standard", None).unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].count, 1);
-    let second = buy_equipment(app.handle(), &state, "eq-1-standard").unwrap();
+    let second = buy_equipment(app.handle(), &state, "eq-1-standard", None).unwrap();
     assert_eq!(second.len(), 1, "同名装备聚合同一行");
     assert_eq!(second[0].id, first[0].id);
     assert_eq!(second[0].count, 2);
@@ -1074,7 +1098,7 @@ fn inventory_aggregates_by_item() {
         "reward-layer",
     )
     .unwrap();
-    let rows = buy_equipment(app.handle(), &state, "eq-1-standard").unwrap();
+    let rows = buy_equipment(app.handle(), &state, "eq-1-standard", None).unwrap();
     assert_eq!(rows.len(), 1);
     // 买 1（1）+ 买 2（2）+ 运行期入账（3）+ 买 3（4）
     assert_eq!(rows[0].count, 4);
@@ -1198,4 +1222,134 @@ fn clear_all_also_clears_skills() {
             "重置后技能表必须清空（D-09）"
         );
     }
+}
+
+// S1-b（D-07）：settle_pet 纯函数——回拨钳 0、大幅前拨按 7 天上限收敛
+#[test]
+fn settle_pet_clamps_rollback_and_catchup() {
+    let now = OffsetDateTime::parse("2026-12-06T12:00:00Z", &Rfc3339).unwrap();
+    // 结算时间在未来（时钟回拨）：days 钳 0，属性不衰减，也不进虚弱
+    let (hunger, cleanliness, mood, weakened, level) =
+        settle_pet(50, 50, 50, 3, "2026-12-07T12:00:00Z", None, false, now).unwrap();
+    assert_eq!((hunger, cleanliness, mood, level), (50, 50, 50, 3));
+    assert!(weakened.is_none());
+    // 前拨 30 天：按单次上限 7 天收敛（25/20/15 × 7 天；下限钳 0）
+    let (hunger, cleanliness, mood, _weakened, level) =
+        settle_pet(100, 100, 100, 3, "2026-11-06T12:00:00Z", None, false, now).unwrap();
+    assert_eq!(hunger, (100 - 25 * 7).max(0));
+    assert_eq!(cleanliness, (100 - 20 * 7).max(0));
+    assert_eq!(mood, (100 - 15 * 7).max(0));
+    assert_eq!(level, 3, "单次结算最多掉 1 级（本例刚入虚弱未满 72h）");
+}
+
+// S1-b（§7.8）：times 越界拒绝；同批次 requestId 重放不重复扣费
+#[test]
+fn level_up_validates_times_and_replays_batch() {
+    let (app, learning) = setup();
+    overview(&GameState::new(&learning)).unwrap();
+    assert_eq!(
+        ipc(&app, "level_up", json!({ "line": "chinese", "times": 0 })).unwrap_err()["code"],
+        "invalid_level_up_times"
+    );
+    assert_eq!(
+        ipc(&app, "level_up", json!({ "line": "chinese", "times": 11 })).unwrap_err()["code"],
+        "invalid_level_up_times"
+    );
+    {
+        let store = learning.store().unwrap();
+        grant(&store.conn, "essence", 100, "test", "t1").unwrap();
+    }
+    {
+        let store = learning.store().unwrap();
+        let essence: i64 = store
+            .conn
+            .query_row(
+                "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'essence'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let level: i64 = store
+            .conn
+            .query_row(
+                "SELECT level FROM game_pets WHERE line = 'chinese'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        eprintln!("DEBUG before level_up: essence={essence} level={level}");
+    }
+    let upgraded = ipc(
+        &app,
+        "level_up",
+        json!({ "line": "chinese", "times": 2, "requestId": "batch-1" }),
+    )
+    .unwrap();
+    assert_eq!(upgraded["pets"][0]["level"], 3);
+    // 100 − 30 − 40 = 30
+    assert_eq!(upgraded["currencies"]["essence"], 30);
+    // 同批次重放：目标级已扣过费，跳过——等级与余额都不变
+    let replay = ipc(
+        &app,
+        "level_up",
+        json!({ "line": "chinese", "times": 2, "requestId": "batch-1" }),
+    )
+    .unwrap();
+    assert_eq!(replay["pets"][0]["level"], 3);
+    assert_eq!(replay["currencies"]["essence"], 30);
+}
+
+// S1-b（D-08）：重复技能 id 被拒绝，而不是按次数叠加效果
+#[test]
+fn set_carried_skills_rejects_duplicates() {
+    let (app, learning) = setup();
+    overview(&GameState::new(&learning)).unwrap();
+    let store = learning.store().unwrap();
+    let known = crate::backend::game::config::SKILL_CATALOG
+        .iter()
+        .find(|def| def.line == "chinese")
+        .unwrap()
+        .id;
+    store
+        .conn
+        .execute(
+            "INSERT INTO game_skills (line, skill_id, unlocked_at) VALUES ('chinese', ?1, '2026-12-06T00:00:00Z')",
+            params![known],
+        )
+        .unwrap();
+    drop(store);
+    let state = GameState::new(&learning);
+    let error = set_carried_skills(
+        app.handle(),
+        &state,
+        "chinese",
+        &[known.to_owned(), known.to_owned()],
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "duplicate_skill_ids");
+}
+
+// S1-b：toggle 改显式目标值后幂等；未知 id 返回类型化 item_not_found
+#[test]
+fn toggle_carry_item_is_idempotent_and_typed() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    let id: i64 = {
+        let store = learning.store().unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO game_inventory (item_id, carried, acquired_via, count, created_at) VALUES ('eq-4-a', 0, 'test', 1, '2026-12-06T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        store.conn.last_insert_rowid()
+    };
+    let first = toggle_carry_item(app.handle(), &state, id, true).unwrap();
+    assert!(first.iter().any(|item| item.id == id && item.carried));
+    // 重复设为 true：幂等返回现状，不再翻转回未携带
+    let again = toggle_carry_item(app.handle(), &state, id, true).unwrap();
+    assert!(again.iter().any(|item| item.id == id && item.carried));
+    let error = toggle_carry_item(app.handle(), &state, 999_999, true).unwrap_err();
+    assert_eq!(error.code, "item_not_found");
 }

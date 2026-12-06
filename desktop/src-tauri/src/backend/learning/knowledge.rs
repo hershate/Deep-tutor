@@ -316,20 +316,20 @@ pub fn set_reading<R: Runtime>(
     // 激励层：阶段首次标记完成发源能（新知口径）并伴随少量能量；
     // 反复切换由 (source_type, ref_id) 幂等挡住，只有首次完成入账
     if completed && !previous.completed {
-        crate::backend::game::grant(
+        crate::backend::game::grant_relaxed(
             &tx,
             "essence",
             crate::backend::game::config::GRANT_PLAN_STEP_ESSENCE,
             "plan_step_completed",
             &format!("plan-stage-{id}-{stage_id}"),
-        )?;
-        crate::backend::game::grant(
+        );
+        crate::backend::game::grant_relaxed(
             &tx,
             "vitality",
             crate::backend::game::config::GRANT_PLAN_STEP_VITALITY,
             "plan_step_completed_vitality",
             &format!("plan-stage-{id}-{stage_id}"),
-        )?;
+        );
     }
     let event = Store::event(
         &tx,

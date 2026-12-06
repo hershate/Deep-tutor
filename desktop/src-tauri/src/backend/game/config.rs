@@ -55,6 +55,11 @@ pub const STAT_CAP: i64 = 100;
 pub const WEAKEN_LEVEL_DOWN_HOURS: i64 = 72;
 /// 惰性结算节流：距上次结算不足 1 小时则读路径跳过写库
 pub const SETTLE_MIN_INTERVAL_HOURS: i64 = 1;
+/// D-07（S1）：单次结算计入的衰减天数上限——系统时钟大幅前拨时收敛损失
+/// （待拍板⑩的建议值，可配置）
+pub const SETTLE_MAX_CATCHUP_DAYS: i64 = 7;
+/// S1：批量升级的单次级数上限（§7.8 的 times 1–10）
+pub const LEVEL_UP_MAX_TIMES: i64 = 10;
 
 /// 秘境参数（登记表第八节）：层结构与奖励
 pub const DUNGEON_TOTAL_LAYERS: i64 = 3;

@@ -1690,13 +1690,13 @@ pub(crate) fn finalize_deferred_set(
                     json!({"setId": set.id, "sourceQuestionId": source_question_id, "variantQuestionId": question_id, "answerId": answer_id, "requestId": grader_request_id}),
                 )?);
                 // 激励层：错题经变式巩固（消灭错题）发能量
-                crate::backend::game::grant(
+                crate::backend::game::grant_relaxed(
                     tx,
                     "vitality",
                     crate::backend::game::config::GRANT_MISTAKE_MASTERED_VITALITY,
                     "mistake_mastered",
                     &format!("mistake-mastered-{}-{question_id}", set.id),
-                )?;
+                );
             }
         }
     }
@@ -1823,13 +1823,13 @@ pub fn submit<R: Runtime>(
     // 激励层：非考试的题组完成发能量（考试走 exam_completed 口径）；
     // (source_type, ref_id) 幂等，deferred/immediate 双路径只发一次
     if completed && set.mode != "exam" {
-        crate::backend::game::grant(
+        crate::backend::game::grant_relaxed(
             &tx,
             "vitality",
             crate::backend::game::config::GRANT_PRACTICE_SET_VITALITY,
             "practice_set_completed",
             &format!("practice-set-{set_id}"),
-        )?;
+        );
     }
     let kind = if completed {
         "practice.set_completed"
@@ -1858,13 +1858,13 @@ pub fn submit<R: Runtime>(
                 json!({"setId": set_id, "sourceQuestionId": source_question_id, "variantQuestionId": question_id, "answerId": answer_id}),
             )?);
             // 激励层：错题经变式巩固（消灭错题）发能量
-            crate::backend::game::grant(
+            crate::backend::game::grant_relaxed(
                 &tx,
                 "vitality",
                 crate::backend::game::config::GRANT_MISTAKE_MASTERED_VITALITY,
                 "mistake_mastered",
                 &format!("mistake-mastered-{set_id}-{question_id}"),
-            )?;
+            );
         }
     } else if completed && set.feedback_mode == "deferred" {
         // 集合完成（统一反馈公开）时补写掌握度证据与变式掌握事件
