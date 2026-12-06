@@ -665,6 +665,21 @@ fn generation_prompt(
         serde_json::to_string(&nodes)?,
         serde_json::to_string(&source_data)?,
     );
+    let mut prompt = prompt;
+    if input
+        .kinds
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .any(|kind| kind == "essay")
+    {
+        let context = format!("{}\n{}", plan.goal, serde_json::to_string(&nodes)?);
+        if let Some(instruction) =
+            subjective::rubric_generation_instruction(input.subject_line.as_deref(), &context)?
+        {
+            prompt = format!("{prompt}\n{instruction}");
+        }
+    }
     // 98#2：跨集合负约束——去重原先只做集合内 trim 完全相等比对，同一
     // plan 反复生成的提示词几乎相同，模型高度复现历史题干；把已有题干
     // 注入「不得重复」约束（截前 80 字防提示词膨胀）
@@ -730,7 +745,7 @@ fn random_generation_prompt(
             "essay".into(),
         ]
     });
-    let prompt = format!(
+    let mut prompt = format!(
         "生成 {} 道{}学段「{}」学科随机练习题，题型：{}（请求了多种类别时，每种类别至少 1 道，除非题目总数少于类别数）。只返回 {{\"questions\":[{{\"kind\":\"choice|fill|short|essay\",\"prompt\":\"...\",\"options\":[\"...\"],\"answer\":正确选项下标或参考答案,\"hint\":\"...\",\"explanation\":\"...\",\"citations\":[],\"nodeIds\":[],\"difficulty\":1到5,\"rubric\":[{{\"id\":\"评分项标识\",\"description\":\"评分要点\",\"points\":分值}}]}}]}}。choice 必须给 2 到 6 个不同选项，answer 是从 0 开始的下标；fill 的 answer 必须是准确、简洁、可用于文字核对的术语；short 与 essay 必须给参考答案和 2 到 6 项 rubric，points 总和为 1。citations 与 nodeIds 必须为空数组：本次出题不依赖任何方案、资料或知识节点，不得伪造原文。难度：{}。",
         input.count.unwrap_or(5),
         stage,
@@ -738,6 +753,13 @@ fn random_generation_prompt(
         serde_json::to_string(&kinds)?,
         difficulty_instruction,
     );
+    if kinds.iter().any(|kind| kind == "essay") {
+        if let Some(instruction) =
+            subjective::rubric_generation_instruction(input.subject_line.as_deref(), "")?
+        {
+            prompt = format!("{prompt}\n{instruction}");
+        }
+    }
     let mut prompt = if existing.is_empty() {
         prompt
     } else {
@@ -1123,9 +1145,13 @@ fn generate_questions<R: Runtime>(
             "SELECT q.prompt FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.mode = 'random' ORDER BY q.id DESC LIMIT 200"
         };
         let mut statement = store.conn.prepare(sql)?;
-        let rows = statement
-            .query_map(params![plan_id.unwrap_or(0)], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let read_prompt = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
+        let rows = if plan_id.is_some() {
+            statement.query_map(params![plan_id.unwrap_or(0)], read_prompt)?
+        } else {
+            statement.query_map([], read_prompt)?
+        }
+        .collect::<std::result::Result<Vec<_>, _>>()?;
         rows.iter()
             .map(|prompt| prompt.chars().take(80).collect())
             .collect()
@@ -1293,6 +1319,26 @@ fn generate_questions<R: Runtime>(
         .into_iter()
         .filter(|prefix| !variant_source_prefixes.contains(prefix))
         .collect();
+    let rubric_context = plan
+        .as_ref()
+        .map(|plan| {
+            let selected = plan
+                .result
+                .as_ref()
+                .map(|result| {
+                    result
+                        .graph
+                        .nodes
+                        .iter()
+                        .filter(|node| nodes.contains(&node.id))
+                        .map(|node| format!("{}：{}", node.title, node.summary))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            format!("{}\n{}", plan.goal, selected)
+        })
+        .unwrap_or_default();
     let tx = store.conn.unchecked_transaction()?;
     // 123#3：「每类至少 1 道」只是提示词约束，模型可全返回单一类别——
     // 按请求记录的 kinds_json 会虚标，侧栏「题型」与实际不符；按实际
@@ -1329,7 +1375,8 @@ fn generate_questions<R: Runtime>(
             || question.prompt.len() > 6000
             || question.hint.len() > 2000
             || question.explanation.len() > 6000
-            || question.node_ids.is_empty()
+            || (input.mode.as_deref() != Some("random") && question.node_ids.is_empty())
+            || (input.mode.as_deref() == Some("random") && !question.node_ids.is_empty())
             || !question.node_ids.iter().all(|node| nodes.contains(node))
             || question
                 .difficulty
@@ -1348,6 +1395,13 @@ fn generate_questions<R: Runtime>(
                 "模型返回的题目与本方案已有题目重复，请重试生成",
             ));
         }
+        let rubric = subjective::specialized_rubric(
+            &question.kind,
+            input.subject_line.as_deref(),
+            &question.prompt,
+            &rubric_context,
+        )
+        .unwrap_or_else(|| question.rubric.clone());
         match question.kind.as_str() {
             "choice" => {
                 let index = question.answer.as_u64().ok_or_else(|| {
@@ -1402,7 +1456,7 @@ fn generate_questions<R: Runtime>(
                         "主观题参考答案、提示或解析无效",
                     ));
                 }
-                subjective::validate_rubric(&question.rubric)?;
+                subjective::validate_rubric(&rubric)?;
             }
             _ => {
                 return Err(BackendError::new(
@@ -1417,7 +1471,7 @@ fn generate_questions<R: Runtime>(
         }
         tx.execute(
             "INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty, rubric_json, variant_of) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![id, index as i64, question.kind, question.prompt, serde_json::to_string(&question.options)?, serde_json::to_string(&question.answer)?, question.hint, question.explanation, serde_json::to_string(&question.citations)?, serde_json::to_string(&question.node_ids)?, question.difficulty.unwrap_or(3), serde_json::to_string(&question.rubric)?, input.variant_of],
+            params![id, index as i64, question.kind, question.prompt, serde_json::to_string(&question.options)?, serde_json::to_string(&question.answer)?, question.hint, question.explanation, serde_json::to_string(&question.citations)?, serde_json::to_string(&question.node_ids)?, question.difficulty.unwrap_or(3), serde_json::to_string(&rubric)?, input.variant_of],
         )?;
     }
     let ordered_kinds: Vec<String> = requested_kinds

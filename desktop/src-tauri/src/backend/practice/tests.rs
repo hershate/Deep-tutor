@@ -122,13 +122,40 @@ fn model_server(
             } else {
                 1.0
             };
+            let specialized_ids = if request.contains("composition_content") {
+                Some([
+                    "composition_content",
+                    "composition_structure",
+                    "composition_language",
+                    "composition_conventions",
+                ])
+            } else if request.contains("process_analysis") {
+                Some([
+                    "process_analysis",
+                    "process_method",
+                    "process_steps",
+                    "process_verification",
+                ])
+            } else {
+                None
+            };
+            let criteria = if let Some(ids) = specialized_ids {
+                ids.into_iter().enumerate().map(|(index, id)| json!({
+                    "id": id,
+                    "score": if request.contains("不知道") { if index == 3 { 1.0 } else { 0.0 } } else if index == 0 { grasp } else { 0.5 },
+                    "evidence": "学生作答中的可定位表现",
+                    "feedback": "依据本维度说明已达成内容与下一步改进",
+                })).collect::<Vec<_>>()
+            } else {
+                vec![
+                    json!({"id": "concept", "score": grasp, "evidence": if grasp == 1.0 { "学生说明了资料中的核心概念" } else { "学生没有给出核心概念解释" }, "feedback": "检查是否准确解释先验概率"}),
+                    json!({"id": "evidence", "score": 0.5, "evidence": "论证联系了部分资料依据", "feedback": "进一步结合原文说明证据如何改变判断"}),
+                ]
+            };
             json!({
-                "criteria": [
-                    {"id": "concept", "score": grasp, "evidence": if grasp == 1.0 { "学生说明了资料中的核心概念" } else { "学生没有给出核心概念解释" }, "feedback": "检查是否准确解释先验概率"},
-                    {"id": "evidence", "score": 0.5, "evidence": "论证联系了部分资料依据", "feedback": "进一步结合原文说明证据如何改变判断"},
-                ],
+                "criteria": criteria,
                 "overallFeedback": if grasp == 1.0 { "概念解释完整，但论证依据还可更具体。" } else { "未说明先验概率与资料依据，需补充核心概念。" },
-                "citations": [{"materialId": material_id, "quote": "先验概率"}],
+                "citations": if request.contains("随机理科过程题") { json!([]) } else { json!([{"materialId": material_id, "quote": "先验概率"}]) },
             })
         } else if request.contains("学习测评命题器") {
             if let Some(gate) = &gate {
@@ -142,7 +169,17 @@ fn model_server(
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }
-            if request.contains("变式练习") {
+            if request.contains("学科随机练习题") {
+                json!({"questions": [{
+                    "kind": "essay", "prompt": "随机理科过程题：说明实验论证过程。", "options": [],
+                    "answer": "参考论证过程", "hint": "写出依据与步骤", "explanation": "按过程检查回答",
+                    "citations": [], "nodeIds": [], "difficulty": 3,
+                    "rubric": [
+                        {"id": "concept", "description": "通用概念", "points": 0.6},
+                        {"id": "evidence", "description": "通用依据", "points": 0.4},
+                    ],
+                }]})
+            } else if request.contains("变式练习") {
                 if request.contains("原题型：short") {
                     json!({"questions": [{
                         "kind": "short", "prompt": "在新情境中说明为什么先验概率会改变证据更新后的判断。", "options": [],

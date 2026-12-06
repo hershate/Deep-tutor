@@ -17,9 +17,9 @@
 
 `npm run tauri build -- -- --locked` 与 `make build` 使用相同的 `beforeBuildCommand` 和许可收集链。`--locked` 传递给 Cargo，锁文件不一致时构建失败。
 
-六处版本为 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、Cargo.lock 工作区包条目和根 README。当前版本为 1.1.16。
+六处版本为 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、Cargo.lock 工作区包条目和根 README。当前版本为 1.1.22。
 
-本地使用 Rust 1.99.1 GNU host、winlibs 的 dlltool 和 F 盘 Cargo/Rustup 缓存；CI 使用同版本默认 MSVC host。两种 host ABI 的构建问题不能互相替代验证。
+本地使用 Rust 1.99.1 GNU host、D:\msys64\ucrt64\bin 的 gcc/dlltool 和 D:\DevCache 的 Cargo/Rustup 缓存；中文仓库路径先镜像到 D:\DevCache\deeptutor-build。CI 使用同版本默认 MSVC host。两种 host ABI 的构建问题不能互相替代验证。
 
 ### 1.2 CI 顺序
 
@@ -47,7 +47,7 @@ CI 不部署应用，也不创建 GitHub Release。构建脚本在复制安装�
 
 ### 2.1 测试组织
 
-- 当前有 416 个 Rust `#[test]`，使用 release、锁定依赖和 `--test-threads=1` 串行执行。共享进程状态包括检索端点、迁移计数和同步测试开关。
+- 当前有 419 个 Rust `#[test]`，使用 release、锁定依赖和 `--test-threads=1` 串行执行。共享进程状态包括检索端点、迁移计数和同步测试开关。
 - Node 测试通道两条：`scripts/frontend-test.mjs`（前端 Markdown 与主题缓存等）与 `scripts/build-test.mjs`（构建脚本：安装包发布顺序与旧版本清理），均用 Node 自带 test runner，不新增依赖，`make test` 与 CI 各执行一次。
 - 每域测试与实现同目录；providers、security、practice、sync 等按协议、守卫、考试、主观题、变式或版本拆分。
 - `tauri::test::MockRuntime` 驱动真实命令 IPC；SQLite 使用真实临时数据库；系统密钥库在测试中使用内存实现。
@@ -114,6 +114,7 @@ flowchart TD
 ### 3.3 练习、错题与复习
 
 - 练习可按方案、阶段和知识节点限定范围；nodeId 必须属于该方案和阶段，恢复任务不得扩大范围。
+- 作文 essay 按内容、结构、语言、规范四维评分；数学／物理／化学／生物 essay 按题意分析、方法选择、步骤推导、结果检验评分。模板随题持久化，练习、考试与秘境共用。
 - 错题变式只能引用同方案、同题型的真实错题；未交卷的考试错题不进入变式来源，交卷后的考试错题可作为变式来源；生成结果不得复制原题干。
 - 变式答对沿链更新中间错题和原错题的掌握状态；未作答考试题不进入错题或变式链。
 - 复习按 due_at 选择最旧到期卡片，评分公式、并发守卫和挂起语义见运行原理。

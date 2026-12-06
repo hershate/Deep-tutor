@@ -16,8 +16,8 @@
   `frontend-next`、旧前端插件宿主、剪藏扩展或独立 HTTP 服务。
 - 后端位于 `desktop/src-tauri/src/backend/`，前端客户端位于 `desktop/src/backend/`。
   commands 提供请求/响应，events 提供实时输出。
-- 激励层现状（1.1.21）：SCHEMA_VERSION 14、213 注册命令 = 213 前端调用点、
-  416 Rust 测试、82 TS/TSX 文件（19 页面 / 19 组件）；游戏命令全部 async。
+- 激励层现状（1.1.22）：SCHEMA_VERSION 14、213 注册命令 = 213 前端调用点、
+  419 Rust 测试、82 TS/TSX 文件（19 页面 / 19 组件）；游戏命令全部 async。
   权威计数以 scripts/check-doc-metrics.mjs 实算为准。
 - SQLite、事件 outbox 和异步任务必须真实持久化；终态先落盘再发送，续接不重复执行或计费。
 - API Key 只能进入系统密钥库，不得进入 WebView 长期存储、日志、导出或同步载荷。

@@ -3,7 +3,7 @@ import type { MutableRefObject } from 'react'
 import { ArrowRight, CheckCircle2, CircleAlert, Clock3, Lightbulb, PenLine, RefreshCw, SlidersHorizontal, XCircle } from './icons'
 import { Badge, Button, ConfirmDialog, EmptyState, Modal, ProgressBar, SectionHeader } from './UI'
 import { backend, backendErrorMessage, onBackendEvent, reportBackendError, type LearningPlan, isCancelRace, deltaThrottle } from '../backend/client'
-import { practiceBackend, type PracticeDetail, type PracticeInput, type PracticeSet, type QuestionSubject } from '../backend/practice'
+import { practiceBackend, rubricName, type PracticeDetail, type PracticeInput, type PracticeSet, type QuestionSubject } from '../backend/practice'
 import { QuestionText } from './QuestionText'
 import { statusName } from '../status'
 import { clampToBytes } from '../limits'
@@ -183,7 +183,7 @@ export default function SubjectivePractice({ detail, history, plans, onUpdated, 
     <div className="question-top"><div><Badge tone="blue">{question.kind === 'short' ? '简答题' : '论述题'}</Badge><span>{setLabel(detail.set, plans)}</span></div><span>{index + 1} / {questions.length}</span></div>
     <ProgressBar value={questions.filter(item => detail.answeredQuestionIds.includes(item.id)).length / questions.length * 100} srLabel={`作答进度 ${questions.filter(item => detail.answeredQuestionIds.includes(item.id)).length} / ${questions.length} 题`} />
     <div className="subjective-body"><PenLine size={24} /><h2><QuestionText text={question.prompt} /></h2>
-      <div className="rubric-preview"><strong>评分要点（合计 1 分）</strong>{question.rubric.map(criterion => <div key={criterion.id}><span>{criterion.description}</span><small>{criterion.points.toFixed(2)} 分</small></div>)}</div>
+      <div className="rubric-preview"><strong>{rubricName(question.rubric)}（合计 1 分）</strong>{question.rubric.map(criterion => <div key={criterion.id}><span>{criterion.description}</span><small>{criterion.points.toFixed(2)} 分</small></div>)}</div>
       <textarea rows={question.kind === 'essay' ? 9 : 5} value={recorded && typeof answer?.response === 'string' ? answer.response : draft} onChange={event => { const next = clampToBytes(event.target.value, 30000); if (question) draftByQuestion.current[question.id] = next; setDraft(next) }} disabled={recorded || busy} placeholder="先组织自己的回答，再由后端按评分要点评价…" aria-label={`作答：${question.prompt}`} />
       {hint && !recorded && <div className="hint-box"><Lightbulb size={17} /><p>{question.hint}</p></div>}
       {answer && ['grading', 'cancelling'].includes(answer.status) && <div className="answer-feedback" aria-live="polite"><h3>{answer.status === 'cancelling' ? '正在取消评分' : '正在按评分要点判分'}</h3>{/* P-010：评分模型的原始输出在反馈公开前不再回传（后端按遮蔽口径清空），此处只提示进度，不展示判分原文 */}<pre className="streaming-output">{output || '作答已保存，正在按评分要点判分；判分结果将在反馈公开后显示。'}</pre><Button variant="secondary" onClick={() => void cancel()} disabled={busy || answer.status === 'cancelling'}>取消评分</Button></div>}

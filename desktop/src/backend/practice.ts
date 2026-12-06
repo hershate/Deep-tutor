@@ -31,6 +31,11 @@ export type PracticeSet = {
 }
 export type QuestionKind = 'choice' | 'fill' | 'short' | 'essay'
 export type RubricCriterion = { id: string; description: string; points: number }
+export function rubricName(rubric: RubricCriterion[]) {
+  if (rubric.some(criterion => criterion.id === 'composition_content')) return '作文分析量规'
+  if (rubric.some(criterion => criterion.id === 'process_analysis')) return '理科过程量规'
+  return '评分要点'
+}
 export type PracticeQuestion = {
   id: number
   position: number

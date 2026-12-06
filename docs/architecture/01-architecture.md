@@ -82,7 +82,7 @@ graph TD
 | `revisions(namespace,value)` | 集合与草稿乐观锁版本 |
 | `events(id,kind,payload,created_at)` | 单调递增事件 outbox；`events_kind_request` 索引支持按请求读取模型增量 |
 
-打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=5` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync 共 15 个模块的幂等迁移。
+打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=14` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync 共 15 个模块的幂等迁移。
 
 `app_state()` 返回四个业务集合、preferences、六个命名空间的 revision、`workspaceId` 和 `lastEventId`。普通集合写入返回轻量回执，不重复下载全部集合。`resources` 不允许通过通用集合命令绕过材料命令。
 
@@ -174,7 +174,7 @@ sequenceDiagram
 
 - **providers**：`provider_profiles`、`provider_meta`、`provider_requests`、`provider_route_runs`、`provider_route_attempts`、`provider_circuits`、`usage_rates`。支持 OpenAI Chat、OpenAI Responses、Anthropic Messages、Gemini Native；凭据只保存在系统密钥库，档案只暴露 `hasKey`。实际任务路由为 agent、plan、lecture、practice、wiki；resources/embedding 仅兼容旧配置和日志。
 - **learning / planning / knowledge**：`learning_plans`、`learning_plan_steps`、`learning_plan_materials`、`learning_plan_adoptions`、`learning_plan_schedule_tasks`、`learning_plan_versions`、`learning_node_evidence`、`learning_reading_progress`、`learning_node_tasks`、`learning_lectures`、`learning_lecture_units`、`learning_lecture_versions`、`learning_annotations`、`knowledge_sessions`、`knowledge_session_materials`。方案包含图谱、阶段、排期、资源、五维校验和警告；资料为 0–8 份，空资料输出不得携带引用。
-- **practice / review / projects**：`practice_sets`、`practice_questions`、`practice_answers`、`practice_mistakes`、`practice_bookmarks`、`review_cards`、`review_history`、`project_versions`。主观答案保存评分请求；错题通过 `variant_of` 形成变式链；复习卡保存到期时间、间隔、ease、重复和遗忘次数；项目反馈保存概念应用、实现质量、验证与反思评分。
+- **practice / review / projects**：`practice_sets`、`practice_questions`、`practice_answers`、`practice_mistakes`、`practice_bookmarks`、`review_cards`、`review_history`、`project_versions`。主观答案保存评分请求；essay 按学科保存作文四维或理科过程量规，随机题组无方案也可评分；错题通过 `variant_of` 形成变式链；复习卡保存到期时间、间隔、ease、重复和遗忘次数；项目反馈保存概念应用、实现质量、验证与反思评分。
 
 ### 4.2 材料、笔记与导出
 
