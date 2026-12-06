@@ -212,6 +212,23 @@ pub struct GenerateInput {
     pub subject_stage: Option<String>,
 }
 
+/// 随机模式的学科领域白名单（B-s14/S0-②）：与 game/config.rs 的
+/// ATTRIBUTE_LINES 同源同序；practice 不反向依赖 game 域，此处按值平铺，
+/// 两表一致性由 game/tests.rs 的领域播种测试与前端下拉共同兜底
+const RANDOM_SUBJECT_LINES: &[&str] = &[
+    "chinese",
+    "math",
+    "english",
+    "physics",
+    "chemistry",
+    "biology",
+    "politics",
+    "history",
+    "geography",
+];
+/// 随机模式的学段白名单（B-s14/S0-②）
+const RANDOM_STAGES: &[&str] = &["junior", "senior"];
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct QuestionDraft {
@@ -715,7 +732,8 @@ pub fn generate<R: Runtime>(
     if !["targeted", "exam", "random"].contains(&mode) {
         return Err(BackendError::new("invalid_practice_mode", "练习模式无效"));
     }
-    // 随机模式约束：不依赖方案——禁用变式与知识节点定向；题型缺省为四类随机
+    // 随机模式约束：不依赖方案——禁用变式与知识节点定向；题型缺省为四类随机；
+    // 领域与学段必须落在白名单内（B-s14：此前只查非空，取值原样进提示词与 stage_id）
     if mode == "random" {
         if input.variant_of.is_some() {
             return Err(BackendError::new(
@@ -729,10 +747,18 @@ pub fn generate<R: Runtime>(
                 "知识节点定向依赖方案，随机模式不支持",
             ));
         }
-        if input.subject_line.is_none() {
+        let subject_line = input.subject_line.as_deref().unwrap_or_default();
+        if !RANDOM_SUBJECT_LINES.contains(&subject_line) {
             return Err(BackendError::new(
                 "invalid_subject",
-                "随机练习必须指定学科领域",
+                "随机练习必须指定 9 大学习领域之一",
+            ));
+        }
+        let subject_stage = input.subject_stage.as_deref().unwrap_or("senior");
+        if !RANDOM_STAGES.contains(&subject_stage) {
+            return Err(BackendError::new(
+                "invalid_stage",
+                "随机练习的学段只能是 junior（初中）或 senior（高中）",
             ));
         }
     }
@@ -1913,10 +1939,14 @@ pub fn mistakes<R: Runtime>(app: &AppHandle<R>, state: &PracticeState) -> Result
         let options: String = row.get(12)?;
         let answer: String = row.get(13)?;
         let citations: String = row.get(14)?;
+        // D-13（S0-②）：随机/秘境题组的 plan_id 是 NULL（v7），必须按可空读取；
+        // 按非空 i64 读会 InvalidType → storage_failed，整页错题本与导出报废。
+        // 视图层口径与 set_row 一致：NULL 以空串表达
+        let plan_fk: Option<i64> = row.get(2)?;
         Ok(Mistake {
             question_id: row.get(0)?,
             set_id: row.get(1)?,
-            plan_id: format!("plan-{}", row.get::<_, i64>(2)?),
+            plan_id: plan_fk.map(|id| format!("plan-{id}")).unwrap_or_default(),
             stage_id: row.get(3)?,
             kind: row.get(4)?,
             prompt: row.get(5)?,

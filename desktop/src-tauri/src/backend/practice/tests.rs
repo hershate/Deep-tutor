@@ -7,6 +7,7 @@ use super::*;
 use serde_json::json;
 use std::sync::Mutex;
 use std::time::Instant;
+use tauri::Manager;
 
 mod exam_tests;
 mod subjective_tests;
@@ -49,6 +50,8 @@ fn setup() -> (tauri::App<tauri::test::MockRuntime>, PracticeState) {
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
+    // 注意：不在 setup 里建窗口——既有用例各自建「main」窗口（ipc 前置），
+    // 这里重复建会 WebviewLabelAlreadyExists；需要窗口的新用例自行建
     (app, state)
 }
 
@@ -1062,4 +1065,121 @@ fn practice_answer_command_is_declared_async() {
         declaration.starts_with("(async)]"),
         "submit_practice_answer 必须标注 #[tauri::command(async)]，否则按 Tauri 2 语义在主线程同步执行，实际：{declaration}"
     );
+}
+
+// S0-②（B-s14）：随机模式的领域与学段必须落在白名单内——此前只检查
+// subject_line 非空，取值原样进入 stage_id 与出题提示词；练习页开放入口后
+// 这两项是用户可选入参，后端必须守住（P1 后端守卫优先）
+fn random_input(subject_line: Option<&str>, subject_stage: Option<&str>) -> GenerateInput {
+    GenerateInput {
+        plan_id: None,
+        subject_line: subject_line.map(str::to_owned),
+        subject_stage: subject_stage.map(str::to_owned),
+        stage_id: None,
+        node_id: None,
+        count: Some(1),
+        difficulty: Some("adaptive".into()),
+        feedback_mode: Some("immediate".into()),
+        kinds: Some(vec!["choice".into()]),
+        mode: Some("random".into()),
+        variant_of: None,
+        time_limit_minutes: None,
+        pass_score_percent: None,
+    }
+}
+
+#[test]
+fn random_mode_rejects_unknown_subject_line_and_stage() {
+    let (app, _state) = setup();
+    // 本用例需要窗口走 IPC：MockRuntime 不自带窗口，自行建「main」
+    tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let window = app.get_webview_window("main").unwrap();
+    assert_eq!(
+        ipc(
+            &window,
+            "generate_practice",
+            json!({ "input": random_input(Some("klingon"), None) })
+        )
+        .unwrap_err()["code"],
+        "invalid_subject"
+    );
+    // 缺省学段允许（按 senior），但显式越界值必须拒绝
+    assert_eq!(
+        ipc(
+            &window,
+            "generate_practice",
+            json!({ "input": random_input(Some("math"), Some("college")) })
+        )
+        .unwrap_err()["code"],
+        "invalid_stage"
+    );
+    assert_eq!(
+        ipc(
+            &window,
+            "generate_practice",
+            json!({ "input": random_input(None, None) })
+        )
+        .unwrap_err()["code"],
+        "invalid_subject"
+    );
+}
+
+// S0-②（D-13）：随机题组（plan_id 为 NULL）答错后，错题本与导出仍可用。
+// 旧实现把 s.plan_id 按非空 i64 读取，NULL 触发 FromSqlError::InvalidType
+// → storage_failed，练习页因 Promise.all 整页无数据且永不自愈
+#[test]
+fn mistakes_survive_random_sets_with_null_plan() {
+    let (app, state) = setup();
+    // 本用例需要窗口走 IPC：MockRuntime 不自带窗口，自行建「main」
+    tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let window = app.get_webview_window("main").unwrap();
+    let set_id = {
+        let store = state.store().unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, created_at, updated_at) VALUES ('random', 'ready', NULL, 'random:math:senior', 'test-provider', 'adaptive', 'immediate', '[\"choice\"]', 1, '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let set_id = store.conn.last_insert_rowid();
+        store
+            .conn
+            .execute(
+                "INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty) VALUES (?1, 0, 'choice', '1+1=?', '[\"2\",\"3\"]', '0', '', '因为 1+1=2', '[]', '[]', 1)",
+                [&set_id],
+            )
+            .unwrap();
+        set_id
+    };
+    let question_id: i64 = {
+        let store = state.store().unwrap();
+        store
+            .conn
+            .query_row(
+                "SELECT id FROM practice_questions WHERE set_id = ?1",
+                [set_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let submitted = ipc(
+        &window,
+        "submit_practice_answer",
+        json!({ "setId": set_id, "questionId": question_id, "answer": 1 }),
+    )
+    .unwrap();
+    assert_eq!(submitted["answer"]["correct"], false);
+    let mistakes = ipc(&window, "list_practice_mistakes", json!({})).unwrap();
+    let list = mistakes.as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["questionId"], question_id);
+    // 随机题组无方案锚定：视图层以空串表达（与 set_row 口径一致），不得报错
+    assert_eq!(list[0]["planId"], "");
+    let export = super::export_mistakes(app.handle(), &state).unwrap();
+    assert_eq!(export["mistakes"].as_array().unwrap().len(), 1);
 }
