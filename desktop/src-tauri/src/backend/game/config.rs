@@ -180,6 +180,54 @@ pub struct SkillDef {
     pub effect: SkillEffect,
 }
 
+impl SkillEffect {
+    /// G-17（S2）：效果的一句话说明（配置生成，界面直出，不再让用户猜）
+    pub fn text(&self) -> String {
+        match self {
+            SkillEffect::CheckinVitalityBonus(value) => format!("打卡能量 +{value}"),
+            SkillEffect::ObjectiveVitalityBonusPct(value) => format!("客观题能量 +{value}%"),
+            SkillEffect::SubjectiveVitalityBonusPct(value) => format!("主观题能量 +{value}%"),
+            SkillEffect::DungeonLifeBonus(value) => format!("秘境生命 +{value}"),
+            SkillEffect::ReviveDiscountPct(value) => format!("复活费用 -{value}%"),
+            SkillEffect::DelayBonusHours(value) => format!("虚弱掉级延缓 {value} 小时"),
+        }
+    }
+}
+
+/// G-17（S2）：捏脸白名单的中文标签（键 → 名称；取值 → 名称）。
+/// 后端经 get_game_overview 下发，前端不再维护英文键值映射
+pub fn appearance_key_label(key: &str) -> String {
+    match key {
+        "hairColor" => "发色".to_string(),
+        "eyeStyle" => "眼神".to_string(),
+        "outfitTone" => "衣着".to_string(),
+        "stance" => "姿态".to_string(),
+        _ => key.to_string(),
+    }
+}
+
+pub fn appearance_value_label(key: &str, value: &str) -> String {
+    match (key, value) {
+        ("hairColor", "black") => "乌黑".into(),
+        ("hairColor", "silver") => "银灰".into(),
+        ("hairColor", "gold") => "鎏金".into(),
+        ("hairColor", "azure") => "黛蓝".into(),
+        ("hairColor", "crimson") => "绛红".into(),
+        ("eyeStyle", "calm") => "沉静".into(),
+        ("eyeStyle", "sharp") => "锐利".into(),
+        ("eyeStyle", "gentle") => "温柔".into(),
+        ("eyeStyle", "starlit") => "星眸".into(),
+        ("outfitTone", "pine") => "松青".into(),
+        ("outfitTone", "paper") => "素白".into(),
+        ("outfitTone", "ink") => "墨黑".into(),
+        ("outfitTone", "dawn") => "曙光".into(),
+        ("stance", "scholar") => "书生".into(),
+        ("stance", "guardian") => "守护".into(),
+        ("stance", "wanderer") => "游历".into(),
+        _ => value.to_string(),
+    }
+}
+
 /// 固定技能表（登记表第六节，预大学段；等级节点解锁）
 pub const SKILL_CATALOG: &[SkillDef] = &[
     SkillDef {

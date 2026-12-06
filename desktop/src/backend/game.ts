@@ -10,6 +10,21 @@ export interface GamePet {
   mood: number
   career: string | null
   weakenedSince: string | null
+  /** 当前捏脸参数（养成所标当前选中态，G-17） */
+  appearance: Record<string, string> | null
+}
+
+export interface AppearanceRule {
+  key: string
+  label: string
+  values: { id: string; label: string }[]
+}
+
+export interface GameOverview {
+  pets: GamePet[]
+  currencies: GameCurrencies
+  /** 捏脸白名单与中文标签由后端下发（G-17） */
+  appearanceRules: AppearanceRule[]
 }
 
 export interface GameCurrencies {
@@ -110,6 +125,8 @@ export interface PetSkill {
   unlockLevel: number
   unlocked: boolean
   carried: boolean
+  /** 效果说明（后端配置生成的一句人话，G-17） */
+  effectText: string
 }
 
 export interface CareerEntry {

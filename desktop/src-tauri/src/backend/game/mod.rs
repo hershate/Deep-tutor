@@ -296,6 +296,8 @@ pub struct GamePet {
     pub mood: i64,
     pub career: Option<String>,
     pub weakened_since: Option<String>,
+    /// G-17（S2）：当前捏脸参数（appearance_json 解析），养成所标当前选中态
+    pub appearance: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -310,6 +312,8 @@ pub struct GameCurrencies {
 pub struct GameOverview {
     pub pets: Vec<GamePet>,
     pub currencies: GameCurrencies,
+    /// G-17（S2）：捏脸白名单与中文标签由后端下发，前端不再硬编码英文键值
+    pub appearance_rules: serde_json::Value,
 }
 
 /// 图鉴惰性播种：已齐全时是纯读路径，避免高频读命令反复写库
@@ -337,10 +341,11 @@ fn ensure_pets(conn: &Connection) -> Result<()> {
 
 fn read_pets(conn: &Connection) -> Result<Vec<GamePet>> {
     let mut statement = conn.prepare(
-        "SELECT line, active, level, hunger, cleanliness, mood, career, weakened_since FROM game_pets ORDER BY id",
+        "SELECT line, active, level, hunger, cleanliness, mood, career, weakened_since, appearance_json FROM game_pets ORDER BY id",
     )?;
     let rows = statement
         .query_map([], |row| {
+            let appearance_json: String = row.get(8)?;
             Ok(GamePet {
                 line: row.get(0)?,
                 active: row.get::<_, i64>(1)? != 0,
@@ -350,6 +355,8 @@ fn read_pets(conn: &Connection) -> Result<Vec<GamePet>> {
                 mood: row.get(5)?,
                 career: row.get(6)?,
                 weakened_since: row.get(7)?,
+                appearance: serde_json::from_str(&appearance_json)
+                    .unwrap_or(serde_json::Value::Null),
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -382,7 +389,27 @@ pub fn overview_with(conn: &Connection) -> Result<GameOverview> {
     settle_pets(conn)?;
     let pets = read_pets(conn)?;
     let currencies = read_currencies(conn)?;
-    Ok(GameOverview { pets, currencies })
+    let appearance_rules = serde_json::json!(config::APPEARANCE_KEYS
+        .iter()
+        .map(|(key, values)| {
+            serde_json::json!({
+                "key": key,
+                "label": config::appearance_key_label(key),
+                "values": values
+                    .iter()
+                    .map(|value| serde_json::json!({
+                        "id": value,
+                        "label": config::appearance_value_label(key, value),
+                    }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect::<Vec<_>>());
+    Ok(GameOverview {
+        pets,
+        currencies,
+        appearance_rules,
+    })
 }
 
 /// 单只宠物的一次惰性结算：按距上次结算的天数衰减（近 24h 有学习入账减半），
@@ -679,6 +706,7 @@ pub fn level_up<R: Runtime>(
         ));
     }
     let mut last_cost = 0;
+    let mut unlocked_names: Vec<String> = Vec::new();
     for _step in 0..times {
         if level >= config::PRE_UNIVERSITY_LEVEL_CAP {
             break;
@@ -714,7 +742,7 @@ pub fn level_up<R: Runtime>(
         if changed == 0 {
             return Err(BackendError::new("level_up_race", "升级并发冲突，请重试"));
         }
-        unlock_skills_for_level(&tx, line, target)?;
+        unlocked_names.extend(unlock_skills_for_level(&tx, line, target)?);
         level = target;
         last_cost = cost;
     }
@@ -726,7 +754,7 @@ pub fn level_up<R: Runtime>(
     let event = Store::event(
         &tx,
         "game.pet_level_up",
-        json!({ "line": line, "level": level, "cost": last_cost }),
+        json!({ "line": line, "level": level, "cost": last_cost, "unlockedSkills": unlocked_names }),
     )?;
     tx.commit()?;
     emit(app, &event);
@@ -1839,18 +1867,22 @@ pub(crate) fn carry_effects(conn: &Connection, line: &str) -> Result<SkillAggreg
 }
 
 /// 等级提升后的技能解锁：把目录中已达标且未解锁的技能写入 game_skills
-fn unlock_skills_for_level(conn: &Connection, line: &str, level: i64) -> Result<()> {
+fn unlock_skills_for_level(conn: &Connection, line: &str, level: i64) -> Result<Vec<String>> {
     let now = timestamp(now()?)?;
+    let mut unlocked_names = Vec::new();
     for def in config::SKILL_CATALOG
         .iter()
         .filter(|def| def.line == line && def.unlock_level <= level)
     {
-        conn.execute(
+        let inserted = conn.execute(
             "INSERT OR IGNORE INTO game_skills (line, skill_id, unlocked_at) VALUES (?1, ?2, ?3)",
             params![line, def.id, now],
         )?;
+        if inserted > 0 {
+            unlocked_names.push(def.name.to_owned());
+        }
     }
-    Ok(())
+    Ok(unlocked_names)
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1861,6 +1893,8 @@ pub struct PetSkill {
     pub unlock_level: i64,
     pub unlocked: bool,
     pub carried: bool,
+    /// G-17（S2）：由 SkillEffect 生成的效果说明（配置直出）
+    pub effect_text: String,
 }
 
 pub fn list_pet_skills(state: &GameState, line: &str) -> Result<Vec<PetSkill>> {
@@ -1888,6 +1922,7 @@ pub fn list_pet_skills(state: &GameState, line: &str) -> Result<Vec<PetSkill>> {
             unlock_level: def.unlock_level,
             unlocked,
             carried: carried_ids.iter().any(|id| id == def.id),
+            effect_text: def.effect.text(),
         });
     }
     Ok(skills)

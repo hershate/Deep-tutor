@@ -17,13 +17,6 @@ const petLineNames: Record<string, string> = {
   chinese: '语文', math: '数学', english: '英语', physics: '物理', chemistry: '化学',
   biology: '生物', politics: '政治', history: '历史', geography: '地理',
 }
-const appearanceOptions: Record<string, string[]> = {
-  hairColor: ['black', 'silver', 'gold', 'azure', 'crimson'],
-  eyeStyle: ['calm', 'sharp', 'gentle', 'starlit'],
-  outfitTone: ['pine', 'paper', 'ink', 'dawn'],
-  stance: ['scholar', 'guardian', 'wanderer'],
-}
-
 export default function Nursery({ notify }: { notify: (message: string) => void }) {
   const [overview, setOverview] = useState<GameOverview | null>(null)
   const [careers, setCareers] = useState<CareerEntry[] | null>(null)
@@ -147,19 +140,22 @@ export default function Nursery({ notify }: { notify: (message: string) => void 
       </section>}
       <section className="surface">
         <SectionHeader title="技能携带" description={`解锁后可携带；最多 4 个。携带技能的效果只作用于游戏经济与秘境辅助。`} />
-        {skills?.length ? <div className="pet-actions">{skills.map(skill => <Button key={skill.id} variant={skill.carried ? 'primary' : skill.unlocked ? 'secondary' : 'ghost'} size="sm" disabled={busy !== '' || !skill.unlocked} onClick={() => toggleSkill(skill)}>{skill.name}（Lv.{skill.unlockLevel} 解锁{skill.carried ? ' · 携带中' : skill.unlocked ? '' : ' · 未解锁'}）</Button>)}</div> : <p className="form-help">正在读取技能…</p>}
+        {skills?.length ? <div className="form-stack">{skills.map(skill => <div className="pet-actions" key={skill.id} style={{ alignItems: 'center' }}><Button variant={skill.carried ? 'primary' : skill.unlocked ? 'secondary' : 'ghost'} size="sm" disabled={busy !== '' || !skill.unlocked} onClick={() => toggleSkill(skill)}>{skill.name}（Lv.{skill.unlockLevel} 解锁{skill.carried ? ' · 携带中' : skill.unlocked ? '' : ' · 未解锁'}）</Button><span className="form-help">{skill.effectText}</span></div>)}</div> : <p className="form-help">正在读取技能…</p>}
       </section>
       <section className="surface">
         <SectionHeader title="门类转职" description="满 60 级后晋升为大学门类职业线；每次转职生成新的基础形象。" />
-        {careers?.length ? <div className="pet-actions">{careers.map(career => {
+        {careers?.length ? <div className="form-stack">{careers.map(career => {
           const active = pet?.career === career.id
-          return <Button key={career.id} variant={active ? 'primary' : 'secondary'} size="sm" disabled={busy !== '' || !pet || (pet.level ?? 0) < 60} title={career.traitSlots.join('、')} onClick={() => promote(career.id)}>{career.name}{active ? ' · 当前' : ''}</Button>
+          return <div className="pet-actions" key={career.id} style={{ alignItems: 'center' }}><Button variant={active ? 'primary' : 'secondary'} size="sm" disabled={busy !== '' || !pet || (pet.level ?? 0) < 60} title={`固定特征槽位：${career.traitSlots.join('、')}`} onClick={() => promote(career.id)}>{career.name}{active ? ' · 当前' : ''}</Button><span className="form-help">来源领域：{career.sourceLines.map(line => petLineNames[line] ?? line).join('、')} · 特征槽位：{career.traitSlots.join('、')}</span></div>
         })}</div> : <p className="form-help">正在读取门类目录…</p>}
         {pet && pet.level < 60 && <p className="form-help">转职门槛：本伙伴等级满 60（当前 Lv.{pet.level}）。</p>}
       </section>
       <section className="surface">
-        <SectionHeader title="捏脸参数" description="自由参数（白名单内）；门类固定特征槽位不受影响。" />
-        <div className="form-stack">{Object.entries(appearanceOptions).map(([key, values]) => <div className="pet-actions" key={key}><span className="form-help">{key}</span>{values.map(value => <Button key={value} variant="ghost" size="sm" disabled={busy !== ''} onClick={() => setAppearance(key, value)}>{value}</Button>)}</div>)}</div>
+        <SectionHeader title="捏脸参数" description="自由参数（后端白名单下发）；门类固定特征槽位不受影响。高亮为当前选中。" />
+        <div className="form-stack">{(overview.appearanceRules ?? []).map(rule => {
+          const current = pet?.appearance?.[rule.key]
+          return <div className="pet-actions" key={rule.key}><span className="form-help">{rule.label}{current ? ` · 当前：${rule.values.find(value => value.id === current)?.label ?? current}` : ''}</span>{rule.values.map(value => <Button key={value.id} variant={current === value.id ? 'primary' : 'ghost'} size="sm" disabled={busy !== ''} onClick={() => setAppearance(rule.key, value.id)}>{value.label}</Button>)}</div>
+        })}</div>
       </section>
     </>}
     {!overview && <Button variant="ghost" onClick={() => { void loadOverview().catch(reportBackendError) }}><RefreshCw size={15} />重试</Button>}
