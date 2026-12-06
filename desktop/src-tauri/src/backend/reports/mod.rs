@@ -403,6 +403,8 @@ fn finish_focus<R: Runtime>(
     if updated == 0 {
         return Err(BackendError::new("no_active_focus", "当前没有进行中的专注"));
     }
+    // D-12/G-10：vec 声明在外层 if 之外——emit 循环在事务外的尾部使用它
+    let mut reward_events = Vec::new();
     // 激励层：仅「完成」的专注按实际秒每满 30 分钟发能量，当日上限收敛
     if status == "completed" && actual > 0 {
         let today = crate::backend::store::now_local().date().to_string();
@@ -417,13 +419,13 @@ fn finish_focus<R: Runtime>(
             crate::backend::game::config::FOCUS_DAILY_CAP_VITALITY,
         );
         if amount > 0 {
-            crate::backend::game::grant_relaxed(
+            reward_events.extend(crate::backend::game::grant_relaxed(
                 &tx,
                 "vitality",
                 amount,
                 "focus_reward",
                 &format!("focus-reward-{today}-{id}"),
-            );
+            )?);
         }
     }
     let event = Store::event(
@@ -433,6 +435,9 @@ fn finish_focus<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    for event in reward_events {
+        emit(app, &event);
+    }
     focus_by_id(&store.conn, id)
 }
 
@@ -1229,13 +1234,13 @@ pub fn save_checkin<R: Runtime>(
     let tx = store.conn.unchecked_transaction()?;
     tx.execute("INSERT INTO study_checkins (date, minutes, note, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(date) DO UPDATE SET minutes = excluded.minutes, note = excluded.note, updated_at = excluded.updated_at", params![input.date, input.minutes as i64, note, timestamp(now()?)?])?;
     // 激励层：每日打卡发能量；(source_type, ref_id) 按日期幂等，当天重存不重复发
-    crate::backend::game::grant_relaxed(
+    let reward_events = crate::backend::game::grant_relaxed(
         &tx,
         "vitality",
         crate::backend::game::config::GRANT_CHECKIN_VITALITY,
         "checkin",
         &format!("checkin-{}", input.date),
-    );
+    )?;
     let event = Store::event(
         &tx,
         "study.checkin_saved",
@@ -1243,6 +1248,9 @@ pub fn save_checkin<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    for event in reward_events {
+        emit(app, &event);
+    }
     get_calendar(state)
 }
 

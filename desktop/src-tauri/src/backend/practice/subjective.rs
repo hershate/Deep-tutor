@@ -546,13 +546,13 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
     } else {
         crate::backend::game::config::GRANT_SUBJECTIVE_SHORT_VITALITY
     };
-    crate::backend::game::grant_relaxed(
+    let mut reward_events = crate::backend::game::grant_relaxed(
         &tx,
         "vitality",
         base * (100 + bonus_pct) / 100,
         "subjective_graded",
         &format!("subjective-answer-{}", task.answer_id),
-    );
+    )?;
     // B-11（23#2）：hints 模式承诺「只给提示不显示答案」——主观题的总体反馈
     // 文本即答案信号，写错题本会经错题本 UI 与错题变式提示词（variants JOIN
     // practice_mistakes）两个旁路泄露；与客观题路径（practice/mod.rs）同守卫
@@ -605,6 +605,8 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
             "answered": answered, "correct": reveal.then_some(correct), "requestId": request_id,
         }),
     )?];
+    // G-10（S2）：奖励事件与状态事件同批 commit 后 emit
+    events.append(&mut reward_events);
     // 23#2：hints 模式不下发掌握事件——事件本身即"答对"信号，与遮蔽口径一致
     // 150#8：deferred 集合同样延迟到统一反馈公开（集合完成）时才标掌握；
     // 考试路径保持原状（不在本次改动范围）

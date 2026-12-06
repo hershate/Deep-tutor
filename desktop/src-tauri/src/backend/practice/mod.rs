@@ -1694,13 +1694,13 @@ pub(crate) fn finalize_deferred_set(
                     json!({"setId": set.id, "sourceQuestionId": source_question_id, "variantQuestionId": question_id, "answerId": answer_id, "requestId": grader_request_id}),
                 )?);
                 // 激励层：错题经变式巩固（消灭错题）发能量
-                crate::backend::game::grant_relaxed(
+                events.extend(crate::backend::game::grant_relaxed(
                     tx,
                     "vitality",
                     crate::backend::game::config::GRANT_MISTAKE_MASTERED_VITALITY,
                     "mistake_mastered",
                     &format!("mistake-mastered-{}-{question_id}", set.id),
-                );
+                )?);
             }
         }
     }
@@ -1727,6 +1727,8 @@ pub fn submit<R: Runtime>(
     }
     ensure_set_answerable(&tx, set_id)?;
     exams::ensure_accepting(&set)?;
+    // 题组完成的奖励事件（可能先于下方 events 列表建立而出现）暂存于此
+    let mut set_complete_rewards: Option<Vec<crate::backend::store::BackendEvent>> = None;
     let (kind, expected, explanation, nodes, options): (String, String, String, String, String) = tx.query_row(
         "SELECT kind, answer_json, explanation, node_ids_json, options_json FROM practice_questions WHERE id = ?1 AND set_id = ?2",
         params![question_id, set_id],
@@ -1828,13 +1830,14 @@ pub fn submit<R: Runtime>(
     // 激励层：非考试的题组完成发能量（考试走 exam_completed 口径）；
     // (source_type, ref_id) 幂等，deferred/immediate 双路径只发一次
     if completed && set.mode != "exam" {
-        crate::backend::game::grant_relaxed(
+        // D-14 顺序说明：奖励事件在下方 events 列表建立后并入（本处先暂存）
+        set_complete_rewards = Some(crate::backend::game::grant_relaxed(
             &tx,
             "vitality",
             crate::backend::game::config::GRANT_PRACTICE_SET_VITALITY,
             "practice_set_completed",
             &format!("practice-set-{set_id}"),
-        );
+        )?);
     }
     let kind = if completed {
         "practice.set_completed"
@@ -1851,6 +1854,10 @@ pub fn submit<R: Runtime>(
         //（客观题即时判分无模型请求，恒为 null）
         json!({"setId": set_id, "questionId": question_id, "answerId": answer_id, "answered": answered, "correct": reveal.then_some(correct), "requestId": null}),
     )?];
+    // G-10（S2）：题组完成的奖励事件并入同一批，commit 后统一 emit
+    if let Some(mut rewards) = set_complete_rewards.take() {
+        events.append(&mut rewards);
+    }
     // 150#8：deferred 集合的变式掌握事件同样延迟到统一反馈公开时——
     // 变式答对即标「已巩固」与「变式 #N 通过」是答对信号，进行期不得出现。
     // 考试路径保持原状（考试强制 deferred，其变式掌握沿用既有即时口径，
@@ -1863,13 +1870,13 @@ pub fn submit<R: Runtime>(
                 json!({"setId": set_id, "sourceQuestionId": source_question_id, "variantQuestionId": question_id, "answerId": answer_id}),
             )?);
             // 激励层：错题经变式巩固（消灭错题）发能量
-            crate::backend::game::grant_relaxed(
+            events.extend(crate::backend::game::grant_relaxed(
                 &tx,
                 "vitality",
                 crate::backend::game::config::GRANT_MISTAKE_MASTERED_VITALITY,
                 "mistake_mastered",
                 &format!("mistake-mastered-{set_id}-{question_id}"),
-            );
+            )?);
         }
     } else if completed && set.feedback_mode == "deferred" {
         // 集合完成（统一反馈公开）时补写掌握度证据与变式掌握事件

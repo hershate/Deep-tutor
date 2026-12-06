@@ -308,6 +308,7 @@ pub fn set_reading<R: Runtime>(
     };
     let store = state.store()?;
     let tx = store.conn.unchecked_transaction()?;
+    let mut reward_events = Vec::new();
     tx.execute(
         "INSERT INTO learning_reading_progress (plan_id, stage_id, completed, bookmarked, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(plan_id, stage_id) DO UPDATE SET completed = excluded.completed, bookmarked = excluded.bookmarked, updated_at = excluded.updated_at",
@@ -316,20 +317,21 @@ pub fn set_reading<R: Runtime>(
     // 激励层：阶段首次标记完成发源能（新知口径）并伴随少量能量；
     // 反复切换由 (source_type, ref_id) 幂等挡住，只有首次完成入账
     if completed && !previous.completed {
-        crate::backend::game::grant_relaxed(
+        // G-10（S2）：奖励事件随本函数事件在 commit 后统一 emit
+        reward_events.extend(crate::backend::game::grant_relaxed(
             &tx,
             "essence",
             crate::backend::game::config::GRANT_PLAN_STEP_ESSENCE,
             "plan_step_completed",
             &format!("plan-stage-{id}-{stage_id}"),
-        );
-        crate::backend::game::grant_relaxed(
+        )?);
+        reward_events.extend(crate::backend::game::grant_relaxed(
             &tx,
             "vitality",
             crate::backend::game::config::GRANT_PLAN_STEP_VITALITY,
             "plan_step_completed_vitality",
             &format!("plan-stage-{id}-{stage_id}"),
-        );
+        )?);
     }
     let event = Store::event(
         &tx,
@@ -338,6 +340,9 @@ pub fn set_reading<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    for event in reward_events {
+        emit(app, &event);
+    }
     Ok(progress)
 }
 

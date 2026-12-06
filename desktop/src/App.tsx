@@ -246,6 +246,12 @@ export default function App() {
   }, [ready, loginRequired, loadNotifications])
   const [homeSummaryError, setHomeSummaryError] = useState('')
   const [summaryReload, setSummaryReload] = useState(0)
+  // G-10（S2）：右下角奖励条——来源相同且间隔 1 秒内的入账合并累加；
+  // 点击跳养成所。game.reward_missed（D-12 降级）给一条非阻断提示
+  const [rewardToasts, setRewardToasts] = useState<
+    { id: number; kind: string; amount: number; sourceType: string; updatedAt: number }[]
+  >([])
+  const [rewardMissed, setRewardMissed] = useState(false)
   useEffect(() => {
     if (!ready || loginRequired) return
     let active = true
@@ -270,6 +276,41 @@ export default function App() {
     }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(reportBackendError)
     return () => { active = false; stop?.() }
   }, [ready, loginRequired, summaryReload])
+  useEffect(() => {
+    if (!ready || loginRequired) return
+    let active = true
+    let stop: (() => void) | undefined
+    void onBackendEvent(event => {
+      if (!active) return
+      if (event.kind === 'game.reward_granted') {
+        const payload = event.payload as { kind?: unknown; amount?: unknown; sourceType?: unknown }
+        const amount = typeof payload.amount === 'number' ? payload.amount : 0
+        if (amount <= 0) return
+        const kind = typeof payload.kind === 'string' ? payload.kind : ''
+        const sourceType = typeof payload.sourceType === 'string' ? payload.sourceType : ''
+        const now = Date.now()
+        setRewardToasts(current => {
+          const recent = current.find(item => item.sourceType === sourceType && now - item.updatedAt < 1000)
+          if (recent) {
+            return current.map(item => item === recent ? { ...item, amount: item.amount + amount, updatedAt: now } : item)
+          }
+          return [...current.slice(-3), { id: now, kind, amount, sourceType, updatedAt: now }]
+        })
+      } else if (event.kind === 'game.reward_missed') {
+        setRewardMissed(true)
+      }
+    }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(reportBackendError)
+    return () => { active = false; stop?.() }
+  }, [ready, loginRequired])
+  // 4 秒后清理已过期的奖励条（数量上限 4，见上）
+  useEffect(() => {
+    if (!rewardToasts.length) return
+    const timer = window.setTimeout(() => {
+      const now = Date.now()
+      setRewardToasts(current => current.filter(item => now - item.updatedAt < 4000))
+    }, 4100)
+    return () => window.clearTimeout(timer)
+  }, [rewardToasts])
   useEffect(() => {
     // 社区预约提醒：后端只在被领取时投递（置 delivered_at 并发 community.reminder_due），
     // 应用打开期间每分钟领取一次到期提醒，触发通知中心刷新与弹层提示
@@ -580,6 +621,8 @@ export default function App() {
           正常运行路径也要能看到，否则用户只见到一个空工作区 */}
       <DataDirectoryNotice onOpenSettings={() => navigate('settings')} />
       <main id="main-content" className="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" role="status"><LoaderMark />正在加载学习工作区…</div>}><PageErrorBoundary key={page}>{renderPage()}</PageErrorBoundary></Suspense></main>
+      {rewardToasts.length > 0 && <div className="reward-stack" aria-live="polite">{rewardToasts.map(item => <button key={item.id} className={`reward-toast reward-${item.kind}`} onClick={() => navigate('nursery')}><strong>{item.kind === 'essence' ? '源能' : item.kind === 'vitality' ? '能量' : item.kind} +{item.amount}</strong><small>点击前往养成所</small></button>)}</div>}
+      {rewardMissed && <div className="reward-missed" role="status">有奖励未能入账，已记录；学习记录不受影响。<button onClick={() => setRewardMissed(false)}>知道了</button></div>}
     </div>
 
     <nav className="mobile-bottom-nav" aria-label="移动端快捷导航">{[{ id: 'today' as PageId, label: '今日', icon: Home }, { id: 'study' as PageId, label: '学习', icon: BookOpen }, { id: 'review' as PageId, label: '复习', icon: Layers3 }, { id: 'library' as PageId, label: '笔记', icon: LibraryBig }].map(item => <button key={item.id} className={page === item.id ? 'active' : ''} aria-current={page === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><item.icon size={20} /><span>{item.label}</span></button>)}{/* 146#7：<640 顶栏搜索框隐藏，底栏补搜索入口保证触屏可达（≥640 顶栏已有则隐藏，见样式表） */}<button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar">{/* 128#6：展开状态广播（读屏感知「全部」打开的是侧栏菜单） */}<Menu size={20} /><span>全部</span></button></nav>

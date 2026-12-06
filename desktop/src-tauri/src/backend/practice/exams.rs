@@ -201,13 +201,13 @@ pub fn finalize<R: Runtime>(
         params![score, timestamp, id],
     )?;
     // 激励层：考试完成发能量（高于普通题组口径）
-    crate::backend::game::grant_relaxed(
+    let reward_events = crate::backend::game::grant_relaxed(
         &tx,
         "vitality",
         crate::backend::game::config::GRANT_EXAM_VITALITY,
         "exam_completed",
         &format!("exam-set-{id}"),
-    );
+    )?;
     let event = Store::event(
         &tx,
         "practice.exam_completed",
@@ -219,5 +219,8 @@ pub fn finalize<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    for event in reward_events {
+        emit(app, &event);
+    }
     super::detail(state, id)
 }

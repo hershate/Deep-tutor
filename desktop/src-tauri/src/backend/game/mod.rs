@@ -6,7 +6,7 @@ mod tests;
 use super::commands::emit;
 use super::error::{BackendError, Result};
 use super::learning::LearningState;
-use super::store::Store;
+use super::store::{BackendEvent, Store};
 use crate::backend::practice::GenerateInput;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
@@ -741,12 +741,22 @@ pub(crate) fn grant(
     amount: i64,
     source_type: &str,
     ref_id: &str,
-) -> Result<()> {
-    conn.execute(
+) -> Result<Option<BackendEvent>> {
+    let inserted = conn.execute(
         "INSERT OR IGNORE INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![kind, amount, source_type, ref_id, timestamp(now()?)?],
     )?;
-    Ok(())
+    // G-10（S2）：真正入账的「收入」写 game.reward_granted 并把事件返回给
+    // 调用方——事件随调用方自己的事件在 commit 后一起 emit（终态先落盘再
+    // 发送）；被幂等去重的调用不写事件；扣费（负额）不发
+    if inserted > 0 && amount > 0 {
+        return Ok(Some(Store::event(
+            conn,
+            "game.reward_granted",
+            json!({ "kind": kind, "amount": amount, "sourceType": source_type }),
+        )?));
+    }
+    Ok(None)
 }
 
 /// 激励层「收入」入账的降级封装（§7.7/D-12）：入账失败不传播到学习调用方
@@ -759,24 +769,28 @@ pub(crate) fn grant_relaxed(
     amount: i64,
     source_type: &str,
     ref_id: &str,
-) -> Result<()> {
-    if let Err(error) = grant(conn, kind, amount, source_type, ref_id) {
-        eprintln!(
-            "grant_relaxed: {source_type}/{ref_id} 入账失败（{}：{}）",
-            error.code, error.message
-        );
-        let _ = Store::event(
-            conn,
-            "game.reward_missed",
-            json!({
-                "sourceType": source_type,
-                "refId": ref_id,
-                "kind": kind,
-                "amount": amount,
-            }),
-        );
+) -> Result<Vec<crate::backend::store::BackendEvent>> {
+    match grant(conn, kind, amount, source_type, ref_id) {
+        Ok(Some(event)) => Ok(vec![event]),
+        Ok(None) => Ok(Vec::new()),
+        Err(error) => {
+            eprintln!(
+                "grant_relaxed: {source_type}/{ref_id} 入账失败（{}：{}）",
+                error.code, error.message
+            );
+            let missed = Store::event(
+                conn,
+                "game.reward_missed",
+                json!({
+                    "sourceType": source_type,
+                    "refId": ref_id,
+                    "kind": kind,
+                    "amount": amount,
+                }),
+            )?;
+            Ok(vec![missed])
+        }
     }
-    Ok(())
 }
 
 /// 专注奖励：实际秒数每满 30 分钟一档，受当日已发额度与上限约束，不为负
