@@ -6,6 +6,7 @@ import ExamWorkspace from '../components/ExamWorkspace'
 import { backend, backendErrorMessage, onBackendEvent, reportBackendError, type LearningPlan, isCancelRace, deltaThrottle } from '../backend/client'
 import type { PageId } from '../data'
 import { practiceBackend, type PracticeDetail, type PracticeInput, type PracticeMistake, type PracticeSet, type PracticeTarget, type QuestionSubject } from '../backend/practice'
+import { QuestionText } from '../components/QuestionText'
 import { statusName } from '../status'
 import { clampToBytes } from '../limits'
 
@@ -339,7 +340,7 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
         : question ? <>
           <div className="question-top"><div>{nodes.map(id => <Badge tone="green" key={id}>{plan?.result?.graph.nodes.find(node => node.id === id)?.title || id}</Badge>)} {/* 148#4：key 用节点 id——标题可同名 */}<span>{question.kind === 'choice' ? '单选题' : '填空题'} · 难度 {question.difficulty}/5</span></div><span>第 {index + 1} / {objectiveQuestions.length} 题</span></div>
           <ProgressBar value={detail.set.answeredQuestions / detail.set.totalQuestions * 100} srLabel={`作答进度 ${detail.set.answeredQuestions} / ${detail.set.totalQuestions} 题`} />
-          <div className="question-body"><h2>{question.prompt}</h2>{question.kind === 'choice' ? <div className="option-list">{question.options.map((option, optionIndex) => {
+          <div className="question-body"><h2><QuestionText text={question.prompt} /></h2>{question.kind === 'choice' ? <div className="option-list">{question.options.map((option, optionIndex) => {
             const isCorrect = correctOption === optionIndex
             const isWrong = answered && selectedValue === optionIndex && answer?.correct === false
             return <button key={`${optionIndex}-${option}`} disabled={answered || busy} className={`${selectedValue === optionIndex ? 'selected' : ''} ${isCorrect ? 'correct' : ''} ${isWrong ? 'wrong' : ''}`} onClick={() => setSelected(optionIndex)}><span>{String.fromCharCode(65 + optionIndex)}</span><strong>{option}</strong>{isCorrect && <CheckCircle2 size={20} role="img" aria-label="正确选项" aria-hidden={false} />}{isWrong && <XCircle size={20} role="img" aria-label="你的错误选择" aria-hidden={false} />}</button>

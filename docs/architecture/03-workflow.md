@@ -242,7 +242,7 @@ JWT 使用 HS256 和 7 天有效期；单活动会话在签发时撤销旧会话
 | Settings | 偏好、学习档案、安全、备份、同步、运维和导出 | security.session_started、state.changed |
 | SharedPlan | read_shared_plan、read_shared_plan_file | 只读命令返回 |
 
-18 个组件为 DataDirectoryPanel、BackupPanel、SecurityPanel、SyncPanel、MaintenancePanel、UsagePanel、ProviderRouting、ExportCenter、SharePlanDialog、MediaPlayer、WikiPanel、ExamWorkspace、SubjectivePractice、TutorPanel、AgentTaskCenter、ReportViews、UI 和 icons（图标装饰包装层）。
+19 个组件为 DataDirectoryPanel、BackupPanel、SecurityPanel、SyncPanel、MaintenancePanel、UsagePanel、ProviderRouting、ExportCenter、SharePlanDialog、MediaPlayer、WikiPanel、ExamWorkspace、SubjectivePractice、TutorPanel、AgentTaskCenter、ReportViews、UI 和 icons（图标装饰包装层）。
 
 ## 8. 命令与事件一致性
 

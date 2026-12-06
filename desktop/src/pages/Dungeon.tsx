@@ -5,6 +5,7 @@ import { backendErrorMessage, deltaThrottle, expectedOutcomeHint, onBackendEvent
 import { localId } from '../ids'
 import type { QuestionSubject } from '../backend/practice'
 import { practiceBackend, type PracticeDetail } from '../backend/practice'
+import { QuestionText } from '../components/QuestionText'
 import { gameBackend, type DungeonState } from '../backend/game'
 
 /** 秘境闯关：每层一个随机题组（5 题），答错扣命，通关逐层发币。 */
@@ -223,7 +224,7 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
         const draft = drafts[question.id]
         const gradingStuck = answer !== undefined && ['failed', 'cancelled', 'interrupted'].includes(answer.status)
         return <div className="dungeon-question" key={question.id}>
-          <div className="question-top"><Badge tone={answered ? (answer?.correct ? 'green' : 'red') : 'neutral'}>{answered ? (answer?.correct ? '答对' : answer ? (answer.status === 'done' ? '答错' : '评分未完成') : '答错') : `第 ${question.position + 1} 题`}</Badge><strong>{question.prompt}</strong></div>
+          <div className="question-top"><Badge tone={answered ? (answer?.correct ? 'green' : 'red') : 'neutral'}>{answered ? (answer?.correct ? '答对' : answer ? (answer.status === 'done' ? '答错' : '评分未完成') : '答错') : `第 ${question.position + 1} 题`}</Badge><strong><QuestionText text={question.prompt} /></strong></div>
           {!answered && question.kind === 'choice' && <div className="form-stack">
             <div className="pet-actions" role="radiogroup" aria-label={`第 ${question.position + 1} 题选项`}>{question.options.map((option, index) => <Button key={index} variant={choiceSelected === index ? 'primary' : 'secondary'} size="sm" aria-pressed={choiceSelected === index} disabled={busy !== ''} onClick={() => setChoiceSelected(index)}>{String.fromCharCode(65 + index)}. {option}</Button>)}</div>
             {/* B-s9（S2）：两步提交——点选可改选，「提交」才判分扣命；数字键 1–4 选择 */}

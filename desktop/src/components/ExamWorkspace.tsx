@@ -5,6 +5,7 @@ import { Badge, Button, ConfirmDialog, EmptyState, Modal, ProgressBar, SectionHe
 import { backend, backendErrorMessage, onBackendEvent, reportBackendError, isCancelRace, type LearningPlan, deltaThrottle } from '../backend/client'
 import { clampToBytes } from '../limits'
 import { practiceBackend, type PracticeDetail, type PracticeInput, type PracticeSet, type QuestionKind } from '../backend/practice'
+import { QuestionText } from './QuestionText'
 import { statusName } from '../status'
 
 type Props = {
@@ -229,7 +230,7 @@ export default function ExamWorkspace({ detail, history, plans, generationOutput
       {question ? <>
         <div className="question-top"><div><Badge tone="neutral">{kindNames[question.kind]}</Badge><span>第 {index + 1} / {exam.questions.length} 题 · 难度 {question.difficulty}/5</span></div><span>已判分 {exam.set.answeredQuestions} / {exam.set.totalQuestions}</span></div>
         <ProgressBar value={exam.set.answeredQuestions / exam.set.totalQuestions * 100} srLabel={`已判分 ${exam.set.answeredQuestions} / ${exam.set.totalQuestions} 题`} />
-        <div className="question-body"><h2>{question.prompt}</h2>
+        <div className="question-body"><h2><QuestionText text={question.prompt} /></h2>
           {question.kind === 'choice' && <div className="option-list">{question.options.map((option, optionIndex) => {
             const correct = completed && answer?.feedback?.answer === optionIndex
             const wrong = completed && selectedValue === optionIndex && answer?.correct === false
