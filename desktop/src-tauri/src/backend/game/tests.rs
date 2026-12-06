@@ -205,13 +205,14 @@ fn clear_all_wipes_game_tables() {
 
 #[test]
 fn focus_reward_respects_per30_granularity_and_daily_cap() {
-    assert_eq!(focus_reward_vitality(0, 0, 20), 0);
-    assert_eq!(focus_reward_vitality(1799, 0, 20), 0);
-    assert_eq!(focus_reward_vitality(1800, 0, 20), 1);
-    assert_eq!(focus_reward_vitality(5400, 0, 20), 3);
-    assert_eq!(focus_reward_vitality(7200, 18, 20), 2);
-    assert_eq!(focus_reward_vitality(7200, 20, 20), 0);
-    assert_eq!(focus_reward_vitality(7200, 25, 20), 0);
+    // G-20（S4）：速率取配置 GRANT_FOCUS_PER30_VITALITY = 5
+    assert_eq!(focus_reward_vitality(0, 0, 20, 5), 0);
+    assert_eq!(focus_reward_vitality(1799, 0, 20, 5), 0);
+    assert_eq!(focus_reward_vitality(1800, 0, 20, 5), 5);
+    assert_eq!(focus_reward_vitality(5400, 0, 20, 5), 15);
+    assert_eq!(focus_reward_vitality(7200, 10, 20, 5), 10);
+    assert_eq!(focus_reward_vitality(7200, 20, 20, 5), 0);
+    assert_eq!(focus_reward_vitality(7200, 25, 20, 5), 0);
 }
 
 #[test]
@@ -230,15 +231,15 @@ fn settle_decays_states_and_halves_with_recent_activity() {
                 )
                 .unwrap();
         }
-        // 近期入账触发宽限：近 24h 内有任何学习行为时，全队衰减减半（全局口径）
+        // ①（S4/B 方案）：当天（本地日历日）有学习入账 → 当天不衰减
         grant(&store.conn, "essence", 1, "test", "recent").unwrap();
     }
-    let halved = overview(&GameState::new(&learning)).unwrap();
-    // 减半衰减：80 - floor(25×2×0.5) = 55（两只一致，宽限是玩家级而非宠物级）
-    assert_eq!(halved.pets[0].hunger, 55);
-    assert_eq!(halved.pets[1].hunger, 55);
+    let no_decay = overview(&GameState::new(&learning)).unwrap();
+    // 当天有入账：80 全额保留
+    assert_eq!(no_decay.pets[0].hunger, 80);
+    assert_eq!(no_decay.pets[1].hunger, 80);
     {
-        // 清掉入账再拨回过去：无近期行为时走全额衰减分支
+        // 清掉入账再拨回过去：无当天入账时走全额衰减分支
         let store = learning.store().unwrap();
         store
             .conn
@@ -258,9 +259,9 @@ fn settle_decays_states_and_halves_with_recent_activity() {
         }
     }
     let full = overview(&GameState::new(&learning)).unwrap();
-    // 全额衰减：55 - floor(25×2) = 5
-    assert_eq!(full.pets[0].hunger, 5);
-    assert_eq!(full.pets[1].hunger, 5);
+    // 全额衰减：80 - floor(25×2) = 30（两只一致）
+    assert_eq!(full.pets[0].hunger, 30);
+    assert_eq!(full.pets[1].hunger, 30);
 }
 
 #[test]
@@ -479,11 +480,11 @@ fn settle_grants_rewards_and_advances_layer() {
     assert_eq!(run.current_layer, 2);
     assert_eq!(run.lives, 2);
     assert_eq!(run.layer_set_id, None);
-    // 逐层奖励：源能 10+5×1=15，能量 20+8×1=28
+    // ⑰C（S4）：秘境不发源能，等值并入能量——能量 28+15=43，源能 0
     let store = learning.store().unwrap();
     let currencies = read_currencies(&store.conn).unwrap();
-    assert_eq!(currencies.essence, 15);
-    assert_eq!(currencies.vitality, 28);
+    assert_eq!(currencies.essence, 0);
+    assert_eq!(currencies.vitality, 43);
     drop(store);
     // 层已推进，同层重复结算被状态守卫拒绝
     assert!(settle_dungeon_layer(app.handle(), &state, run_id).is_err());
@@ -637,9 +638,17 @@ fn gacha_pull_charges_energy_and_fills_history() {
     let history = gacha_pull(app.handle(), &state, "standard", 10, None).unwrap();
     assert_eq!(history.len(), 10);
     let store = learning.store().unwrap();
-    // 能量 1000 - 900 = 100
+    // ⑦（S4）：能量 = 1000 − 900 + 1★ 折算（每件 +10）；1★ 数按历史统计
+    let one_stars: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM game_gacha_history WHERE stars = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     let currencies = read_currencies(&store.conn).unwrap();
-    assert_eq!(currencies.vitality, 100);
+    assert_eq!(currencies.vitality, 100 + one_stars * 10);
     let state_rows: i64 = store
         .conn
         .query_row(
@@ -649,7 +658,7 @@ fn gacha_pull_charges_energy_and_fills_history() {
         )
         .unwrap();
     assert_eq!(state_rows, 10);
-    // 库存同步入账 10 件（S1 聚合口径：按同名合并，行数=物品种数，计数和=10）
+    // ⑦（S4）：1★ 陪跑折算为能量——背包只进非 1★ 件；折算账本逐抽落库
     let inventory_total: i64 = store
         .conn
         .query_row(
@@ -658,7 +667,24 @@ fn gacha_pull_charges_energy_and_fills_history() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(inventory_total, 10);
+    let one_stars: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM game_gacha_history WHERE stars = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(inventory_total, 10 - one_stars, "1★ 折算后不入背包");
+    let folds: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM game_currency_ledger WHERE source_type = 'gacha_low_star_fold'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(folds, one_stars, "每个 1★ 一条折算账");
     // 种子已落库：再次十连使用延续链
     let history = gacha_pull(app.handle(), &state, "standard", 1, None).unwrap();
     assert_eq!(history.len(), 11);
@@ -1230,12 +1256,12 @@ fn settle_pet_clamps_rollback_and_catchup() {
     let now = OffsetDateTime::parse("2026-12-06T12:00:00Z", &Rfc3339).unwrap();
     // 结算时间在未来（时钟回拨）：days 钳 0，属性不衰减，也不进虚弱
     let (hunger, cleanliness, mood, weakened, level) =
-        settle_pet(50, 50, 50, 3, "2026-12-07T12:00:00Z", None, false, now).unwrap();
+        settle_pet(50, 50, 50, 3, "2026-12-07T12:00:00Z", None, 1.0, now).unwrap();
     assert_eq!((hunger, cleanliness, mood, level), (50, 50, 50, 3));
     assert!(weakened.is_none());
     // 前拨 30 天：按单次上限 7 天收敛（25/20/15 × 7 天；下限钳 0）
     let (hunger, cleanliness, mood, _weakened, level) =
-        settle_pet(100, 100, 100, 3, "2026-11-06T12:00:00Z", None, false, now).unwrap();
+        settle_pet(100, 100, 100, 3, "2026-11-06T12:00:00Z", None, 1.0, now).unwrap();
     assert_eq!(hunger, (100 - 25 * 7).max(0));
     assert_eq!(cleanliness, (100 - 20 * 7).max(0));
     assert_eq!(mood, (100 - 15 * 7).max(0));

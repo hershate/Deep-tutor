@@ -86,12 +86,13 @@ pub const GACHA_FOUR_HARD_PITY: i64 = 10;
 pub const GACHA_COST_SINGLE: i64 = 100;
 pub const GACHA_COST_TEN: i64 = 900;
 
-/// 装备目录（可收藏藏品，效果表现于后续阶段）。acquire 途径：
-/// shop 1–3★、gacha 4–5★、reward-layer 4★、absolute-layer 5★
+/// 装备目录（⑬/S4：每件 1 条效果，沿用技能效果枚举；同名叠层 = 计数 × 效果）。
+/// acquire 途径：shop 1–3★、gacha 4–5★、reward-layer 4★、absolute-layer 5★
 pub struct EquipmentItem {
     pub id: &'static str,
     pub name: &'static str,
     pub stars: i64,
+    pub effect: SkillEffect,
 }
 
 pub const EQUIPMENT_CATALOG: &[EquipmentItem] = &[
@@ -99,46 +100,55 @@ pub const EQUIPMENT_CATALOG: &[EquipmentItem] = &[
         id: "eq-3-standard",
         name: "制式·学徒徽记",
         stars: 3,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(5),
     },
     EquipmentItem {
         id: "eq-2-standard",
         name: "制式·修行腕带",
         stars: 2,
+        effect: SkillEffect::CheckinVitalityBonus(1),
     },
     EquipmentItem {
         id: "eq-1-standard",
         name: "制式·初心绳结",
         stars: 1,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(3),
     },
     EquipmentItem {
         id: "eq-5-up",
         name: "器·观星杖",
         stars: 5,
+        effect: SkillEffect::DungeonLifeBonus(1),
     },
     EquipmentItem {
         id: "eq-5-plain",
         name: "器·龙脊枪",
         stars: 5,
+        effect: SkillEffect::SubjectiveVitalityBonusPct(10),
     },
     EquipmentItem {
         id: "eq-4-up",
         name: "器·四叶灯",
         stars: 4,
+        effect: SkillEffect::ReviveDiscountPct(10),
     },
     EquipmentItem {
         id: "eq-4-a",
         name: "器·夜航盘",
         stars: 4,
+        effect: SkillEffect::CheckinVitalityBonus(2),
     },
     EquipmentItem {
         id: "eq-4-b",
         name: "器·织星带",
         stars: 4,
+        effect: SkillEffect::DelayBonusHours(12),
     },
     EquipmentItem {
         id: "eq-absolute",
         name: "绝·星陨核",
         stars: 5,
+        effect: SkillEffect::ObjectiveVitalityBonusPct(10),
     },
 ];
 

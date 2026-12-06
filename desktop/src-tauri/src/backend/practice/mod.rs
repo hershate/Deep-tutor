@@ -1887,14 +1887,39 @@ pub fn submit<R: Runtime>(
     // 激励层：非考试的题组完成发能量（考试走 exam_completed 口径）；
     // (source_type, ref_id) 幂等，deferred/immediate 双路径只发一次
     if completed && set.mode != "exam" {
-        // D-14 顺序说明：奖励事件在下方 events 列表建立后并入（本处先暂存）
-        set_complete_rewards = Some(crate::backend::game::grant_relaxed(
-            &tx,
-            "vitality",
-            crate::backend::game::config::GRANT_PRACTICE_SET_VITALITY,
-            "practice_set_completed",
-            &format!("practice-set-{set_id}"),
-        )?);
+        // D-14 顺序说明：奖励事件在下方 events 列表建立后并入（本处先暂存）。
+        // ②（S4）：当日刷题能量递减——满 200 减半、满 400 停止；G-01：客观题
+        // 加成按出战宠物携带与装备聚合
+        // ② 当日口径与 §7.5 一致：本地零点的 UTC 时点
+        let local = crate::backend::store::now_local();
+        let today_threshold = local
+            .replace_time(time::Time::MIDNIGHT)
+            .to_offset(time::UtcOffset::UTC)
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|_| BackendError::new("internal_error", "时间格式化失败"))?;
+        let already_today: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE source_type IN ('practice_set_completed', 'exam_completed') AND amount > 0 AND created_at >= ?1",
+            params![today_threshold],
+            |row| row.get(0),
+        )?;
+        let bonus = crate::backend::game::active_carry_effects(&tx)?.objective_vitality_bonus_pct;
+        let base = crate::backend::game::config::GRANT_PRACTICE_SET_VITALITY * (100 + bonus) / 100;
+        let scaled = if already_today >= 400 {
+            0
+        } else if already_today >= 200 {
+            base / 2
+        } else {
+            base
+        };
+        if scaled > 0 {
+            set_complete_rewards = Some(crate::backend::game::grant_relaxed(
+                &tx,
+                "vitality",
+                scaled,
+                "practice_set_completed",
+                &format!("practice-set-{set_id}"),
+            )?);
+        }
     }
     let kind = if completed {
         "practice.set_completed"

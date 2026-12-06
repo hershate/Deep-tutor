@@ -422,10 +422,36 @@ fn settle_pet(
     level: i64,
     settled_at: &str,
     weakened_since: Option<&str>,
-    halved: bool,
+    decay_factor: f64,
     now: OffsetDateTime,
 ) -> Result<(i64, i64, i64, Option<String>, i64)> {
-    let factor = if halved { 0.5 } else { 1.0 };
+    settle_pet_with_delay(
+        hunger,
+        cleanliness,
+        mood,
+        level,
+        settled_at,
+        weakened_since,
+        decay_factor,
+        now,
+        0,
+    )
+}
+
+/// ⑤/G-09（S4）：同上，另接受携带的 DelayBonusHours（虚弱掉级延缓）。
+/// decay_factor：①/S4 采用 0（当天有入账，不衰减）或 1（全额衰减）
+fn settle_pet_with_delay(
+    hunger: i64,
+    cleanliness: i64,
+    mood: i64,
+    level: i64,
+    settled_at: &str,
+    weakened_since: Option<&str>,
+    decay_factor: f64,
+    now: OffsetDateTime,
+    delay_hours: i64,
+) -> Result<(i64, i64, i64, Option<String>, i64)> {
+    let factor = decay_factor;
     // 解析失败（含空串的新宠）视为刚结算，不衰减，只补记结算时间。
     // D-07（S1）：时钟回拨使 past 晚于 now 时 days 必须钳到 0——负天数会让
     // 衰减反向增涨且无上限；大幅前拨按单次计入上限收敛（§7.4，可配置）
@@ -448,7 +474,9 @@ fn settle_pet(
             .as_deref()
             .and_then(|mark| OffsetDateTime::parse(mark, &Rfc3339).ok())
             .unwrap_or(now);
-        if now - marked_at >= Duration::hours(config::WEAKEN_LEVEL_DOWN_HOURS) {
+        // G-09（S4）：携带的延缓效果加到虚弱计时上
+        if now - marked_at >= Duration::hours(config::WEAKEN_LEVEL_DOWN_HOURS + delay_hours.max(0))
+        {
             new_level = (level - 1).max(1);
             weakened = Some(timestamp(now)?);
         } else if weakened.is_none() {
@@ -463,12 +491,14 @@ fn settle_pet(
 /// 惰性结算：距上次结算满 1 小时才写库，避免高频读路径写放大
 fn settle_pets(conn: &Connection) -> Result<()> {
     let now = now()?;
-    // 近 24 小时内有任何学习入账 → 当轮衰减减半（宽限）
-    let recent_activity: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE created_at >= ?1)",
-        params![timestamp(now - Duration::hours(24))?],
-        |row| row.get(0),
-    )?;
+    // ①（S4/B 方案）：当天（本地日历日，§7.5）有学习入账则当天不衰减；否则
+    // 全额衰减——门槛更低、惩罚不再叠加（多邻国门槛降低 → 七日连胜 +40%）
+    let local = crate::backend::store::now_local();
+    let local_midnight_utc = local
+        .replace_time(time::Time::MIDNIGHT)
+        .to_offset(time::UtcOffset::UTC);
+    let today_threshold = timestamp(local_midnight_utc)?;
+    let _ = &today_threshold;
     let due: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM game_pets WHERE last_settled_at = '' OR last_settled_at < ?1)",
         params![timestamp(
@@ -499,6 +529,16 @@ fn settle_pets(conn: &Connection) -> Result<()> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     drop(statement);
     for (id, level, hunger, cleanliness, mood, settled_at, weakened_since) in rows {
+        // ①：当天有入账 → 不衰减（factor 0）；结算上限 7 天已进 settle_pet。
+        // created_at 为 UTC，比较基准用本地零点的 UTC 时点
+        let today_income: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM game_currency_ledger WHERE created_at >= ?1 AND amount > 0)",
+                params![today_threshold],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        let decay_factor = if today_income { 0.0 } else { 1.0 };
         let (hunger, cleanliness, mood, weakened, level) = settle_pet(
             hunger,
             cleanliness,
@@ -506,7 +546,7 @@ fn settle_pets(conn: &Connection) -> Result<()> {
             level,
             &settled_at,
             weakened_since.as_deref(),
-            recent_activity,
+            decay_factor,
             now,
         )?;
         tx.execute(
@@ -821,9 +861,16 @@ pub(crate) fn grant_relaxed(
     }
 }
 
-/// 专注奖励：实际秒数每满 30 分钟一档，受当日已发额度与上限约束，不为负
-pub(crate) fn focus_reward_vitality(actual_seconds: i64, already_today: i64, cap: i64) -> i64 {
-    let earned = actual_seconds.div_euclid(1800);
+/// 专注奖励：实际秒数每满 30 分钟一档（速率取配置 GRANT_FOCUS_PER30_VITALITY，
+/// G-20/S4 修正——原先速率硬编码 1，配置调了没效果），受当日已发额度与上限
+/// 约束，不为负
+pub(crate) fn focus_reward_vitality(
+    actual_seconds: i64,
+    already_today: i64,
+    cap: i64,
+    per30: i64,
+) -> i64 {
+    let earned = actual_seconds.div_euclid(1800) * per30;
     (cap - already_today).min(earned).max(0)
 }
 
@@ -1077,12 +1124,15 @@ pub fn settle_dungeon_layer<R: Runtime>(
         |row| row.get(0),
     )?;
     let lives = (run.lives - wrong).max(0);
-    let essence = run.reward_essence
-        + config::DUNGEON_LAYER_ESSENCE_BASE
+    // ⑰（S4/C 方案）：秘境不发源能——「源能只来自学习新知识」的产品规则
+    // 保住；等值并入能量（G-19）
+    let essence_fold = config::DUNGEON_LAYER_ESSENCE_BASE
         + config::DUNGEON_LAYER_ESSENCE_PER_LAYER * run.current_layer;
     let mut vitality = run.reward_vitality
         + config::DUNGEON_LAYER_VITALITY_BASE
-        + config::DUNGEON_LAYER_VITALITY_PER_LAYER * run.current_layer;
+        + config::DUNGEON_LAYER_VITALITY_PER_LAYER * run.current_layer
+        + essence_fold;
+    let essence = run.reward_essence;
     if run.layer_kind == "reward" {
         vitality += config::DUNGEON_REWARD_LAYER_BONUS_VITALITY;
         // 奖励关掉落 4★ 季节限定装备（池内随机，Phase 4）
@@ -1848,7 +1898,19 @@ pub fn gacha_pull<R: Runtime>(
             "INSERT INTO game_gacha_history (pool, seed, item_id, stars, is_up, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![pool, seed_text, item_id, stars, i64::from(is_up), timestamp(now)?],
         )?;
-        insert_inventory(&tx, item_id, &format!("gacha-{pool}"))?;
+        // ⑦（S4）：1★ 陪跑自动折算为能量（默认开启，每件 10 能量，
+        // 数值可调）——背包不再堆积无效果低星件
+        if stars <= 1 {
+            grant(
+                &tx,
+                "vitality",
+                10,
+                "gacha_low_star_fold",
+                &format!("gacha-fold-{seed_text}"),
+            )?;
+        } else {
+            insert_inventory(&tx, item_id, &format!("gacha-{pool}"))?;
+        }
     }
     // 扣费已在祈愿前置检查处按 requestId 幂等完成（见上），不再二次扣费
     tx.execute(
@@ -1882,6 +1944,72 @@ pub struct SkillAggregates {
     pub dungeon_life_bonus: i64,
     pub revive_discount_pct: i64,
     pub delay_bonus_hours: i64,
+}
+
+/// ⑬（S4/G-02）：携带装备的聚合效果——同名聚合行 count × 每件效果，
+/// 与技能聚合相加后供各接入点消费
+pub(crate) fn carried_equipment_effects(
+    conn: &Connection,
+    aggregates: &mut SkillAggregates,
+) -> Result<()> {
+    let mut statement =
+        conn.prepare("SELECT item_id, count FROM game_inventory WHERE carried = 1")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (item_id, count) in rows {
+        if let Some(def) = config::EQUIPMENT_CATALOG
+            .iter()
+            .find(|item| item.id == item_id)
+        {
+            for _ in 0..count.max(0) {
+                match def.effect {
+                    config::SkillEffect::ObjectiveVitalityBonusPct(value) => {
+                        aggregates.objective_vitality_bonus_pct += value;
+                    }
+                    config::SkillEffect::SubjectiveVitalityBonusPct(value) => {
+                        aggregates.subjective_vitality_bonus_pct += value;
+                    }
+                    config::SkillEffect::CheckinVitalityBonus(value) => {
+                        aggregates.checkin_vitality_bonus += value;
+                    }
+                    config::SkillEffect::DungeonLifeBonus(value) => {
+                        aggregates.dungeon_life_bonus += value;
+                    }
+                    config::SkillEffect::ReviveDiscountPct(value) => {
+                        aggregates.revive_discount_pct += value;
+                    }
+                    config::SkillEffect::DelayBonusHours(value) => {
+                        aggregates.delay_bonus_hours += value;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 兼容别名：reports 打卡使用（同 active_carry_effects）
+pub(crate) fn overview_carry_bonus(conn: &Connection) -> Result<SkillAggregates> {
+    active_carry_effects(conn)
+}
+
+/// G-01（S4）：出战宠物的聚合效果（打卡/练习等不携带 line 的接入点使用；
+/// 无出战宠物时返回默认值）
+pub(crate) fn active_carry_effects(conn: &Connection) -> Result<SkillAggregates> {
+    let line: Option<String> = conn
+        .query_row(
+            "SELECT line FROM game_pets WHERE active = 1 LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match line.as_deref() {
+        Some(line) => carry_effects(conn, line),
+        None => Ok(SkillAggregates::default()),
+    }
 }
 
 /// 读取某领域宠物当前携带技能的聚合效果
@@ -1924,6 +2052,7 @@ pub(crate) fn carry_effects(conn: &Connection, line: &str) -> Result<SkillAggreg
             }
         }
     }
+    carried_equipment_effects(conn, &mut aggregates)?;
     Ok(aggregates)
 }
 
