@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, RefreshCw, Trophy } from '../components/icons'
-import { Badge, Button, EmptyState, ProgressBar, SectionHeader } from '../components/UI'
-import { reportBackendError, backendErrorMessage } from '../backend/client'
+import { Badge, Button, ConfirmDialog, EmptyState, ProgressBar, SectionHeader } from '../components/UI'
+import { backendErrorMessage, deltaThrottle, expectedOutcomeHint, onBackendEvent, reportBackendError } from '../backend/client'
 import type { QuestionSubject } from '../backend/practice'
 import { practiceBackend, type PracticeDetail } from '../backend/practice'
-import { gameBackend, type DungeonState } from '../backend/game'
+import { gameBackend, type DungeonRun } from '../backend/game'
 
 /** 秘境闯关：每层一个随机题组（5 题），答错扣命，通关逐层发币。 */
 const petLineNames: Record<string, string> = {
@@ -16,10 +16,18 @@ const layerKindNames: Record<string, string> = {
 }
 
 export default function Dungeon({ notify }: { notify: (message: string) => void }) {
-  const [dungeon, setDungeon] = useState<DungeonState | null>(null)
+  const [dungeon, setDungeon] = useState<{ run: DungeonRun | null } | null>(null)
   const [detail, setDetail] = useState<PracticeDetail | null>(null)
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
+  // S0-③：开启表单的内联错误——生成失败回到表单并说明原因，不残留运行
+  const [startError, setStartError] = useState('')
+  // S0-③（B-s13/D-04）：放弃与复活都要过确认框
+  const [abandonOpen, setAbandonOpen] = useState(false)
+  const [reviveOpen, setReviveOpen] = useState(false)
+  // S0-③（D-20）：主观题判分失败的「放弃该题按 0 分」确认框
+  const [abandonQuestionOpen, setAbandonQuestionOpen] = useState(false)
+  const abandonQuestionRef = useRef<number | null>(null)
   const [startLine, setStartLine] = useState<QuestionSubject>('chinese')
   const [startStage, setStartStage] = useState<'junior' | 'senior'>('senior')
   const [drafts, setDrafts] = useState<Record<number, string>>({})
@@ -40,11 +48,21 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
 
   useEffect(() => {
     void loadDungeon().catch(error => { if (!disposed.current) { setLoadError(backendErrorMessage(error)); reportBackendError(error) } })
-    return () => { disposed.current = true }
+    // D-15（S0-③）：生成在后台完成/失败、层结算、复活等事件发生时页面自动
+    // 重读——此前页面没有任何监听，生成完成后停在「正在生成本层题组…」，
+    // 只能切页再切回
+    const throttled = deltaThrottle()
+    let unlisten: (() => void) | undefined
+    onBackendEvent(event => {
+      if (!disposed.current && (event.kind.startsWith('practice.') || event.kind.startsWith('game.'))) {
+        throttled(() => { void loadDungeon().catch(reportBackendError) })
+      }
+    }).then(stop => { if (disposed.current) stop(); else unlisten = stop }).catch(reportBackendError)
+    return () => { disposed.current = true; unlisten?.(); throttled.cancel() }
   }, [loadDungeon])
 
-  // 主观题判分流式：答题后轮询层题组详情直到全部 done（秘境层固定 immediate 口径，
-  // 论述判分通常数秒；上限 60 秒后停止轮询交由手动刷新）
+  // 主观题判分流式：答题后轮询层题组详情直到全部 done（秘境层固定 immediate 口径；
+  // G-UI-9 的轮询上限与退避在 S2 落地，此处保持既有 1.5 秒轮询）
   useEffect(() => {
     if (!detail || !detail.answers.some(answer => answer.status === 'grading')) return
     const timer = setInterval(() => {
@@ -57,20 +75,42 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
     return () => clearInterval(timer)
   }, [detail])
 
-  const refresh = () => { void loadDungeon().catch(reportBackendError) }
+  /** 所有写动作统一走这里：成功提示、失败按预期码分流，最后重读状态 */
   const withBusy = (tag: string, action: () => Promise<unknown>, done?: string) => {
     if (busy) return
     setBusy(tag)
-    void action().then(() => { if (done) notify(done); return loadDungeon() })
-      .then(() => { if (done) refresh() })
+    void action()
+      .then(() => { if (done) notify(done) })
+      .catch(error => {
+        const hint = expectedOutcomeHint(error)
+        if (hint) notify(hint)
+        else reportBackendError(error, 'write')
+      })
+      .finally(() => { setBusy(''); void loadDungeon().catch(reportBackendError) })
+  }
+
+  const start = () => {
+    if (busy) return
+    setStartError('')
+    setBusy('start')
+    void gameBackend.startDungeon(startLine, startStage)
+      .then(() => { notify('秘境已开启'); return loadDungeon() })
+      .catch(error => setStartError(backendErrorMessage(error)))
+      .finally(() => setBusy(''))
+  }
+
+  // S0-③（D-05）：结算不再追加生成请求（D-18 由后端兜底），失败不弹成功提示
+  const settle = () => {
+    const current = dungeon?.run
+    if (!current || busy) return
+    setBusy('settle')
+    void gameBackend.settleDungeonLayer(current.id)
+      .then(() => { notify('本层已结算'); return loadDungeon() })
       .catch(error => reportBackendError(error, 'write'))
       .finally(() => setBusy(''))
   }
 
-  const run = dungeon?.run ?? null
-  const answeredIds = new Set(detail?.answeredQuestionIds ?? [])
-  const pending = detail?.questions.filter(question => !answeredIds.has(question.id)) ?? []
-  const wrongCount = detail?.answers.filter(answer => answer.status === 'done' && answer.correct === false).length ?? 0
+  const refresh = () => { void loadDungeon().catch(reportBackendError) }
 
   const submitAnswer = (questionId: number, answer: number | string) => {
     if (!detail || busy) return
@@ -83,52 +123,81 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
       .finally(() => setBusy(''))
   }
 
-  const start = () => {
+  // S0-③（D-20）：主观题判分失败/被打断/被取消的三个出口——后端命令早就在
+  // （练习页与考试页在用），秘境页此前一个都没接，层因此永远做不完
+  const gradingAction = (tag: string, action: () => Promise<PracticeDetail>, done: string) => {
     if (busy) return
-    setBusy('start')
-    void gameBackend.startDungeon(startLine, startStage)
-      .then(() => { notify('秘境已开启'); return loadDungeon() })
-      .then(refresh)
+    setBusy(tag)
+    void action()
+      .then(next => { setDetail(next); notify(done) })
       .catch(error => reportBackendError(error, 'write'))
       .finally(() => setBusy(''))
   }
+  const confirmAbandonQuestion = () => {
+    const answerId = abandonQuestionRef.current
+    setAbandonQuestionOpen(false)
+    if (answerId === null) return
+    gradingAction(`abandon-answer-${answerId}`, () => practiceBackend.abandonAnswer(answerId), '该题已按 0 分计，可继续作答本题组的其他题目')
+  }
+
+  const run = dungeon?.run ?? null
+  const setStatus = detail?.set.status
+  const layerGenerating = setStatus !== undefined && ['generating', 'cancelling'].includes(setStatus)
+  const layerGenerateFailed = setStatus !== undefined && ['failed', 'cancelled', 'interrupted'].includes(setStatus)
+  const answeredIds = new Set(detail?.answeredQuestionIds ?? [])
+  const pending = detail?.questions.filter(question => !answeredIds.has(question.id)) ?? []
+  const wrongCount = detail?.answers.filter(answer => answer.status === 'done' && answer.correct === false).length ?? 0
+  // D-10（S0-③）：通关后 currentLayer 已写为 total+1，界面不再拼出「第 4/3 层」
+  const hudTitle = run
+    ? run.status === 'completed'
+      ? `已通关（${run.totalLayers} 层） · ${layerKindNames[run.layerKind] ?? run.layerKind}`
+      : `第 ${Math.min(run.currentLayer, run.totalLayers)}/${run.totalLayers} 层 · ${layerKindNames[run.layerKind] ?? run.layerKind}`
+    : ''
 
   return <div className="page dungeon-page">
     <div className="page-heading"><div><h1><Trophy size={22} /> 秘境闯关</h1><p>每层一个随机题组：答错扣生命，通关得源能与能量；奖励关有额外收获，绝对限定关可遇不可求。</p></div><Badge tone="blue">{petLineNames[startLine] ?? startLine}线</Badge></div>
     {loadError && <div className="form-error" role="alert"><CircleAlert size={16} />{loadError}<Button variant="ghost" size="sm" onClick={refresh}><RefreshCw size={14} />重试</Button></div>}
     {!dungeon && !loadError && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取秘境状态…</div>}
-    {dungeon && (!run || ['completed', 'abandoned'].includes(run.status)) && <section className="surface dungeon-form"><SectionHeader title="开启新的秘境" description="选择学科领域与学段；开启后生成第一层随机题组。" />
+    {run && run.status !== 'failed' && <section className="surface dungeon-hud"><SectionHeader title={hudTitle} description={`${petLineNames[run.line] ?? run.line}线 · ${run.stage === 'junior' ? '初中' : '高中'}学段`} action={run.status === 'active' ? <Button variant="ghost" size="sm" onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button> : undefined} />
+      <ProgressBar value={Math.min(Math.round((run.currentLayer - 1) / run.totalLayers * 100), 100)} srLabel={`秘境进度 ${run.currentLayer}/${run.totalLayers} 层`} />
+      <div className="pet-stats"><span>源能累计 {run.rewardEssence}</span><span>能量累计 {run.rewardVitality}</span>{run.absoluteHit && <span>已遇绝对限定</span>}</div>
+      {run.status === 'completed' && <div className="dungeon-dead"><p>秘境通关！奖励已入账，可在下方开启下一次挑战。</p></div>}
+    </section>}
+    {dungeon && (!run || run.status === 'abandoned' || run.status === 'completed') && <section className="surface dungeon-form"><SectionHeader title={run?.status === 'completed' ? '再来一次' : '开启新的秘境'} description="选择学科领域与学段；开启后生成第一层随机题组。" />
       <div className="form-stack">
         <label className="form-field"><span>学科领域</span><select value={startLine} onChange={event => setStartLine(event.target.value as QuestionSubject)}>{Object.entries(petLineNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
         <label className="form-field"><span>学段</span><select value={startStage} onChange={event => setStartStage(event.target.value as 'junior' | 'senior')}><option value="senior">高中</option><option value="junior">初中</option></select></label>
+        {startError && <p className="form-help" role="alert">生成失败：{startError}。处理后可直接再点一次，本条秘境没有残留记录。</p>}
         <Button disabled={busy !== ''} onClick={start}>{busy === 'start' ? '正在生成第一层…' : '开启秘境（生成第 1 层）'}</Button>
       </div></section>}
-    {run && <section className="surface dungeon-hud"><SectionHeader title={`第 ${run.currentLayer}/${run.totalLayers} 层 · ${layerKindNames[run.layerKind] ?? run.layerKind}`} description={`${petLineNames[run.line] ?? run.line}线 · ${run.stage === 'junior' ? '初中' : '高中'}学段`} action={<Badge tone={run.lives > 1 ? 'green' : run.lives > 0 ? 'amber' : 'red'}>生命 {run.lives}</Badge>} />
-      <ProgressBar value={Math.round((run.currentLayer - 1) / run.totalLayers * 100)} srLabel={`秘境进度 ${run.currentLayer}/${run.totalLayers} 层`} />
-      <div className="pet-stats"><span>源能累计 {run.rewardEssence}</span><span>能量累计 {run.rewardVitality}</span>{run.absoluteHit && <span>已遇绝对限定</span>}</div>
-      {run.status === 'failed' && <div className="dungeon-dead"><p>生命耗尽，秘境挑战失败。已得奖励已保留，可消耗 50 能量复活重打本层，或放弃本次秘境。</p><div className="pet-actions"><Button disabled={busy !== ''} onClick={() => withBusy('revive', () => gameBackend.reviveDungeon(run.id), '复活成功')}>复活（50 能量）</Button><Button variant="secondary" disabled={busy !== ''} onClick={() => withBusy('abandon', () => gameBackend.abandonDungeon(run.id), '已放弃本次秘境')}>放弃本次秘境</Button></div></div>}
-      {run.status === 'completed' && <div className="dungeon-dead"><p>秘境通关！奖励已入账，可在下方开启下一次挑战。</p></div>}
-    </section>}
-    {run?.status === 'active' && run.layerSetId === null && <section className="surface"><p className="form-help">下一层题组生成中：需要已配置的模型供应商，生成完成后自动出现。</p><Button variant="secondary" disabled={busy !== ''} onClick={() => withBusy('ensure', () => gameBackend.ensureDungeonLayer(run.id), '题组已生成')}>重试生成</Button></section>}
-    {run?.status === 'active' && detail && detail.set.status !== 'completed' && ['generating'].includes(detail.set.status) && <section className="surface"><p className="form-help">正在生成本层题组…</p></section>}
+    {run?.status === 'active' && run.layerSetId === null && <section className="surface"><p className="form-help">本层题组还没有生成：需要已配置的模型供应商，生成完成后自动出现；也可以手动重试。</p><div className="pet-actions"><Button variant="secondary" disabled={busy !== ''} onClick={() => withBusy('ensure', () => gameBackend.ensureDungeonLayer(run.id))}>{busy === 'ensure' ? '正在生成…' : '生成题组'}</Button><Button variant="ghost" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button></div></section>}
+    {run?.status === 'active' && detail && layerGenerating && <section className="surface"><p className="form-help">{detail.set.status === 'cancelling' ? '正在取消生成本层题组…' : '正在生成本层题组…'}完成后会自动出现，不需要刷新页面。</p><Button variant="ghost" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button></section>}
+    {run?.status === 'active' && detail && layerGenerateFailed && <section className="surface"><p className="form-help" role="alert">本层题组没有生成成功：{detail.set.error ? backendErrorMessage(detail.set.error) : '生成任务已停止'}。可以重新生成（已入账的奖励不受影响），或放弃本次秘境。</p><div className="pet-actions"><Button disabled={busy !== ''} onClick={() => withBusy('ensure', () => gameBackend.ensureDungeonLayer(run.id))}>{busy === 'ensure' ? '正在重新生成…' : '重新生成'}</Button><Button variant="ghost" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button></div></section>}
     {run?.status === 'active' && detail && detail.set.status === 'ready' && <section className="surface">
       <SectionHeader title="本层题目" description={`${pending.length} 题待作答 · 本层已错 ${wrongCount} 题（每错 1 题扣 1 生命）`} />
       {detail.questions.map(question => {
         const answered = answeredIds.has(question.id)
         const answer = detail.answers.find(item => item.questionId === question.id)
         const draft = drafts[question.id]
+        const gradingStuck = answer !== undefined && ['failed', 'cancelled', 'interrupted'].includes(answer.status)
         return <div className="dungeon-question" key={question.id}>
-          <div className="question-top"><Badge tone={answered ? (answer?.correct ? 'green' : 'red') : 'neutral'}>{answered ? (answer?.correct ? '答对' : '答错') : `第 ${question.position + 1} 题`}</Badge><strong>{question.prompt}</strong></div>
+          <div className="question-top"><Badge tone={answered ? (answer?.correct ? 'green' : 'red') : 'neutral'}>{answered ? (answer?.correct ? '答对' : answer ? (answer.status === 'done' ? '答错' : '评分未完成') : '答错') : `第 ${question.position + 1} 题`}</Badge><strong>{question.prompt}</strong></div>
           {!answered && question.kind === 'choice' && <div className="pet-actions">{question.options.map((option, index) => <Button key={index} variant="secondary" size="sm" disabled={busy !== ''} onClick={() => submitAnswer(question.id, index)}>{String.fromCharCode(65 + index)}. {option}</Button>)}</div>}
           {!answered && question.kind === 'fill' && <div className="pet-actions"><input className="form-control" value={draft ?? ''} onChange={event => setDrafts(current => ({ ...current, [question.id]: event.target.value }))} aria-label={`第 ${question.position + 1} 题作答`} /><Button size="sm" disabled={busy !== '' || !draft} onClick={() => submitAnswer(question.id, draft)}>提交</Button></div>}
-          {!answered && (question.kind === 'short' || question.kind === 'essay') && <div className="form-stack"><textarea className="form-control" rows={question.kind === 'essay' ? 6 : 3} value={draft ?? ''} onChange={event => setDrafts(current => ({ ...current, [question.id]: event.target.value }))} aria-label={`第 ${question.position + 1} 题作答`} /><Button size="sm" disabled={busy !== '' || !draft} onClick={() => submitAnswer(question.id, draft)}>{answer?.status === 'grading' ? '判分中…' : '提交判分'}</Button></div>}
-          {answered && answer?.correct === false && answer.response != null && <p className="form-help">你的作答：{String(answer.response)}</p>}
+          {!answered && (question.kind === 'short' || question.kind === 'essay') && <div className="form-stack"><textarea className="form-control" rows={question.kind === 'essay' ? 6 : 3} value={draft ?? ''} onChange={event => setDrafts(current => ({ ...current, [question.id]: event.target.value }))} aria-label={`第 ${question.position + 1} 题作答`} /><Button size="sm" disabled={busy !== '' || !draft || answer?.status === 'grading' || answer?.status === 'cancelling'} onClick={() => submitAnswer(question.id, draft)}>{answer?.status === 'grading' ? '判分中…' : answer?.status === 'cancelling' ? '正在取消判分…' : '提交判分'}</Button></div>}
+          {!answered && answer && gradingStuck && <div className="form-stack" role="alert"><p className="form-help">评分没有完成：{answer.error ? backendErrorMessage(answer.error) : '评分任务已停止'}。可以恢复评分（首选），或取消本次评分，或放弃该题按 0 分计入本层。</p><div className="pet-actions"><Button size="sm" disabled={busy !== ''} onClick={() => gradingAction(`resume-${answer.id}`, () => practiceBackend.resumeAnswer(answer.id), '评分已恢复')}>恢复评分</Button><Button variant="secondary" size="sm" disabled={busy !== ''} onClick={() => gradingAction(`cancel-${answer.id}`, () => practiceBackend.cancelAnswer(answer.id), '评分已取消')}>取消评分</Button><Button variant="ghost" size="sm" disabled={busy !== ''} onClick={() => { abandonQuestionRef.current = answer.id; setAbandonQuestionOpen(true) }}>放弃该题，按 0 分计</Button></div></div>}
+          {answered && answer?.correct === false && answer.response != null && <p className="form-help">你的作答：{typeof answer.response === 'string' ? answer.response : String.fromCharCode(65 + Number(answer.response))}. {typeof answer.response === 'number' ? question.options[answer.response] ?? '' : ''}</p>}
         </div>
       })}
     </section>}
-    {run?.status === 'active' && detail?.set.status === 'completed' && <section className="surface"><SectionHeader title="本层完成" description="结算后进入下一层或完成秘境；下一层题组需要已配置的模型供应商。" /><Button size="lg" disabled={busy !== ''} onClick={() => withBusy('settle', () => gameBackend.settleDungeonLayer(run.id).then(() => gameBackend.ensureDungeonLayer(run.id)).catch(error => { reportBackendError(error, 'write') }), '本层已结算')}>{busy === 'settle' ? '结算中…' : '结算本层并进入下一层'}</Button></section>}
+    {run?.status === 'active' && detail?.set.status === 'completed' && <section className="surface"><SectionHeader title="本层完成" description="结算后进入下一层；下一层题组在结算后生成，需要已配置的模型供应商。" /><Button size="lg" disabled={busy !== ''} onClick={settle}>{busy === 'settle' ? '结算中…' : '结算本层并进入下一层'}</Button></section>}
+    {run?.status === 'failed' && <section className="surface dungeon-dead"><p>生命耗尽，秘境挑战失败。已得奖励已保留；可以消耗 50 能量复活并重打本层（复活后立即生成新题组），或放弃本次秘境保留奖励退出。</p><div className="pet-actions"><Button disabled={busy !== ''} onClick={() => setReviveOpen(true)}>复活（50 能量）</Button><Button variant="secondary" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button></div></section>}
     {run && ['completed', 'failed', 'abandoned'].includes(run.status) && <Button variant="secondary" onClick={refresh}><RefreshCw size={15} />刷新秘境状态</Button>}
-    {!detail && run?.status === 'active' && run.layerSetId !== null && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取本层题组…</div>}
+    {!detail && run?.status === 'active' && run.layerSetId !== null && !layerGenerateFailed && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取本层题组…</div>}
     {dungeon && !dungeon.run && !loadError && <EmptyState title="暂无秘境记录" description="开启第一次秘境挑战后，这里会显示历程。" />}
+
+    <ConfirmDialog open={abandonOpen} onClose={() => setAbandonOpen(false)} onConfirm={() => { setAbandonOpen(false); if (run) withBusy('abandon', () => gameBackend.abandonDungeon(run.id), '已放弃本次秘境') }} title="放弃本次秘境？" description="放弃后已入账的奖励保留，未结算的本层进度作废；本条记录标记为已放弃，可随时开启新的秘境。" confirmLabel="放弃本次秘境" busy={busy !== ''} />
+    <ConfirmDialog open={reviveOpen} onClose={() => setReviveOpen(false)} onConfirm={() => { setReviveOpen(false); if (run) withBusy('revive', () => gameBackend.reviveDungeon(run.id), '复活成功，正在生成本层新题组') }} title="消耗 50 能量复活？" description="复活恢复满生命并重打本层，奖励按全额结算；若题组生成失败，可稍后在页面上一键重新生成。" confirmLabel="复活（50 能量）" busy={busy !== ''} />
+    <ConfirmDialog open={abandonQuestionOpen} onClose={() => setAbandonQuestionOpen(false)} onConfirm={confirmAbandonQuestion} title="放弃该题评分？" description="该题将按 0 分计入本层并标记为已放弃，不可撤销；原始作答保留，不会伪造模型评分。" confirmLabel="放弃本题，按 0 分计" busy={busy !== ''} />
   </div>
 }

@@ -832,19 +832,31 @@ pub fn ensure_dungeon_layer<R: Runtime>(
     run_id: i64,
 ) -> Result<DungeonState> {
     let store = state.store()?;
+    // D-18（S0-③）：不按状态过滤——已通关/失败/放弃的运行返回现状，
+    // 让「结算后误调生成」这类前端时序问题不再弹「秘境不在进行中」
     let run = store
         .conn
         .query_row(
-            &format!(
-                "SELECT {DUNGEON_RUN_COLUMNS} FROM game_dungeon_runs WHERE id = ?1 AND status = 'active'"
-            ),
+            &format!("SELECT {DUNGEON_RUN_COLUMNS} FROM game_dungeon_runs WHERE id = ?1"),
             params![run_id],
             dungeon_row,
         )
         .optional()?
         .ok_or_else(|| BackendError::new("dungeon_not_active", "秘境不在进行中"))?;
-    if run.layer_set_id.is_some() {
+    if run.status != "active" {
         return dungeon_state(state);
+    }
+    // D-16（S0-③）：已绑定的题组处于失败/取消/被打断状态时重新出题并替换绑定，
+    // 不再把「有绑定」当作「可用」；生成中或可用则保持现状
+    if let Some(set_id) = run.layer_set_id {
+        let status: String = store.conn.query_row(
+            "SELECT status FROM practice_sets WHERE id = ?1",
+            params![set_id],
+            |row| row.get(0),
+        )?;
+        if ["ready", "generating", "cancelling", "completed"].contains(&status.as_str()) {
+            return dungeon_state(state);
+        }
     }
     let detail = crate::backend::practice::generate(
         app,
@@ -852,15 +864,18 @@ pub fn ensure_dungeon_layer<R: Runtime>(
         random_layer_input(&run.line, &run.stage, &run.layer_kind),
     )?;
     store.conn.execute(
-        "UPDATE game_dungeon_runs SET layer_set_id = ?1, updated_at = ?2 WHERE id = ?3",
+        "UPDATE game_dungeon_runs SET layer_set_id = ?1, updated_at = ?2 WHERE id = ?3 AND status = 'active'",
         params![detail.set.id, timestamp(now()?)?, run.id],
     )?;
     dungeon_state(state)
 }
 
-/// 复活：失败秘境消耗 50 能量恢复生命与进行状态；当前层题组由 ensure 生成
+/// 复活：失败秘境消耗 50 能量恢复生命与进行状态；随后立即补齐当前层题组
+/// （D-17/S0-③：原实现把生成留给前端追加调用，前端没接，复活后卡在
+/// 「下一层题组生成中」且没有任何生成动作）
 pub fn revive_dungeon<R: Runtime>(
     app: &AppHandle<R>,
+    practice: &crate::backend::practice::PracticeState,
     state: &GameState,
     run_id: i64,
 ) -> Result<DungeonState> {
@@ -921,8 +936,13 @@ pub fn revive_dungeon<R: Runtime>(
     let event = Store::event(&tx, "game.dungeon_revived", json!({ "runId": run.id }))?;
     tx.commit()?;
     emit(app, &event);
-    // 当前层题组由 ensure_dungeon_layer 生成（与奖励事务解耦）
-    dungeon_state(state)
+    // 复活即生成；生成失败不推翻复活本身（能量已扣、运行已回到进行中）——
+    // 失败的题组状态由界面按 D-16 口径提供「重新生成」
+    if ensure_dungeon_layer(app, practice, state, run_id).is_ok() {
+        ensure_dungeon_layer(app, practice, state, run_id)
+    } else {
+        dungeon_state(state)
+    }
 }
 
 pub fn abandon_dungeon<R: Runtime>(
@@ -934,12 +954,25 @@ pub fn abandon_dungeon<R: Runtime>(
     let tx = store
         .conn
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // D-04（S0-③）：失败态同样可放弃——失败页此前只有复活一条路，
+    // 能量不足时用户被困死
     let changed = tx.execute(
-        "UPDATE game_dungeon_runs SET status = 'abandoned', updated_at = ?1 WHERE id = ?2 AND status = 'active'",
+        "UPDATE game_dungeon_runs SET status = 'abandoned', updated_at = ?1 WHERE id = ?2 AND status IN ('active', 'failed')",
         params![timestamp(now()?)?, run_id],
     )?;
     if changed == 0 {
-        return Err(BackendError::new("dungeon_not_active", "秘境不在进行中"));
+        // 已终态（completed/abandoned）重复放弃返回现状，不报错（幂等语义）
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_dungeon_runs WHERE id = ?1)",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        if exists {
+            drop(tx);
+            drop(store);
+            return dungeon_state(state);
+        }
+        return Err(BackendError::new("dungeon_not_active", "秘境不存在"));
     }
     let event = Store::event(&tx, "game.dungeon_abandoned", json!({ "runId": run_id }))?;
     tx.commit()?;

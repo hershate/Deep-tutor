@@ -100,7 +100,13 @@ pub fn revive_dungeon<R: Runtime>(
     state: State<'_, BackendState>,
     runId: i64,
 ) -> Result<DungeonState> {
-    super::revive_dungeon(&app, &GameState::new(&state.learning), runId)
+    // D-17（S0-③）：复活后立即补齐当前层题组——需要 practice 通道
+    super::revive_dungeon(
+        &app,
+        &state.practice,
+        &GameState::new(&state.learning),
+        runId,
+    )
 }
 
 // 层题组生成涉及 LLM 供应商，保持 async + spawn_blocking

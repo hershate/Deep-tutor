@@ -585,6 +585,12 @@ export function isCancelRace(error: unknown) {
     // 与 job_active/request_active 同场景同反馈
     'test_active',
     'variant_generation_active',
+    // S0-③（D-18 等）：秘境域的竞态码——结算后误调生成（后端已改为对终态
+    // 返回现状，这里是第二道防线）、放弃与复活在窄窗口内的状态翻转、
+    // 双开防护（dungeon_active，与 focus_active 同型）
+    'dungeon_not_active',
+    'dungeon_not_failed',
+    'dungeon_active',
   ].includes(code)
 }
 

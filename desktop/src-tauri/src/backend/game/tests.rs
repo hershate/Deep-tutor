@@ -490,14 +490,18 @@ fn revive_requires_energy_and_ensure_reports_missing_provider() {
     let (app, learning) = setup();
     let store = learning.store().unwrap();
     let run_id = seed_run(&store, "math", 2, 0, "failed", None);
+    let active_id = seed_run(&store, "math", 1, 3, "active", None);
     let state = GameState::new(&learning);
     drop(store);
-    // 无能量复活被拒
-    let error = revive_dungeon(app.handle(), &state, run_id).unwrap_err();
-    assert_eq!(error.code, "insufficient_vitality");
-    // 层题组未绑定时报缺供应商（夹具无供应商），且不误绑
+    // S0-③：复活需要 practice 通道（复活即生成，生成失败不推翻复活）
     let practice = practice_state(&learning);
-    let error = ensure_dungeon_layer(app.handle(), &practice, &state, run_id).unwrap_err();
+    // 无能量复活被拒
+    let error = revive_dungeon(app.handle(), &practice, &state, run_id).unwrap_err();
+    assert_eq!(error.code, "insufficient_vitality");
+    // D-18：对已结束（failed）的运行调 ensure 返回 Ok，不改行、不误绑
+    assert!(ensure_dungeon_layer(app.handle(), &practice, &state, run_id).is_ok());
+    // 层题组未绑定的进行中秘境：报缺供应商（夹具无供应商），且不误绑
+    let error = ensure_dungeon_layer(app.handle(), &practice, &state, active_id).unwrap_err();
     assert!(!error.message.is_empty());
     let bound: Option<i64> = learning
         .store()
@@ -505,7 +509,7 @@ fn revive_requires_energy_and_ensure_reports_missing_provider() {
         .conn
         .query_row(
             "SELECT layer_set_id FROM game_dungeon_runs WHERE id = ?1",
-            params![run_id],
+            params![active_id],
             |row| row.get(0),
         )
         .unwrap();
@@ -521,7 +525,9 @@ fn abandon_ends_active_run() {
     let state = GameState::new(&learning);
     let abandoned = abandon_dungeon(app.handle(), &state, run_id).unwrap();
     assert_eq!(abandoned.run.unwrap().status, "abandoned");
-    assert!(abandon_dungeon(app.handle(), &state, run_id).is_err());
+    // S0-③：已终态重复放弃返回现状（幂等语义），不再报「秘境不在进行中」
+    let again = abandon_dungeon(app.handle(), &state, run_id).unwrap();
+    assert_eq!(again.run.unwrap().status, "abandoned");
 }
 
 #[test]
@@ -868,4 +874,114 @@ fn set_appearance_validates_keys_and_values() {
     )
     .unwrap();
     let _ = overview;
+}
+
+// S0-③（D-04）：失败态可放弃；已终态重复放弃返回现状而不是报错。
+// 断言按行直查：dungeon_state 返回的是「最新一条运行」，与目标 id 无关
+#[test]
+fn abandon_accepts_failed_run_and_is_idempotent_on_terminal_states() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let failed_id = seed_run(&store, "math", 2, 0, "failed", None);
+    let done_id = seed_run(&store, "math", 4, 1, "completed", None);
+    drop(store);
+    let state = GameState::new(&learning);
+    let status_of = |learning: &LearningState, id: i64| -> String {
+        learning
+            .store()
+            .unwrap()
+            .conn
+            .query_row(
+                "SELECT status FROM game_dungeon_runs WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert!(abandon_dungeon(app.handle(), &state, failed_id).is_ok());
+    assert_eq!(status_of(&learning, failed_id), "abandoned");
+    // 重复放弃（已终态）幂等返回现状，行保持 abandoned
+    assert!(abandon_dungeon(app.handle(), &state, failed_id).is_ok());
+    assert_eq!(status_of(&learning, failed_id), "abandoned");
+    // 已通关的运行同样幂等，且不被改成 abandoned
+    assert!(abandon_dungeon(app.handle(), &state, done_id).is_ok());
+    assert_eq!(status_of(&learning, done_id), "completed");
+}
+
+// S0-③（D-16/D-18）：已结束的运行调 ensure 返回 Ok（界面不再被
+// 「秘境不在进行中」误伤）；进行中但已绑定的题组处于失败状态时不再
+// 「有绑定即成功」，而是尝试重新出题（无供应商时仍 Err，且不改旧绑定）
+#[test]
+fn ensure_returns_current_state_for_finished_runs_and_retries_failed_sets() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let done_id = seed_run(&store, "math", 4, 1, "completed", None);
+    let active_id = seed_run(&store, "math", 2, 1, "active", None);
+    drop(store);
+    let state = GameState::new(&learning);
+    let practice = practice_state(&learning);
+    // 已通关：Ok 且不改行（旧实现报「秘境不在进行中」）
+    assert!(ensure_dungeon_layer(app.handle(), &practice, &state, done_id).is_ok());
+    let (done_status, done_binding): (String, Option<i64>) = learning
+        .store()
+        .unwrap()
+        .conn
+        .query_row(
+            "SELECT status, layer_set_id FROM game_dungeon_runs WHERE id = ?1",
+            params![done_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(done_status, "completed");
+    assert_eq!(done_binding, None);
+    // 进行中、无绑定、无供应商：报缺供应商（既有口径），且不误绑
+    assert!(ensure_dungeon_layer(app.handle(), &practice, &state, active_id).is_err());
+    // 绑定一个失败题组：旧实现「有绑定即成功」；新实现尝试重新出题 → 无供应商报错，
+    // 失败绑定保持原样等待重试
+    let store = learning.store().unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, created_at, updated_at) VALUES ('random', 'failed', NULL, 'random:math:senior', 'none', 'adaptive', 'immediate', '[\"choice\"]', 5, '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let failed_set = store.conn.last_insert_rowid();
+    store
+        .conn
+        .execute(
+            "UPDATE game_dungeon_runs SET layer_set_id = ?1 WHERE id = ?2",
+            params![failed_set, active_id],
+        )
+        .unwrap();
+    drop(store);
+    assert!(ensure_dungeon_layer(app.handle(), &practice, &state, active_id).is_err());
+    let binding: i64 = learning
+        .store()
+        .unwrap()
+        .conn
+        .query_row(
+            "SELECT layer_set_id FROM game_dungeon_runs WHERE id = ?1",
+            params![active_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(binding, failed_set);
+}
+
+// S0-③（D-17）：复活成功即回到进行中并尝试生成；生成失败不推翻复活本身
+#[test]
+fn revive_succeeds_without_provider_and_keeps_run_active() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let run_id = seed_run(&store, "math", 2, 0, "failed", None);
+    grant(&store.conn, "vitality", 500, "test", "t1").unwrap();
+    drop(store);
+    let state = GameState::new(&learning);
+    let practice = practice_state(&learning);
+    let revived = revive_dungeon(app.handle(), &practice, &state, run_id).unwrap();
+    let run = revived.run.unwrap();
+    assert_eq!(run.status, "active");
+    assert_eq!(run.lives, 3);
+    assert_eq!(run.layer_set_id, None);
 }
