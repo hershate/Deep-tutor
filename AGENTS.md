@@ -16,8 +16,8 @@
   `frontend-next`、旧前端插件宿主、剪藏扩展或独立 HTTP 服务。
 - 后端位于 `desktop/src-tauri/src/backend/`，前端客户端位于 `desktop/src/backend/`。
   commands 提供请求/响应，events 提供实时输出。
-- 当前版本（1.2.0）：SCHEMA_VERSION 14、213 注册命令 = 213 前端调用点、
-  420 Rust 测试、87 TS/TSX 文件（21 页面 / 19 组件）；游戏命令全部 async。
+- 当前版本（1.2.1）：SCHEMA_VERSION 14、215 注册命令 = 215 前端调用点、
+  425 Rust 测试、91 TS/TSX 文件（22 页面 / 20 组件）；游戏命令全部 async。
   权威计数以 scripts/check-doc-metrics.mjs 实算为准。
 - SQLite、事件 outbox 和异步任务必须真实持久化；终态先落盘再发送，续接不重复执行或计费。
 - API Key 只能进入系统密钥库，不得进入 WebView 长期存储、日志、导出或同步载荷。
@@ -41,7 +41,12 @@
   110#5：CI windows-latest 默认解析 msvc——本地与 CI 是不同 host ABI 的双轨，
   GNU 专属问题 CI 测不到，反之亦然；`npm audit`（runtime 口径严格零漏洞）＋
   dev 口径例外感知审计（`scripts/audit-exceptions.mjs`，见 110#10）已入 make
-  check 与 CI）。
+  check 与 CI）。本机 GNU 缺少可用 rustfmt 时，复用已安装的 MSVC 宿主
+  rustfmt（仅格式化，不决定产物 ABI）：`make build CARGO="rustup run
+  1.99.1-x86_64-pc-windows-msvc cargo"`；打包前会把 CARGO 归一为可执行入口。
+  `desktop/scripts/tauri.mjs` 按 `RUSTUP_TOOLCHAIN`／`CARGO_BUILD_TARGET`
+  补齐 Windows GNU target，显式 `--target` 优先；安装包目录同时使用该参数与
+  `CARGO_TARGET_DIR`，不把共享缓存的产物误查到默认 target。
   110#7：`desktop/package.json` 的 katex override（59#8 有意决策）退出条件——
   rehype-katex 发布声明支持 katex ^0.19 的版本后移除。110#9：dialog 2.8.4
   传递编译 tauri-plugin-fs 2.7.1（未注册、零权限，仅体积名义条目）。
@@ -72,6 +77,8 @@
   `<style>` 标签注入）。此后若引入运行时注入样式的通道，须改走 CSSOM 或
   重新评估该收紧。公式渲染失败另有中文提示（P-043，
   `desktop/src/markdown/rehypeKatexError.ts`），不再静默失效。
+- 人物卡唯一正文是 `note/人物卡全集.md`；修改后在 `desktop/` 执行
+  `npm run sync:lore`，构建校验前端 JSON 与原文一致。展示设定不得写成已开放养成。
 - 后端：`cd desktop/src-tauri && cargo test --release --locked -- --test-threads=1`。
 - 门禁：`make check`（含 dev server 冒烟 `scripts/dev-smoke.sh`，改 vite 配置/依赖后无需手动验证 dev 工作流）；安装包：`make build`。不要并行启动多个重型测试套件。
 - 临时测试环境使用仓库 `TEMP/` 子目录，不使用 C 盘 TEMP；完成后清理本次残留。工作区外删除仍遵守上述回收站规则。

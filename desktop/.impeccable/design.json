@@ -1,0 +1,30 @@
+{
+  "mode": "operate",
+  "palette": {
+    "shell": "oklch(0.29 0.07 245)",
+    "background": "oklch(0.96 0.012 230)",
+    "surface": "oklch(0.985 0.006 230)",
+    "text": "oklch(0.22 0.025 245)",
+    "accent": "oklch(0.46 0.12 245)",
+    "action": "oklch(0.85 0.1 220)",
+    "milestone": "oklch(0.73 0.13 75)"
+  },
+  "typography": {
+    "stack": ["Aptos", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", "sans-serif"],
+    "bodyPx": 16,
+    "minimumAuxiliaryPx": 12
+  },
+  "layout": {
+    "sidebarPx": 248,
+    "topbarPx": 64,
+    "spacingBasePx": 4,
+    "mobileBreakpointPx": 1024
+  },
+  "signature": "学习证据驱动伙伴成长，人物卡谱系与真实经济分离",
+  "constraints": {
+    "minimumTouchTargetPx": 44,
+    "minimumBodyContrast": 4.5,
+    "reducedMotion": true,
+    "cjkItalic": false
+  }
+}

@@ -1,7 +1,3 @@
-// S7（计划 §9.3/§9.1）：表现层接口——本轮只落类型、推导与空实现，不改任何
-// 行为；资产与 Rive/howler 的实际接入属 Phase 7（§9.1 原则 3）。所有表现
-// 调用都包在容错里：抛错只记 console，绝不拖累业务逻辑（§9.1 原则 4）。
-import { createElement } from 'react'
 import type { GamePet } from '../backend/game'
 import { assetManifest } from './assetManifest'
 
@@ -18,8 +14,6 @@ export interface PetStageProps {
   size: 'sm' | 'lg'
 }
 
-/** 心情推导（V1 占位口径，数值可在资产接入时调整）：虚弱优先；任一状态
- * ≤ 20 记 sad；全部 ≥ 60 记 happy；其余 neutral。 */
 export function derivePetMood(pet: GamePet): PetMood {
   if (pet.weakenedSince) return 'weakened'
   const stats = [pet.hunger, pet.cleanliness, pet.mood]
@@ -28,57 +22,37 @@ export function derivePetMood(pet: GamePet): PetMood {
   return 'neutral'
 }
 
-const moodColor: Record<PetMood, string> = {
-  happy: '#2e7d32',
-  neutral: '#6b7280',
-  sad: '#b45309',
-  weakened: '#b91c1c',
-}
-
-const petLineNames: Record<string, string> = {
+export const petLineNames: Record<string, string> = {
   chinese: '语文', math: '数学', english: '英语', physics: '物理', chemistry: '化学',
   biology: '生物', politics: '政治', history: '历史', geography: '地理',
 }
 
-/** 伙伴形象占位（V1 缺省占位：领域名首字 + 状态色）。资产接入后本组件换成
- * Rive/图片渲染，入参契约不变；动作（V2/V3）在占位阶段只做标记，不播动画。 */
+function PetDrawing({ line }: { line: string }) {
+  const common = <><circle className="pet-aura" cx="60" cy="60" r="48" /><path className="pet-ground" d="M25 103 Q60 94 95 103" /></>
+  const face = <><circle className="pet-eye" cx="49" cy="59" r="2.4" /><circle className="pet-eye" cx="71" cy="59" r="2.4" /><path className="pet-mouth" d="M55 69 Q60 73 65 69" /></>
+  if (line === 'math') return <>{common}<path className="pet-body" d="M32 43 39 25 51 38 Q60 34 69 38 L82 25 88 45 83 76 Q76 94 60 94 42 94 36 76Z" /><path className="pet-detail" d="M52 47 60 39 68 47 60 55Z M82 76 Q104 68 94 91 86 103 72 94" />{face}<path className="pet-accent" d="M25 34h10M30 29v10M91 21l5 5m0-5-5 5" /></>
+  if (line === 'english') return <>{common}<path className="pet-body" d="M37 44 Q43 28 61 32 82 35 85 59 88 82 69 93 48 96 35 78 27 61 37 44Z" /><path className="pet-detail" d="M39 57Q20 61 31 82 41 78 47 66M78 47l14-9-4 16" /><path className="pet-beak" d="M53 64 66 64 59 72Z" /><circle className="pet-eye" cx="48" cy="55" r="2.4" /><circle className="pet-eye" cx="72" cy="55" r="2.4" /><path className="pet-accent" d="M22 27h13M28.5 20.5v13M91 76v15m-6-7h12" /></>
+  if (line === 'physics') return <>{common}<path className="pet-body" d="M32 45 38 26 52 39 Q60 36 68 39 L83 26 88 47 84 75 75 91 52 96 37 82Z" /><path className="pet-detail" d="M78 77Q100 81 88 98M37 52l13 8M70 48l12 8" />{face}<path className="pet-accent" d="M61 15 53 31h9l-6 13 17-19h-9l7-10Z" /></>
+  if (line === 'chemistry') return <>{common}<path className="pet-body" d="M57 50Q37 24 27 39 17 55 39 69 22 85 40 91 53 94 60 78 67 94 80 91 98 85 81 69 103 55 93 39 83 24 63 50Z" /><path className="pet-detail" d="M60 49v29M39 45l14 13M81 45 67 58M42 82l11-8M78 82 67 74" /><path className="pet-accent" d="M54 20 60 12 66 20 60 28Z" />{face}</>
+  if (line === 'biology') return <>{common}<path className="pet-body" d="M35 48Q41 31 60 34 81 34 86 56 91 80 73 92 51 102 34 82 25 65 35 48Z" /><path className="pet-detail" d="M42 79Q60 69 78 79M45 88Q60 81 75 88M79 37Q87 20 97 22 96 36 79 37Z" />{face}<path className="pet-accent" d="M23 31Q37 28 38 42 25 43 23 31Z" /></>
+  if (line === 'politics') return <>{common}<path className="pet-body" d="M39 45Q45 32 60 34 77 34 82 48L86 75Q78 94 60 94 42 94 34 75Z" /><path className="pet-detail" d="M45 40 35 25 28 22M38 32 28 33M75 40 85 25 92 22M82 32 92 33M35 48 25 43M85 48 95 43" />{face}<path className="pet-accent" d="M60 14v14M48 18h24M49 18 43 27h12ZM71 18 65 27h12Z" /></>
+  if (line === 'history') return <>{common}<path className="pet-body" d="M29 60Q31 32 60 31 89 32 91 60L85 86Q60 102 35 86Z" /><path className="pet-detail" d="M60 32v62M31 58h58M39 43Q60 53 81 43M39 78Q60 68 81 78M45 58a15 15 0 0 0 30 0" />{face}<path className="pet-accent" d="M60 47v12l8 5" /></>
+  if (line === 'geography') return <>{common}<path className="pet-body" d="M52 50Q39 29 24 36 12 46 33 64 19 75 37 85 51 91 60 76 69 91 83 85 101 75 87 64 108 46 96 36 81 29 68 50Z" /><path className="pet-detail" d="M60 49v27M30 48l20 13M90 48 70 61M29 76l20-6M91 76 71 70" />{face}<path className="pet-accent" d="M25 22 36 32 45 22 56 35 68 19 82 34" /></>
+  return <>{common}<path className="pet-body" d="M36 43Q42 27 60 33 79 28 86 46L82 77Q74 94 58 94 40 91 34 73Z" /><path className="pet-detail" d="M36 47 26 36 26 55 35 60M82 44l13-7-4 17M45 82Q37 101 24 91 29 79 42 73" />{face}<path className="pet-beak" d="M55 64 70 63 61 72Z" /><path className="pet-accent" d="M28 22h12M34 16v12M88 25l6 6m0-6-6 6" /></>
+}
+
 export function PetStage(props: PetStageProps) {
   try {
+    const name = petLineNames[props.line] ?? props.line
     const manifestKey = `${props.line}:${props.career ?? 'pre'}`
     const asset = assetManifest.pets[manifestKey] ?? assetManifest.pets[props.line]
-    if (asset) {
-      // 资产到位后的渲染路径（本地打包资源，CSP 的 img-src 'self' 已允许）
-      return createElement('img', {
-        src: asset,
-        alt: petLineNames[props.line] ?? props.line,
-        width: props.size === 'lg' ? 96 : 48,
-        height: props.size === 'lg' ? 96 : 48,
-      })
-    }
-    const name = petLineNames[props.line] ?? props.line
-    return createElement(
-      'span',
-      {
-        role: 'img',
-        'aria-label': `${name}伙伴（${props.mood}）`,
-        title: props.action ? `${name} · 动作：${props.action}` : name,
-        style: {
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: props.size === 'lg' ? 96 : 48,
-          height: props.size === 'lg' ? 96 : 48,
-          borderRadius: '50%',
-          border: `2px solid ${moodColor[props.mood]}`,
-          color: moodColor[props.mood],
-          fontWeight: 700,
-          fontSize: props.size === 'lg' ? 32 : 18,
-        },
-      },
-      name.slice(0, 1),
-    )
+    if (asset) return <img className={`pet-stage pet-stage-${props.size} pet-asset`} src={asset} alt={`${name}伙伴`} />
+    return <span className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-mood-${props.mood} ${props.action ? `pet-action-${props.action}` : ''}`} role="img" aria-label={`${name}伙伴，等级 ${props.level}，${props.mood}`} title={props.action ? `${name} · ${props.action}` : name}>
+      <svg viewBox="0 0 120 120" aria-hidden="true"><PetDrawing line={props.line} /></svg>
+      {props.career && <span className="pet-career-mark">职</span>}
+    </span>
   } catch (error) {
-    console.error('PetStage 占位渲染失败（不影响业务）', error)
+    console.error('PetStage 渲染失败（不影响业务）', error)
     return null
   }
 }
@@ -94,14 +68,11 @@ export type MusicScene = 'home' | 'nursery' | 'dungeon' | 'gacha'
 let muted = false
 let currentMusic: MusicScene | null = null
 
-/** 音效通道空实现（A1–A18 的统一入口）：资产与 howler 属 Phase 7；
- * 现在「播放」即查一次登记表（未登记则静默），调用方无需判空。 */
 export const audioBus = {
   play(cue: AudioCue) {
     try {
       const asset = assetManifest.audio[cue]
       if (!asset || muted) return
-      // Phase 7：经 howler 播放；当前登记表恒空，实际走到这里即静默
       console.debug('audioBus.play（资产未接入，静默）', cue)
     } catch (error) {
       console.error('audioBus.play 失败（不影响业务）', error)
@@ -118,11 +89,6 @@ export const audioBus = {
       console.error('audioBus.music 失败（不影响业务）', error)
     }
   },
-  /** 静音偏好：S2 接入个人资料持久化（§9.5 的保存通道待核对字段名） */
-  setMuted(value: boolean) {
-    muted = value
-  },
-  isMuted() {
-    return muted
-  },
+  setMuted(value: boolean) { muted = value },
+  isMuted() { return muted },
 }

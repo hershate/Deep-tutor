@@ -47,6 +47,7 @@ const PlanGenerator = lazy(() => import('./pages/PlanGenerator'))
 const Nursery = lazy(() => import('./pages/Nursery'))
 const Dungeon = lazy(() => import('./pages/Dungeon'))
 const GachaShop = lazy(() => import('./pages/GachaShop'))
+const Collection = lazy(() => import('./pages/Collection'))
 
 const primaryIcons: Record<PrimaryNavigationId, LucideIcon> = {
   mentor: Brain,
@@ -620,6 +621,7 @@ export default function App() {
       case 'review': return <Review notify={notify} />
       case 'dungeon': return <Dungeon notify={notify} />
       case 'gacha': return <GachaShop notify={notify} />
+      case 'collection': return <Collection notify={notify} onNavigate={navigate} />
       case 'nursery': return <Nursery notify={notify} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
       case 'reports': return <Reports notify={notify} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />

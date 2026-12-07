@@ -59,12 +59,12 @@ export function resolveDistDirectory(repository) {
 }
 
 /**
- * 按构建参数推导 NSIS bundle 目录：
+ * 按构建参数与调用方传入的 CARGO_TARGET_DIR 推导 NSIS bundle 目录：
  * `--target <triple>` → `src-tauri/target/<triple>/<profile>/bundle/nsis`；
  * 否则 `src-tauri/target/<profile>/bundle/nsis`（profile = debug | release）。
  * `--target=<triple>` 形式与空格形式等价（clap 两种写法都接受）。
  */
-export function resolveBundleDirectory(desktop, args = []) {
+export function resolveBundleDirectory(desktop, args = [], targetDirectory = '') {
   const targetIndex = args.indexOf('--target')
   const inlineTarget = args.find(argument => argument.startsWith('--target='))
   const triple = inlineTarget
@@ -73,12 +73,10 @@ export function resolveBundleDirectory(desktop, args = []) {
       ? args[targetIndex + 1]
       : null
   const profile = args.includes('--debug') ? 'debug' : 'release'
-  const targetDir = path.join(
-    desktop,
-    'src-tauri',
-    'target',
-    ...(triple ? [triple, profile] : [profile]),
-  )
+  const targetRoot = targetDirectory
+    ? path.resolve(desktop, 'src-tauri', targetDirectory)
+    : path.join(desktop, 'src-tauri', 'target')
+  const targetDir = path.join(targetRoot, ...(triple ? [triple, profile] : [profile]))
   return path.join(targetDir, 'bundle', 'nsis')
 }
 

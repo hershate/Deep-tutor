@@ -61,6 +61,7 @@ export const primaryNavigation: PrimaryNavigation[] = [
         label: '同行伙伴',
         items: [
           { page: 'nursery', label: '方舟培育舱' },
+          { page: 'collection', label: '图鉴与成就' },
           { page: 'dungeon', label: '秘境闯关' },
           { page: 'gacha', label: '祈愿与商店' },
         ],

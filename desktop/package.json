@@ -1,11 +1,12 @@
 {
   "name": "deep-tutor-workspace",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "sync:lore": "node scripts/sync-character-lore.mjs",
+    "build": "node scripts/sync-character-lore.mjs --check && tsc -b && vite build",
     "build:bundle": "node ../scripts/collect-licenses.mjs && npm run build",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "node scripts/tauri.mjs"

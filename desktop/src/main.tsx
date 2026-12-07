@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import './styles.css'
+import './game/game.css'
 // 公式样式全局引入：学习空间等懒加载页面也渲染 KaTeX，不能只随 Library 块加载
 import 'katex/dist/katex.min.css'
 // P-128：mhchem 扩展不是 KaTeX 核心的一部分，必须单独引入——否则

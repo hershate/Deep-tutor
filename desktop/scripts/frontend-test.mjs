@@ -29,6 +29,8 @@ import { deliversTo, pluginSetShrunk, subscriptionTargetsInternalNamespace } fro
 import { guardAppSnapshot, SNAPSHOT_INCOMPATIBLE_MESSAGE } from '../src/backend/appSnapshot.ts'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES, TRANSIENT_RETRY_DELAY_MS } from '../src/backend/transientRetry.ts'
 import { isNavigationPage, primaryForPage, primaryNavigation, tutorSessionTitles } from '../src/navigation.ts'
+import { achievementSummary, buildAchievements } from '../src/game/achievements.ts'
+import { characterCatalog, characterLoreSource, characterSkillCounts, loreChapters, parseCharacterLore, realmRules } from '../src/game/characterCatalog.ts'
 import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
 
 /** 读取前端源文件（用于「行为只能靠源码断言」的场景） */
@@ -1235,4 +1237,170 @@ test('1.2.0：智核前置使用真实完整且启用的档案，消耗入口只
   assert.ok(!integrations.includes('<UsagePanel'))
   assert.ok(integrations.includes("'航务任务'"))
   assert.ok(integrations.includes("'工坊图纸'"))
+})
+
+
+test('1.2.1：图鉴与成就页面进入成长导航和快捷搜索映射', () => {
+  assert.equal(primaryForPage('collection'), 'growth')
+  assert.ok(isNavigationPage('collection'))
+  assert.ok(primaryNavigation.some(section => section.groups.some(group => group.items.some(item => item.page === 'collection' && item.label === '图鉴与成就'))))
+})
+
+test('1.2.1：成就只按真实存档事实推导并限制进度上限', () => {
+  const pets = [
+    { line: 'chinese', active: true, level: 60, hunger: 80, cleanliness: 80, mood: 80, career: 'engineering', weakenedSince: null, appearance: {} },
+    { line: 'math', active: false, level: 12, hunger: 80, cleanliness: 80, mood: 80, career: null, weakenedSince: null, appearance: {} },
+    { line: 'english', active: false, level: 10, hunger: 80, cleanliness: 80, mood: 80, career: null, weakenedSince: null, appearance: {} },
+  ]
+  const achievements = buildAchievements({
+    pets,
+    inventory: [{ id: 1, count: 3 }],
+    evidence: { dungeonRuns: 8, completedDungeons: 3, fiveStarPulls: 2, essenceEarned: 35, vitalityEarned: 64 },
+    unlockedSkills: 4,
+  })
+  const byId = Object.fromEntries(achievements.map(item => [item.id, item]))
+  assert.equal(byId['first-essence'].unlocked, true)
+  assert.equal(byId['first-vitality'].proof, '学习相关记录已产出 64 能量')
+  assert.equal(byId['first-clear'].unlocked, true)
+  assert.equal(byId['first-dungeon'].proof, '已记录 8 次秘境')
+  assert.equal(byId['five-star'].unlocked, true)
+  assert.equal(byId['five-star'].proof, '祈愿记录中有 2 件 5★')
+  assert.equal(byId['polymath'].unlocked, true)
+  assert.equal(byId['level-sixty'].progress, 60)
+  assert.deepEqual(achievementSummary(achievements), { unlocked: 11, total: 11, percent: 100 })
+  const empty = buildAchievements({ pets: [], inventory: [], evidence: { dungeonRuns: 0, completedDungeons: 0, fiveStarPulls: 0, essenceEarned: 0, vitalityEarned: 0 }, unlockedSkills: 0 })
+  assert.equal(achievementSummary(empty).unlocked, 0)
+})
+
+
+test('1.2.1：人物卡完整覆盖三境 5／5／11 与信息技术和艺术', () => {
+  assert.equal(characterCatalog.length, 21)
+  assert.equal(new Set(characterCatalog.map(character => character.id)).size, 21)
+  for (const [realm, count] of [['蒙启境', 5], ['精进境', 5], ['通达境', 11]]) {
+    assert.equal(characterCatalog.filter(character => character.realm === realm).length, count)
+  }
+  assert.equal(characterCatalog.filter(character => character.realm === '通达境' && character.ultimate).length, 11)
+  assert.equal(characterCatalog.filter(character => character.playableLine).length, 9)
+  assert.ok(characterCatalog.every(character => character.skills.length >= 4 && character.lineage.length > 0 && character.lineage.every(row => row.stages.length === 3) && character.links.length && character.weakness))
+  const lightfox = characterCatalog.find(character => character.id === 'it-lightfox')
+  const peacock = characterCatalog.find(character => character.id === 'art-peacock')
+  assert.deepEqual(lightfox?.skills.filter(skill => skill.kind === '对战').map(skill => skill.name), ['代码编译', '防火墙', '数据流扫描', '智能推演'])
+  assert.equal(lightfox?.ultimate?.includes('递归回滚'), true)
+  assert.deepEqual(peacock?.skills.filter(skill => skill.kind === '对战').map(skill => skill.name), ['审美开屏', '声色共鸣', '造型构图', '即兴表现'])
+  assert.equal(peacock?.ultimate?.includes('万象艺境'), true)
+  assert.equal(lightfox?.playableLine, undefined)
+  assert.equal(peacock?.playableLine, undefined)
+  assert.deepEqual(realmRules.map(rule => rule.budget), ['5U', '12U', '28U'])
+})
+
+
+test('1.2.1：人物卡与唯一原文逐字同步，九章规则完整保留', () => {
+  const source = readFileSync(new URL('../../note/人物卡全集.md', import.meta.url), 'utf8')
+  assert.equal(characterLoreSource, source, '前端人物卡不得停留在手工摘录或旧版本')
+  assert.deepEqual(parseCharacterLore(source).cards.map(card => card.id), characterCatalog.map(card => card.id))
+  assert.equal(loreChapters.length, 9)
+  assert.ok(loreChapters.every(chapter => chapter.content.length > 0))
+  assert.ok(loreChapters[5].content.includes('信息技术光鳞狐 × 英语云鹦鹉'))
+  assert.ok(loreChapters[5].content.includes('艺术彩羽孔雀 × 化学晶蝶'))
+  assert.ok(loreChapters[6].content.includes('全部十一宠的终结技'))
+  assert.ok(`${loreChapters[7].title}${loreChapters[7].content}`.includes('本版冻结'))
+  assert.ok(loreChapters[8].content.includes('https://www.ictr.edu.cn/'))
+  for (const character of characterCatalog) {
+    assert.ok(character.content.includes('**谱系一览'), `${character.name}缺少完整谱系`)
+    for (const skill of character.skills) {
+      assert.ok(character.content.includes(skill.name), `${character.name}缺少技能${skill.name}`)
+      assert.ok(skill.effect, `${character.name}的${skill.name}缺少效能口径`)
+    }
+  }
+})
+
+test('1.2.1：三境全部对战技能保留三档且平均效能符合预算', () => {
+  const budgets = { 蒙启境: 5, 精进境: 12, 通达境: 28 }
+  for (const character of characterCatalog) {
+    const skills = character.skills.filter(skill => skill.kind === '对战')
+    const effects = skills.map(skill => {
+      const match = /E = ([\d.]+)U/.exec(skill.effect)
+      assert.ok(match, `${character.name}的${skill.name}缺少标准效能 E`)
+      const start = character.content.indexOf(`**${skill.name}【`)
+      const end = character.content.indexOf('\n**', start + 2)
+      const body = character.content.slice(start, end < 0 ? undefined : end)
+      for (const tier of ['Lv1–3 · 初悟', 'Lv4–6 · 熟稔', 'Lv7–9 · 通明']) {
+        assert.ok(body.includes(tier), `${character.name}的${skill.name}缺少${tier}`)
+      }
+      return Number(match[1])
+    })
+    const average = effects.reduce((sum, value) => sum + value, 0) / effects.length
+    const budget = budgets[character.realm]
+    assert.ok(Math.abs(average - budget) <= budget * 0.05 + 1e-9, `${character.name}平均效能${average}超出${budget}±5%`)
+    assert.ok(character.skills.some(skill => skill.kind === '生活'), `${character.name}缺少生活辅助`)
+  }
+})
+
+test('1.2.1：艺术寄宿、信息缺环、生活辅助与完整表格真实渲染', () => {
+  const chick = characterCatalog.find(character => character.id === 'qingque-chick')
+  assert.deepEqual(characterSkillCounts(chick), { battle: 5, life: 2 })
+  assert.deepEqual(chick.skills.filter(skill => skill.kind === '生活').map(skill => skill.name), ['童谣哼唱', '涂鸦小笺'])
+  const lightfox = characterCatalog.find(character => character.id === 'it-lightfox')
+  const peacock = characterCatalog.find(character => character.id === 'art-peacock')
+  assert.ok(lightfox.content.includes('缺环：蒙启境无对应课程'))
+  assert.ok(lightfox.content.includes('观察手账'))
+  assert.ok(peacock.content.includes('寄宿环：涂鸦小笺'))
+  assert.ok(peacock.content.includes('寄宿环：童谣跟唱'))
+  assert.deepEqual(characterSkillCounts(peacock), { battle: 4, life: 1 })
+  const html = renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, lightfox.content))
+  assert.ok(html.includes('<table>'))
+  assert.ok(html.includes('缺环：蒙启境无对应课程'))
+  assert.ok(html.includes('Lv7–9 · 通明'))
+  const sharedUi = readSource('../src/components/GameUI.tsx')
+  assert.ok(sharedUi.includes('components={loreMarkdownComponents}'))
+  assert.ok(sharedUi.includes('a: MarkdownLink'))
+})
+
+test('1.2.1：供应商档案支持复制与启停，复制不带密钥', () => {
+  const source = readSource('../src/pages/ProviderHub.tsx')
+  assert.match(source, /const openClone = \(profile: ProviderProfile\)/)
+  assert.match(source, /name: `\$\{profile\.name\} · 副本`/)
+  assert.match(source, /复制档案不会携带原密钥/)
+  assert.match(source, /const toggleProfileEnabled = async \(profile: ProviderProfile\)/)
+  assert.match(source, /enabled: !profile\.enabled/)
+  assert.match(source, /当前默认档案不能直接停用/)
+  assert.match(source, />复制档案</)
+})
+
+
+test('1.2.1：成就读取后端全量证据而非最近分页', () => {
+  const achievements = readSource('../src/game/achievements.ts')
+  const collection = readSource('../src/pages/Collection.tsx')
+  assert.ok(achievements.includes('evidence.completedDungeons'))
+  assert.ok(achievements.includes('evidence.dungeonRuns'))
+  assert.ok(achievements.includes('evidence.fiveStarPulls'))
+  assert.ok(!achievements.includes('dungeonHistory'))
+  assert.ok(!achievements.includes('gachaHistory'))
+  assert.ok(collection.includes('evidence: overview.achievementEvidence'))
+  assert.ok(!collection.includes('gameBackend.dungeonState()'))
+  assert.ok(!collection.includes('gameBackend.listGachaHistory('))
+})
+
+test('1.2.1：游戏写操作、刷新与轮询不被旧响应覆盖', () => {
+  const nursery = readSource('../src/pages/Nursery.tsx')
+  assert.ok(nursery.includes('careerLineRef.current = selectedLine'))
+  assert.ok(nursery.includes('nurseryBackend.promoteCareer(line, id, localId())'))
+  assert.ok(nursery.includes('ticket === skillSequence.current'))
+  assert.ok(nursery.includes('selectedLineRef.current = line'))
+  const dungeon = readSource('../src/pages/Dungeon.tsx')
+  assert.ok(dungeon.includes('disposed.current = false'))
+  assert.ok(dungeon.includes('ticket !== loadSequence.current'))
+  assert.ok(dungeon.includes('activeSetId.current !== setId'))
+  assert.ok(dungeon.includes('}, [detail?.set.id, hasGrading])'))
+  assert.ok(!dungeon.includes('  }, [detail])'))
+  assert.ok(dungeon.includes('attempts > 60'))
+  assert.ok(dungeon.includes('if (effectDisposed) stop()'))
+  assert.ok(!dungeon.includes('点击任意一条回到对应状态'))
+  for (const page of ['Collection', 'GachaShop']) {
+    const source = readSource(`../src/pages/${page}.tsx`)
+    assert.ok(source.includes('older.filter(entry => !current.some(existing => existing.id === entry.id))'))
+  }
+  const shop = readSource('../src/pages/GachaShop.tsx')
+  assert.ok(shop.includes('return loadAll()'))
+  assert.ok(!shop.includes('return gameBackend.getShop()'))
 })

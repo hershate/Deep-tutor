@@ -315,11 +315,33 @@ pub struct GameCurrencies {
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct GameLedgerEntry {
+    pub id: i64,
+    pub kind: String,
+    pub amount: i64,
+    pub source_type: String,
+    pub ref_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GameAchievementEvidence {
+    pub dungeon_runs: i64,
+    pub completed_dungeons: i64,
+    pub five_star_pulls: i64,
+    pub essence_earned: i64,
+    pub vitality_earned: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct GameOverview {
     pub pets: Vec<GamePet>,
     pub currencies: GameCurrencies,
     /// G-17（S2）：捏脸白名单与中文标签由后端下发，前端不再硬编码英文键值
     pub appearance_rules: serde_json::Value,
+    pub achievement_evidence: GameAchievementEvidence,
 }
 
 /// 图鉴惰性播种：已齐全时是纯读路径，避免高频读命令反复写库
@@ -389,6 +411,28 @@ fn read_currencies(conn: &Connection) -> Result<GameCurrencies> {
     Ok(GameCurrencies { essence, vitality })
 }
 
+fn read_achievement_evidence(conn: &Connection) -> Result<GameAchievementEvidence> {
+    conn.query_row(
+        "SELECT
+            (SELECT COUNT(*) FROM game_dungeon_runs),
+            (SELECT COUNT(*) FROM game_dungeon_runs WHERE status = 'completed'),
+            (SELECT COUNT(*) FROM game_gacha_history WHERE stars >= 5),
+            (SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'essence' AND amount > 0),
+            (SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE kind = 'vitality' AND amount > 0)",
+        [],
+        |row| {
+            Ok(GameAchievementEvidence {
+                dungeon_runs: row.get(0)?,
+                completed_dungeons: row.get(1)?,
+                five_star_pulls: row.get(2)?,
+                essence_earned: row.get(3)?,
+                vitality_earned: row.get(4)?,
+            })
+        },
+    )
+    .map_err(Into::into)
+}
+
 /// 供聚合方（首页 dashboard 等）在既有连接上复用，避免扇出开关连接
 pub fn overview_with(conn: &Connection) -> Result<GameOverview> {
     ensure_pets(conn)?;
@@ -415,6 +459,7 @@ pub fn overview_with(conn: &Connection) -> Result<GameOverview> {
         pets,
         currencies,
         appearance_rules,
+        achievement_evidence: read_achievement_evidence(conn)?,
     })
 }
 
@@ -1583,6 +1628,7 @@ pub struct InventoryItem {
     /// 同名聚合后的件数（S1/G-11）
     pub count: i64,
     pub created_at: String,
+    pub effect_text: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1605,6 +1651,7 @@ pub struct ShopEntry {
     pub name: String,
     pub stars: i64,
     pub cost: i64,
+    pub effect_text: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1669,11 +1716,14 @@ pub fn list_inventory(state: &GameState) -> Result<Vec<InventoryItem>> {
                 id: row.get(0)?,
                 name: catalog_name(&item_id).to_owned(),
                 stars: catalog_stars(&item_id),
-                item_id,
+                item_id: item_id.clone(),
                 carried: row.get::<_, i64>(2)? != 0,
                 acquired_via: row.get(3)?,
                 count: row.get(4)?,
                 created_at: row.get(5)?,
+                effect_text: config::equipment_by_id(&item_id)
+                    .map(|item| item.effect.text())
+                    .unwrap_or_default(),
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1721,6 +1771,67 @@ pub fn list_gacha_history(
     Ok(rows)
 }
 
+pub fn list_game_ledger(
+    state: &GameState,
+    before_id: Option<i64>,
+    limit: Option<i64>,
+) -> Result<Vec<GameLedgerEntry>> {
+    let store = state.store()?;
+    let limit = match limit {
+        Some(value) if (1..=200).contains(&value) => value,
+        Some(_) => {
+            return Err(BackendError::new(
+                "invalid_game_ledger_limit",
+                "经济账本单页上限 200 条",
+            ))
+        }
+        None => 90,
+    };
+    let mut statement = store.conn.prepare(&format!(
+        "SELECT id, kind, amount, source_type, ref_id, created_at FROM game_currency_ledger {} ORDER BY id DESC LIMIT {limit}",
+        match before_id {
+            Some(before) => format!("WHERE id < {before}"),
+            None => String::new(),
+        }
+    ))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(GameLedgerEntry {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                amount: row.get(2)?,
+                source_type: row.get(3)?,
+                ref_id: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn export_gacha_history(state: &GameState) -> Result<Vec<GachaHistoryEntry>> {
+    let store = state.store()?;
+    let mut statement = store.conn.prepare(
+        "SELECT id, pool, seed, item_id, stars, is_up, created_at FROM game_gacha_history ORDER BY id ASC",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            let item_id: String = row.get(3)?;
+            Ok(GachaHistoryEntry {
+                id: row.get(0)?,
+                pool: row.get(1)?,
+                seed: row.get(2)?,
+                name: catalog_name(&item_id),
+                item_id,
+                stars: row.get(4)?,
+                is_up: row.get::<_, i64>(5)? != 0,
+                created_at: row.get(6)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 pub fn get_shop(state: &GameState) -> Result<ShopView> {
     let store = state.store()?;
     let balance_vitality: i64 = store.conn.query_row(
@@ -1736,10 +1847,17 @@ pub fn get_shop(state: &GameState) -> Result<ShopView> {
             name: catalog_name(item_id).to_owned(),
             stars: catalog_stars(item_id),
             cost: *cost,
+            effect_text: config::equipment_by_id(item_id)
+                .map(|item| item.effect.text())
+                .unwrap_or_default(),
         })
         .collect();
     let mut pools = Vec::new();
     for pool in ["standard", "banner"] {
+        store.conn.execute(
+            "INSERT OR IGNORE INTO game_gacha_state (pool) VALUES (?1)",
+            params![pool],
+        )?;
         let row: (i64, i64, i64, i64, i64) = store.conn.query_row(
             "SELECT five_pity, four_pity, guaranteed_up, fate_point, total_pulls FROM game_gacha_state WHERE pool = ?1",
             params![pool],

@@ -471,6 +471,8 @@ fn main() {
             game::commands::abandon_dungeon,
             game::commands::gacha_pull,
             game::commands::list_gacha_history,
+            game::commands::list_game_ledger,
+            game::commands::export_gacha_history_file,
             game::commands::list_inventory,
             game::commands::get_shop,
             game::commands::buy_equipment,

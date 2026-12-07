@@ -1,5 +1,6 @@
 use super::{
-    CareerEntry, DungeonState, GachaHistoryEntry, GameOverview, InventoryItem, PetSkill, ShopView,
+    CareerEntry, DungeonState, GachaHistoryEntry, GameLedgerEntry, GameOverview, InventoryItem,
+    PetSkill, ShopView,
 };
 use crate::backend::error::{BackendError, Result};
 use crate::backend::{game::GameState, BackendState};
@@ -244,6 +245,42 @@ pub async fn list_gacha_history<R: Runtime + 'static>(
     })
     .await
     .map_err(|_| BackendError::new("internal_error", "抽卡历史读取任务执行异常终止"))?
+}
+
+#[tauri::command(async)]
+pub async fn list_game_ledger<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    beforeId: Option<i64>,
+    limit: Option<i64>,
+) -> Result<Vec<GameLedgerEntry>> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            super::list_game_ledger(&GameState::new(&backend.learning), beforeId, limit)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "经济账本读取任务执行异常终止"))?
+}
+
+#[tauri::command(async)]
+pub async fn export_gacha_history_file<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    destination: String,
+) -> Result<serde_json::Value> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let backend = app.state::<BackendState>();
+            let content = super::export_gacha_history(&GameState::new(&backend.learning))?;
+            let bytes = serde_json::to_vec_pretty(&content)
+                .map_err(|_| BackendError::new("export_failed", "祈愿历史序列化失败"))?;
+            super::super::write_export_bytes(&app, &destination, &bytes)
+        })
+    })
+    .await
+    .map_err(|_| BackendError::new("internal_error", "祈愿历史导出任务执行异常终止"))?
 }
 
 #[tauri::command(async)]

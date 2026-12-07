@@ -29,7 +29,7 @@ import {
   resolveBundleDirectory,
   resolveDistDirectory,
 } from './artifacts.mjs'
-import { publishBuildArtifacts } from './tauri.mjs'
+import { publishBuildArtifacts, withToolchainTarget } from './tauri.mjs'
 
 const productName = 'DeepTutor'
 const currentVersion = '1.1.16'
@@ -238,5 +238,44 @@ test('P-154：构建成功后安装包发布到仓库根 dist/，两个目录的
   assert.equal(
     await readFile(path.join(repositoryRoot, 'dist', `${installer}.sha256`), 'utf8'),
     `${digest}  ${installer}\n`,
+  )
+})
+
+
+test('1.2.1：GNU 工具链显式传给 cargo 与安装包目录，显式目标保持优先', () => {
+  const gnuArgs = withToolchainTarget(['build', '--', '--locked'], '1.99.1-x86_64-pc-windows-gnu', 'win32', '')
+  assert.deepEqual(gnuArgs, ['build', '--target', 'x86_64-pc-windows-gnu', '--', '--locked'])
+  assert.ok(resolveBundleDirectory('desktop', gnuArgs).includes('x86_64-pc-windows-gnu'))
+  assert.deepEqual(withToolchainTarget(['build'], '1.99.1-x86_64-pc-windows-msvc', 'win32', ''), ['build'])
+  assert.deepEqual(withToolchainTarget(['dev'], '1.99.1-x86_64-pc-windows-gnu', 'win32', ''), ['dev'])
+  assert.deepEqual(withToolchainTarget(['build', '--target', 'custom-target'], '1.99.1-x86_64-pc-windows-gnu', 'win32', ''), ['build', '--target', 'custom-target'])
+  assert.deepEqual(withToolchainTarget(['build', '--target=custom-target'], '1.99.1-x86_64-pc-windows-gnu', 'win32', ''), ['build', '--target=custom-target'])
+  assert.deepEqual(withToolchainTarget(['build', '--', '--locked'], undefined, 'win32', 'custom-env-target'), ['build', '--target', 'custom-env-target', '--', '--locked'])
+  assert.deepEqual(withToolchainTarget(['build'], '1.99.1-x86_64-pc-windows-gnu', 'linux', ''), ['build'])
+})
+
+
+test('1.2.1：共享 CARGO_TARGET_DIR 中的安装包正确定位并发布', async t => {
+  const config = JSON.parse(await readFile(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
+  const root = await withArtifactDirectory(t, {})
+  const desktopRoot = path.join(root, 'desktop')
+  const repositoryRoot = path.join(root, 'repo')
+  const targetDirectory = path.join(root, 'cargo-cache')
+  const args = ['build', '--target', 'x86_64-pc-windows-gnu']
+  const bundle = resolveBundleDirectory(desktopRoot, args, targetDirectory)
+  assert.equal(bundle, path.join(targetDirectory, 'x86_64-pc-windows-gnu', 'release', 'bundle', 'nsis'))
+  assert.equal(
+    resolveBundleDirectory(desktopRoot, ['build'], 'custom-cache'),
+    path.join(desktopRoot, 'src-tauri', 'custom-cache', 'release', 'bundle', 'nsis'),
+  )
+  await mkdir(bundle, { recursive: true })
+  const installer = `${config.productName}_${config.version}_x64-setup.exe`
+  await writeFile(path.join(bundle, installer), 'shared target installer')
+  const published = await publishBuildArtifacts({ desktop: desktopRoot, repository: repositoryRoot, config, args, targetDirectory })
+  assert.equal(published.bundle, bundle)
+  assert.equal(published.name, installer)
+  assert.equal(
+    await readFile(path.join(repositoryRoot, 'dist', installer), 'utf8'),
+    'shared target installer',
   )
 })

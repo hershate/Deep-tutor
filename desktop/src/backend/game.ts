@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { invokeDialog } from './client'
 import type { QuestionSubject } from './practice'
 
 export interface GamePet {
@@ -25,6 +26,7 @@ export interface GameOverview {
   currencies: GameCurrencies
   /** 捏脸白名单与中文标签由后端下发（G-17） */
   appearanceRules: AppearanceRule[]
+  achievementEvidence: GameAchievementEvidence
 }
 
 export interface GameCurrencies {
@@ -32,9 +34,21 @@ export interface GameCurrencies {
   vitality: number
 }
 
-export interface GameOverview {
-  pets: GamePet[]
-  currencies: GameCurrencies
+export interface GameAchievementEvidence {
+  dungeonRuns: number
+  completedDungeons: number
+  fiveStarPulls: number
+  essenceEarned: number
+  vitalityEarned: number
+}
+
+export interface GameLedgerEntry {
+  id: number
+  kind: 'essence' | 'vitality' | string
+  amount: number
+  sourceType: string
+  refId: string
+  createdAt: string
 }
 
 export interface DungeonRun {
@@ -68,6 +82,7 @@ export interface InventoryItem {
   /** 同名聚合后的件数（S1/G-11） */
   count: number
   createdAt: string
+  effectText: string
 }
 
 export interface GachaHistoryEntry {
@@ -86,6 +101,7 @@ export interface ShopEntry {
   name: string
   stars: number
   cost: number
+  effectText: string
 }
 
 export interface GachaPoolView {
@@ -126,6 +142,13 @@ export const gameBackend = {
   // G-11（S2）：游标分页（limit 上限 200，默认 90）
   listGachaHistory: (beforeId?: number, limit?: number) =>
     invoke<GachaHistoryEntry[]>('list_gacha_history', { beforeId, limit }),
+  listGameLedger: (beforeId?: number, limit?: number) =>
+    invoke<GameLedgerEntry[]>('list_game_ledger', { beforeId, limit }),
+  exportGachaHistoryFile: (destination: string) =>
+    invoke<{ bytes: number; sha256: string }>('export_gacha_history_file', { destination }),
+  saveGachaHistory: () => invokeDialog<string>('plugin:dialog|save', {
+    options: { title: '导出祈愿历史', defaultPath: 'DeepTutor-gacha-history.json', filters: [{ name: 'JSON 祈愿历史', extensions: ['json'] }] },
+  }),
   listInventory: () => invoke<InventoryItem[]>('list_inventory'),
   getShop: () => invoke<ShopView>('get_shop'),
   buyEquipment: (itemId: string, requestId: number | string) =>

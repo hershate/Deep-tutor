@@ -38,6 +38,8 @@ fn setup() -> (tauri::App<tauri::test::MockRuntime>, LearningState) {
             commands::activate_pet,
             commands::level_up,
             commands::care_for_pet,
+            commands::list_game_ledger,
+            commands::export_gacha_history_file,
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
@@ -79,6 +81,8 @@ fn overview_seeds_nine_pets_with_first_active_and_zero_balances() {
     assert_eq!(pets[0]["level"], 1);
     assert_eq!(snapshot["currencies"]["essence"], 0);
     assert_eq!(snapshot["currencies"]["vitality"], 0);
+    assert_eq!(snapshot["achievementEvidence"]["dungeonRuns"], 0);
+    assert_eq!(snapshot["achievementEvidence"]["essenceEarned"], 0);
     // 播种落库：另开连接读同一库结果一致
     let again = overview(&GameState::new(&learning)).unwrap();
     assert_eq!(again.pets.len(), config::ATTRIBUTE_LINES.len());
@@ -1465,4 +1469,160 @@ fn challenge_layer_grants_bonus_vitality() {
     let currencies = read_currencies(&store.conn).unwrap();
     assert_eq!(currencies.vitality, 68);
     assert_eq!(currencies.essence, 0);
+}
+
+#[test]
+fn inventory_and_shop_expose_configured_effect_text() {
+    let (_app, learning) = setup();
+    let state = GameState::new(&learning);
+    let store = state.store().unwrap();
+    insert_inventory(&store.conn, "eq-3-standard", "shop").unwrap();
+    drop(store);
+    let inventory = list_inventory(&state).unwrap();
+    assert_eq!(inventory[0].effect_text, "客观题能量 +5%");
+    let shop = get_shop(&state).unwrap();
+    assert!(shop
+        .entries
+        .iter()
+        .all(|entry| !entry.effect_text.is_empty()));
+    assert_eq!(shop.entries[0].effect_text, "客观题能量 +5%");
+}
+
+#[test]
+fn game_ledger_is_paginated_and_validates_limit() {
+    let (_app, learning) = setup();
+    let state = GameState::new(&learning);
+    let store = state.store().unwrap();
+    for (kind, amount, source, reference) in [
+        ("essence", 10, "lecture_unit", "unit-1"),
+        ("vitality", -100, "gacha_pull", "pull-1"),
+    ] {
+        store.conn.execute(
+            "INSERT INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES (?1, ?2, ?3, ?4, '2026-12-07T00:00:00Z')",
+            params![kind, amount, source, reference],
+        ).unwrap();
+    }
+    drop(store);
+    let latest = list_game_ledger(&state, None, Some(1)).unwrap();
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].source_type, "gacha_pull");
+    assert_eq!(latest[0].amount, -100);
+    let older = list_game_ledger(&state, Some(latest[0].id), Some(1)).unwrap();
+    assert_eq!(older[0].source_type, "lecture_unit");
+    assert_eq!(
+        list_game_ledger(&state, None, Some(0)).unwrap_err().code,
+        "invalid_game_ledger_limit"
+    );
+}
+
+#[test]
+fn gacha_export_returns_complete_history_with_effect_metadata_available() {
+    let (_app, learning) = setup();
+    let state = GameState::new(&learning);
+    let store = state.store().unwrap();
+    store.conn.execute(
+        "INSERT INTO game_gacha_history (pool, seed, item_id, stars, is_up, created_at) VALUES ('standard', 'seed-1', 'eq-5-up', 5, 0, '2026-12-07T00:00:00Z')",
+        [],
+    ).unwrap();
+    drop(store);
+    let exported = export_gacha_history(&state).unwrap();
+    assert_eq!(exported.len(), 1);
+    assert_eq!(exported[0].name, "器·观星杖");
+    assert_eq!(exported[0].item_id, "eq-5-up");
+    assert_eq!(
+        config::equipment_by_id(&exported[0].item_id)
+            .unwrap()
+            .effect
+            .text(),
+        "秘境生命 +1"
+    );
+}
+
+#[test]
+fn gacha_history_export_command_writes_real_json_file() {
+    let (app, learning) = setup();
+    let state = GameState::new(&learning);
+    {
+        let store = learning.store().unwrap();
+        grant(&store.conn, "vitality", 1000, "test", "export-seed").unwrap();
+    }
+    let pulled = gacha_pull(
+        app.handle(),
+        &state,
+        "banner",
+        1,
+        Some("export-seed".into()),
+    )
+    .unwrap();
+    assert_eq!(pulled.len(), 1);
+    let directory = tempfile::tempdir().unwrap();
+    let destination = directory.path().join("gacha-history.json");
+    let receipt = ipc(
+        &app,
+        "export_gacha_history_file",
+        json!({
+            "destination": destination.to_string_lossy(),
+        }),
+    )
+    .unwrap();
+    assert!(receipt["bytes"].as_u64().unwrap() > 0);
+    let content: Value = serde_json::from_slice(&std::fs::read(&destination).unwrap()).unwrap();
+    let entries = content.as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], pulled[0].name);
+    assert_eq!(entries[0]["pool"], "banner");
+    assert!(!entries[0]["seed"].as_str().unwrap().is_empty());
+    let ledger = ipc(&app, "list_game_ledger", json!({ "limit": 50 })).unwrap();
+    assert!(ledger
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["sourceType"] == "gacha_pull"));
+}
+
+#[test]
+fn achievement_evidence_counts_complete_archive_beyond_display_pages() {
+    let (app, learning) = setup();
+    ipc(&app, "get_game_overview", json!({})).unwrap();
+    let store = learning.store().unwrap();
+    seed_run(&store, "math", 4, 1, "completed", None);
+    for _ in 0..20 {
+        seed_run(&store, "math", 2, 1, "abandoned", None);
+    }
+    store.conn.execute(
+        "INSERT INTO game_gacha_history (pool, seed, item_id, stars, is_up, created_at) VALUES ('standard', 'seed-rare', 'eq-5-up', 5, 0, '2026-12-07T00:00:00Z')",
+        [],
+    ).unwrap();
+    store.conn.execute(
+        "INSERT INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES ('essence', 12, 'lecture_unit', 'old-essence', '2026-12-07T00:00:00Z'), ('vitality', 8, 'practice_set', 'old-vitality', '2026-12-07T00:00:00Z')",
+        [],
+    ).unwrap();
+    for index in 0..220 {
+        store.conn.execute(
+            "INSERT INTO game_gacha_history (pool, seed, item_id, stars, is_up, created_at) VALUES ('standard', ?1, 'eq-test-low', 1, 0, '2026-12-07T00:00:00Z')",
+            params![format!("seed-low-{index}")],
+        ).unwrap();
+        store.conn.execute(
+            "INSERT INTO game_currency_ledger (kind, amount, source_type, ref_id, created_at) VALUES ('vitality', -1, 'gacha_pull', ?1, '2026-12-07T00:00:00Z')",
+            params![format!("spend-{index}")],
+        ).unwrap();
+    }
+    drop(store);
+
+    let snapshot = ipc(&app, "get_game_overview", json!({})).unwrap();
+    assert_eq!(snapshot["achievementEvidence"]["dungeonRuns"], 21);
+    assert_eq!(snapshot["achievementEvidence"]["completedDungeons"], 1);
+    assert_eq!(snapshot["achievementEvidence"]["fiveStarPulls"], 1);
+    assert_eq!(snapshot["achievementEvidence"]["essenceEarned"], 12);
+    assert_eq!(snapshot["achievementEvidence"]["vitalityEarned"], 8);
+
+    let dungeon = dungeon_state(&GameState::new(&learning)).unwrap();
+    assert_eq!(dungeon.history.len(), 10);
+    assert!(dungeon.history.iter().all(|run| run.status == "abandoned"));
+    let recent_gacha = list_gacha_history(&GameState::new(&learning), None, Some(200)).unwrap();
+    assert_eq!(recent_gacha.len(), 200);
+    assert!(recent_gacha.iter().all(|entry| entry.stars == 1));
+    let recent_ledger = list_game_ledger(&GameState::new(&learning), None, Some(200)).unwrap();
+    assert_eq!(recent_ledger.len(), 200);
+    assert!(recent_ledger.iter().all(|entry| entry.amount < 0));
 }

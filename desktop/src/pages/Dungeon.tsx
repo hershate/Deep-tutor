@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CircleAlert, LoaderCircle, RefreshCw, Trophy } from '../components/icons'
+import { Check, CircleAlert, LoaderCircle, RefreshCw } from '../components/icons'
 import { Badge, Button, ConfirmDialog, EmptyState, ProgressBar, SectionHeader } from '../components/UI'
 import { backendErrorMessage, deltaThrottle, expectedOutcomeHint, onBackendEvent, reportBackendError } from '../backend/client'
 import { localId } from '../ids'
 import type { QuestionSubject } from '../backend/practice'
 import { practiceBackend, type PracticeDetail } from '../backend/practice'
 import { QuestionText } from '../components/QuestionText'
-import { gameBackend, type DungeonState } from '../backend/game'
+import { gameBackend, type DungeonState, type GameOverview } from '../backend/game'
+import { GamePageHeading, petLineNames as gamePetLineNames } from '../components/GameUI'
+import { PetStage, derivePetMood } from '../game/presentation'
 
 /** 秘境闯关：每层一个随机题组（5 题），答错扣命，通关逐层发币。 */
 const petLineNames: Record<string, string> = {
@@ -19,6 +21,7 @@ const layerKindNames: Record<string, string> = {
 
 export default function Dungeon({ notify }: { notify: (message: string) => void }) {
   const [dungeon, setDungeon] = useState<DungeonState | null>(null)
+  const [overview, setOverview] = useState<GameOverview | null>(null)
   const [detail, setDetail] = useState<PracticeDetail | null>(null)
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
@@ -38,62 +41,78 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
   const draftTimers = useRef(new Map<number, number>())
   const draftLoadedFor = useRef<number | null>(null)
   const disposed = useRef(false)
+  const loadSequence = useRef(0)
+  const activeSetId = useRef<number | null>(null)
 
   const loadDungeon = useCallback(async () => {
-    const next = await gameBackend.dungeonState()
-    if (disposed.current) return
+    const ticket = ++loadSequence.current
+    const [next, nextOverview] = await Promise.all([gameBackend.dungeonState(), gameBackend.overview()])
+    if (disposed.current || ticket !== loadSequence.current) return
     setDungeon(next)
+    setOverview(nextOverview)
+    setLoadError('')
     const setId = next.run?.layerSetId ?? null
+    if (activeSetId.current !== setId) {
+      activeSetId.current = setId
+      setDetail(null)
+    }
     if (setId !== null) {
       const layerDetail = await practiceBackend.detail(setId)
-      if (!disposed.current) setDetail(layerDetail)
-    } else if (!disposed.current) {
-      setDetail(null)
+      if (!disposed.current && ticket === loadSequence.current && activeSetId.current === setId) setDetail(layerDetail)
     }
   }, [])
 
   useEffect(() => {
+    disposed.current = false
     void loadDungeon().catch(error => { if (!disposed.current) { setLoadError(backendErrorMessage(error)); reportBackendError(error) } })
     // D-15（S0-③）：生成在后台完成/失败、层结算、复活等事件发生时页面自动
     // 重读——此前页面没有任何监听，生成完成后停在「正在生成本层题组…」，
     // 只能切页再切回
     const throttled = deltaThrottle()
+    let effectDisposed = false
     let unlisten: (() => void) | undefined
     onBackendEvent(event => {
       if (!disposed.current && (event.kind.startsWith('practice.') || event.kind.startsWith('game.'))) {
         throttled(() => { void loadDungeon().catch(reportBackendError) })
       }
-    }).then(stop => { if (disposed.current) stop(); else unlisten = stop }).catch(reportBackendError)
-    return () => { disposed.current = true; unlisten?.(); throttled.cancel() }
+    }).then(stop => { if (effectDisposed) stop(); else unlisten = stop }).catch(reportBackendError)
+    return () => { effectDisposed = true; disposed.current = true; unlisten?.(); throttled.cancel() }
   }, [loadDungeon])
 
   // 主观题判分流式：答题后轮询层题组详情直到全部 done（秘境层固定 immediate 口径）。
   // B-s11（S2/G-UI-9）：上限 60 次（约 90 秒），到顶停轮询转「稍后回来看」的
   // 手动刷新——事件监听（D-15）仍会在 grading 状态变化时自动重读
   const [pollExhausted, setPollExhausted] = useState(false)
+  const hasGrading = detail?.answers.some(answer => answer.status === 'grading') ?? false
   useEffect(() => {
-    if (!detail || !detail.answers.some(answer => answer.status === 'grading')) return
+    if (!detail || !hasGrading) return
+    const setId = detail.set.id
     let attempts = 0
+    let stopped = false
     const timer = setInterval(() => {
       attempts += 1
       if (attempts > 60) {
+        stopped = true
         clearInterval(timer)
         if (!disposed.current) setPollExhausted(true)
         return
       }
-      void practiceBackend.detail(detail.set.id).then(next => {
-        if (disposed.current) return
+      void practiceBackend.detail(setId).then(next => {
+        if (disposed.current || stopped || activeSetId.current !== setId) return
         setDetail(next)
-        if (!next.answers.some(answer => answer.status === 'grading')) clearInterval(timer)
-      }).catch(reportBackendError)
+        if (!next.answers.some(answer => answer.status === 'grading')) {
+          stopped = true
+          clearInterval(timer)
+        }
+      }).catch(error => { if (!disposed.current && activeSetId.current === setId) reportBackendError(error) })
     }, 1500)
-    return () => clearInterval(timer)
-  }, [detail])
-  // 新题组载入时恢复轮询资格并复位两步提交选择；B-s10（S2）：读取
+    return () => { stopped = true; clearInterval(timer) }
+  }, [detail?.set.id, hasGrading])
+  useEffect(() => { setPollExhausted(false) }, [detail?.set.id, hasGrading])
+  // 新题组载入时复位两步提交选择；B-s10（S2）：读取
   // 未作答主观题的草稿（意外关闭后回到原题原文）
   useEffect(() => {
     if (!detail) return
-    setPollExhausted(false)
     setChoiceSelected(null)
     if (draftLoadedFor.current === detail.set.id) return
     draftLoadedFor.current = detail.set.id
@@ -126,7 +145,12 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
     setStartError('')
     setBusy('start')
     void gameBackend.startDungeon(startLine, startStage)
-      .then(() => { notify('秘境已开启'); return loadDungeon() })
+      .then(() => {
+        notify('秘境已开启')
+        return loadDungeon().catch(error => {
+          if (!disposed.current) { setLoadError(backendErrorMessage(error)); reportBackendError(error) }
+        })
+      })
       .catch(error => setStartError(backendErrorMessage(error)))
       .finally(() => setBusy(''))
   }
@@ -146,30 +170,44 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
 
   const submitAnswer = (questionId: number, answer: number | string) => {
     if (!detail || busy) return
+    const setId = detail.set.id
+    const ticket = ++loadSequence.current
     setBusy(`q-${questionId}`)
     const timer = draftTimers.current.get(questionId)
     if (timer) { clearTimeout(timer); draftTimers.current.delete(questionId) }
     void practiceBackend
-      .submit(detail.set.id, questionId, answer)
-      .then(() => practiceBackend.detail(detail.set.id))
+      .submit(setId, questionId, answer)
+      .then(() => practiceBackend.detail(setId))
       .then(next => {
+        if (disposed.current || ticket !== loadSequence.current || activeSetId.current !== setId) return
         setDetail(next)
         setDrafts(current => { const copy = { ...current }; delete copy[questionId]; return copy })
         setChoiceSelected(null)
       })
       .catch(error => reportBackendError(error, 'write'))
-      .finally(() => setBusy(''))
+      .finally(() => {
+        setBusy('')
+        if (ticket !== loadSequence.current && !disposed.current) void loadDungeon().catch(reportBackendError)
+      })
   }
 
   // S0-③（D-20）：主观题判分失败/被打断/被取消的三个出口——后端命令早就在
   // （练习页与考试页在用），秘境页此前一个都没接，层因此永远做不完
   const gradingAction = (tag: string, action: () => Promise<PracticeDetail>, done: string) => {
-    if (busy) return
+    if (busy || !detail) return
+    const setId = detail.set.id
+    const ticket = ++loadSequence.current
     setBusy(tag)
     void action()
-      .then(next => { setDetail(next); notify(done) })
+      .then(next => {
+        if (!disposed.current && ticket === loadSequence.current && activeSetId.current === setId) setDetail(next)
+        notify(done)
+      })
       .catch(error => reportBackendError(error, 'write'))
-      .finally(() => setBusy(''))
+      .finally(() => {
+        setBusy('')
+        if (ticket !== loadSequence.current && !disposed.current) void loadDungeon().catch(reportBackendError)
+      })
   }
   const confirmAbandonQuestion = () => {
     const answerId = abandonQuestionRef.current
@@ -179,6 +217,7 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
   }
 
   const run = dungeon?.run ?? null
+  const companion = overview?.pets.find(pet => pet.line === (run?.line ?? startLine)) ?? null
   const setStatus = detail?.set.status
   const layerGenerating = setStatus !== undefined && ['generating', 'cancelling'].includes(setStatus)
   const layerGenerateFailed = setStatus !== undefined && ['failed', 'cancelled', 'interrupted'].includes(setStatus)
@@ -193,12 +232,14 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
     : ''
 
   return <div className="page dungeon-page">
-    <div className="page-heading"><div><h1><Trophy size={22} /> 秘境闯关</h1><p>每层一个随机题组：答错扣生命，通关得源能与能量；奖励关有额外收获，绝对限定关可遇不可求。</p></div><Badge tone="blue">{petLineNames[startLine] ?? startLine}线</Badge></div>
+    <GamePageHeading title="秘境闯关" description="3 层随机题组检验真实掌握；答错扣生命，通关获得能量，错题自动回到学习闭环。" currencies={overview?.currencies} actions={<div className="heading-actions"><Badge tone="blue">{petLineNames[run?.line ?? startLine] ?? run?.line ?? startLine}线</Badge><Button variant="secondary" size="sm" onClick={refresh}><RefreshCw size={15} />刷新</Button></div>} />
     {loadError && <div className="form-error" role="alert"><CircleAlert size={16} />{loadError}<Button variant="ghost" size="sm" onClick={refresh}><RefreshCw size={14} />重试</Button></div>}
     {!dungeon && !loadError && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取秘境状态…</div>}
+    <section className="dungeon-rule-strip"><div><strong>3 × 5</strong><span>三层 · 每层五题</span></div><div><strong>3</strong><span>初始生命 · 技能可增加</span></div><div><strong>0</strong><span>现金消费 · 只使用学习能量</span></div>{companion && <div className="dungeon-companion"><PetStage line={companion.line} level={companion.level} career={companion.career} appearance={companion.appearance ?? {}} mood={derivePetMood(companion)} size="sm" /><span><strong>{gamePetLineNames[companion.line]}伙伴</strong><small>Lv.{companion.level} · {companion.career ?? '与你共同挑战'}</small></span></div>}</section>
     {run && run.status !== 'failed' && <section className="surface dungeon-hud"><SectionHeader title={hudTitle} description={`${petLineNames[run.line] ?? run.line}线 · ${run.stage === 'junior' ? '初中' : '高中'}学段`} action={run.status === 'active' ? <Button variant="ghost" size="sm" onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button> : undefined} />
       <ProgressBar value={Math.min(Math.round((run.currentLayer - 1) / run.totalLayers * 100), 100)} srLabel={`秘境进度 ${run.currentLayer}/${run.totalLayers} 层`} />
-      <div className="pet-stats"><span>源能累计 {run.rewardEssence}</span><span>能量累计 {run.rewardVitality}</span>{run.absoluteHit && <span>已遇绝对限定</span>}{run.status === 'active' && (() => {
+      <div className="dungeon-layer-track" aria-label={`当前第 ${Math.min(run.currentLayer, run.totalLayers)} 层，共 ${run.totalLayers} 层`}>{Array.from({ length: run.totalLayers }, (_, index) => index + 1).map(layer => <span key={layer} className={layer < run.currentLayer || run.status === 'completed' ? 'is-done' : layer === run.currentLayer ? 'is-current' : ''}>{layer < run.currentLayer || run.status === 'completed' ? <Check size={14} /> : layer}</span>)}</div>
+      <div className="pet-stats"><span>能量累计 {run.rewardVitality}</span>{run.absoluteHit && <span>已遇绝对限定</span>}{run.status === 'active' && (() => {
         // G-06（S2）：生命实时显示——结算后生命 − 本层已错题数
         const effectiveLives = Math.max(run.lives - wrongCount, 0)
         return <Badge tone={effectiveLives > 1 ? 'green' : effectiveLives === 1 ? 'amber' : 'red'}>实时生命 {effectiveLives}{effectiveLives === 1 ? '（再错 1 题耗尽）' : ''}</Badge>
@@ -206,6 +247,7 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
       {run.status === 'completed' && <div className="dungeon-dead"><p>秘境通关！奖励已入账，可在下方开启下一次挑战。</p></div>}
     </section>}
     {dungeon && (!run || run.status === 'abandoned' || run.status === 'completed') && <section className="surface dungeon-form"><SectionHeader title={run?.status === 'completed' ? '再来一次' : '开启新的秘境'} description="选择学科领域与学段；开启后生成第一层随机题组。" />
+      <div className="dungeon-kind-guide"><span><strong>普通层</strong><small>巩固当前领域</small></span><span><strong>奖励关</strong><small>额外装备掉落</small></span><span><strong>挑战关</strong><small>难度更高，能量加成</small></span><span><strong>绝对限定</strong><small>极低概率独特掉落</small></span></div>
       <div className="form-stack">
         <label className="form-field"><span>学科领域</span><select value={startLine} onChange={event => setStartLine(event.target.value as QuestionSubject)}>{Object.entries(petLineNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
         <label className="form-field"><span>学段</span><select value={startStage} onChange={event => setStartStage(event.target.value as 'junior' | 'senior')}><option value="senior">高中</option><option value="junior">初中</option></select></label>
@@ -258,7 +300,7 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
     {run?.status === 'active' && detail?.set.status === 'completed' && <section className="surface"><SectionHeader title="本层完成" description="结算后进入下一层；下一层题组在结算后生成，需要已配置的模型供应商。" /><div className="pet-actions"><Button size="lg" disabled={busy !== ''} onClick={settle}>{busy === 'settle' ? '结算中…' : '结算本层并进入下一层'}</Button><Button variant="secondary" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>带着已得奖励结束本次秘境（见好就收）</Button></div></section>}
     {run?.status === 'failed' && <section className="surface dungeon-dead"><p>生命耗尽，秘境挑战失败。已得奖励已保留：可以消耗 50 能量复活（满生命、全额奖励），或降难重试本层（免费、恢复 1 点生命、本层奖励减半），或放弃本次秘境保留奖励退出。</p><div className="pet-actions"><Button disabled={busy !== ''} onClick={() => setReviveOpen(true)}>复活（50 能量）</Button><Button variant="secondary" disabled={busy !== ''} onClick={() => withBusy('retry', () => gameBackend.reviveDungeon(run.id, localId(), 'retry_lower'), '降难重试已开始，正在生成本层新题组')}>{busy === 'retry' ? '正在开始…' : '降难重试（免费）'}</Button><Button variant="ghost" disabled={busy !== ''} onClick={() => setAbandonOpen(true)}>放弃本次秘境</Button></div></section>}
     {run && ['completed', 'failed', 'abandoned'].includes(run.status) && <Button variant="secondary" onClick={refresh}><RefreshCw size={15} />刷新秘境状态</Button>}
-    {dungeon && dungeon.history.length > 0 && <section className="surface"><SectionHeader title="最近 10 次秘境" description="点击任意一条回到对应状态（仅最新一条可继续）。" /><div className="practice-history-list">{dungeon.history.map(item => <button key={item.id} onClick={refresh}><span><Badge tone={item.status === 'completed' ? 'green' : item.status === 'failed' ? 'red' : 'neutral'}>{item.status === 'completed' ? '通关' : item.status === 'failed' ? '失败' : item.status === 'abandoned' ? '已放弃' : '进行中'}</Badge> <strong>{petLineNames[item.line] ?? item.line}线 · {item.stage === 'junior' ? '初中' : '高中'}</strong><small>到第 {Math.min(item.currentLayer, item.totalLayers)}/{item.totalLayers} 层 · 奖励 源能 {item.rewardEssence} / 能量 {item.rewardVitality}</small></span></button>)}</div></section>}
+    {dungeon && dungeon.history.length > 0 && <section className="surface"><SectionHeader title="最近 10 次秘境" description="历史记录仅供回顾；上方始终显示最新挑战，只有最新一条可继续。" /><div className="practice-history-list">{dungeon.history.map(item => <div className="dungeon-history-entry" key={item.id}><span><Badge tone={item.status === 'completed' ? 'green' : item.status === 'failed' ? 'red' : 'neutral'}>{item.status === 'completed' ? '通关' : item.status === 'failed' ? '失败' : item.status === 'abandoned' ? '已放弃' : '进行中'}</Badge> <strong>{petLineNames[item.line] ?? item.line}线 · {item.stage === 'junior' ? '初中' : '高中'}</strong><small>到第 {Math.min(item.currentLayer, item.totalLayers)}/{item.totalLayers} 层 · 能量奖励 {item.rewardVitality}</small></span></div>)}</div></section>}
     {!detail && run?.status === 'active' && run.layerSetId !== null && !layerGenerateFailed && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取本层题组…</div>}
     {dungeon && !dungeon.run && !loadError && <EmptyState title="暂无秘境记录" description="开启第一次秘境挑战后，这里会显示历程。" />}
 

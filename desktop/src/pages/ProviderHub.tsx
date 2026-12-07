@@ -249,6 +249,26 @@ export default function ProviderHub({ notify, embedded = false }: { notify: (mes
     setClearKey(false)
     setEditorOpen(true)
   }
+  const openClone = (profile: ProviderProfile) => {
+    setEditingId(null)
+    setEditorStep(1)
+    const next = { name: `${profile.name} · 副本`, preset: profile.preset, kind: profile.kind, protocol: profile.protocol, baseUrl: profile.baseUrl, models: profile.models, defaultModel: profile.defaultModel, key: '', note: profile.note || '' }
+    setForm(next)
+    setFormSnapshot(JSON.stringify(next))
+    setFormError('')
+    setTestStage('复制档案不会携带原密钥；请重新输入 API Key 后保存。')
+    setClearKey(false)
+    setEditorOpen(true)
+  }
+  const toggleProfileEnabled = async (profile: ProviderProfile) => {
+    if (profile.id === activeId && profile.enabled) { notify('当前默认档案不能直接停用，请先切换默认档案；任务路由或聚合成员还须先移除引用'); return }
+    setBusy(`enabled-${profile.id}`)
+    try {
+      await backend.upsertProviderProfile({ id: profile.id, name: profile.name, preset: profile.preset, kind: profile.kind, protocol: profile.protocol, baseUrl: profile.baseUrl, models: profile.models, defaultModel: profile.defaultModel, enabled: !profile.enabled, note: profile.note })
+      await refresh()
+      notify(profile.enabled ? '档案已停用，历史配置与用量保留' : '档案已启用，可用于后续请求')
+    } catch (error) { notify(backendErrorMessage(error)) } finally { setBusy('') }
+  }
   // 134#4：脏即确认——关闭入口（遮罩/Esc/关闭按钮）统一走这里
   const requestCloseEditor = () => {
     if (JSON.stringify(form) !== formSnapshot || (clearKey && editingId !== null)) setDiscardOpen(true)
@@ -476,7 +496,7 @@ export default function ProviderHub({ notify, embedded = false }: { notify: (mes
       {loading ? <div className="provider-empty"><LoaderCircle size={25} className="spin" /><h2>正在读取原生供应商档案</h2></div> : <div className="provider-card-list">{filtered.map(profile => { const active = profile.id === activeId; const testing = testingId === profile.id; return <article className={`provider-card ${active ? 'is-active' : ''} ${!profile.enabled ? 'is-disabled' : ''}`} key={profile.id}>
         <div className="provider-card-main"><span className={`provider-monogram kind-${profile.kind}`}>{profile.name.slice(0, 1)}</span><div className="provider-identity"><div><h2>{profile.name}</h2>{active && routing.mode !== 'aggregate' && <Badge tone="green">当前使用</Badge>}{routing.mode === 'aggregate' && routing.aggregateDefault === profile.id && <Badge tone="green">聚合默认</Badge>}<Badge tone="neutral">{profile.kind}</Badge></div><p title={profile.baseUrl || undefined}><code>{profile.baseUrl}</code></p><div className="provider-model-line"><span>{profile.protocol}</span><strong>{profile.defaultModel}</strong><span>{profile.models.length} 个模型</span></div></div></div>
         <div className="provider-health"><span className={`health-${testing ? 'testing' : profile.health}`}>{testing ? <LoaderCircle size={15} className="spin" /> : profile.health === 'healthy' ? <CheckCircle2 size={15} /> : profile.health === 'error' ? <CircleAlert size={15} /> : <Activity size={15} />}{testing ? '检测中' : profile.health === 'healthy' ? `${profile.latencyMs ?? '已测'} ms` : profile.health === 'error' ? '最近检测失败' : '未检测'}</span><small>{profile.note || (profile.hasKey ? '凭据已存入系统密钥库' : profile.kind === '本地模型' ? '本地服务可留空密钥' : '未配置密钥')}</small></div>
-        <div className="provider-card-actions">{routing.mode === 'aggregate' ? <><Button variant={routing.aggregateProviderIds.includes(profile.id) ? 'secondary' : 'primary'} size="sm" disabled={!profile.enabled || busy === 'routing'} onClick={() => toggleAggregate(profile.id)}>{routing.aggregateProviderIds.includes(profile.id) ? '移出聚合' : '加入聚合'}</Button>{routing.aggregateProviderIds.includes(profile.id) && <Button variant="ghost" size="sm" disabled={routing.aggregateDefault === profile.id || busy === 'routing'} onClick={() => void saveRouting({ ...routing, aggregateDefault: profile.id })}>{routing.aggregateDefault === profile.id ? '聚合默认' : '设为默认'}</Button>}</> : <Button variant={active ? 'secondary' : 'primary'} size="sm" onClick={() => void switchProvider(profile.id)} disabled={active || !profile.enabled || Boolean(busy)}>{active ? '正在使用' : '切换使用'}</Button>}<Button variant="secondary" size="sm" onClick={() => void testProfile(profile.id, false)} disabled={Boolean(testingId)}><Gauge size={15} />检测</Button><Button variant="ghost" size="sm" onClick={() => void testProfile(profile.id, true)} disabled={Boolean(testingId)}>真实请求</Button><Button variant="ghost" size="sm" onClick={() => { setUsageProviderId(profile.id); setUsageModel(profile.defaultModel); setView('智核消耗') }}>查看消耗</Button><Button variant="ghost" size="sm" onClick={() => openEdit(profile)}>编辑</Button><IconButton label={`删除${profile.name}`} onClick={() => setDeleteId(profile.id)} disabled={Boolean(busy)}><Trash2 size={16} /></IconButton></div>
+        <div className="provider-card-actions">{routing.mode === 'aggregate' ? <><Button variant={routing.aggregateProviderIds.includes(profile.id) ? 'secondary' : 'primary'} size="sm" disabled={!profile.enabled || busy === 'routing'} onClick={() => toggleAggregate(profile.id)}>{routing.aggregateProviderIds.includes(profile.id) ? '移出聚合' : '加入聚合'}</Button>{routing.aggregateProviderIds.includes(profile.id) && <Button variant="ghost" size="sm" disabled={routing.aggregateDefault === profile.id || busy === 'routing'} onClick={() => void saveRouting({ ...routing, aggregateDefault: profile.id })}>{routing.aggregateDefault === profile.id ? '聚合默认' : '设为默认'}</Button>}</> : <Button variant={active ? 'secondary' : 'primary'} size="sm" onClick={() => void switchProvider(profile.id)} disabled={active || !profile.enabled || Boolean(busy)}>{active ? '正在使用' : '切换使用'}</Button>}<Button variant="secondary" size="sm" onClick={() => void testProfile(profile.id, false)} disabled={Boolean(testingId)}><Gauge size={15} />检测</Button><Button variant="ghost" size="sm" onClick={() => void testProfile(profile.id, true)} disabled={Boolean(testingId)}>真实请求</Button><Button variant="ghost" size="sm" onClick={() => { setUsageProviderId(profile.id); setUsageModel(profile.defaultModel); setView('智核消耗') }}>查看消耗</Button><Button variant="ghost" size="sm" onClick={() => openEdit(profile)}>编辑</Button><Button variant="ghost" size="sm" onClick={() => openClone(profile)}>复制档案</Button><Button variant="ghost" size="sm" disabled={Boolean(busy)} onClick={() => void toggleProfileEnabled(profile)}>{profile.enabled ? '停用' : '启用'}</Button><IconButton label={`删除${profile.name}`} onClick={() => setDeleteId(profile.id)} disabled={Boolean(busy)}><Trash2 size={16} /></IconButton></div>
       </article>})}{!filtered.length && <div className="provider-empty"><Search size={25} /><h2>{profiles.length ? '没有匹配的档案' : '尚未配置供应商'}</h2><p>{profiles.length ? '清除搜索或切换类型。' : '选择一个预设或添加自定义档案；预设不会自动生成健康账号。'}</p><Button onClick={openAdd}><Plus size={16} />接入智核</Button></div>}</div>}
       <div className="provider-security-note"><ShieldCheck size={17} /><p><strong>密钥处理：</strong>API Key 通过一次性 IPC 参数交给 Rust，写入当前用户的系统密钥库。界面不显示密钥掩码，数据库、事件、导出与日志均不保存密钥明文。</p></div>
     </>}
