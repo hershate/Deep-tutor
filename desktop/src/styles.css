@@ -40,7 +40,7 @@
   非文字 3:1，填充与轨道近乎同色、进度值目视不可辨；深琥珀
   oklch(0.55 0.13 75) 对轨道 3.46:1、对页面底色 4.75:1 */
   --progress-amber: oklch(0.55 0.13 75);
-  --focus-ring: var(--accent);
+  --focus-ring: var(--ocean-950);
   --danger: var(--red-500);
   --info: var(--blue-500);
   --danger-soft: oklch(0.94 0.04 28);
