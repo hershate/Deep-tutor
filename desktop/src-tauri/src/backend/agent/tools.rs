@@ -202,9 +202,12 @@ fn knowledge_state(state: &AgentState) -> super::super::knowledge::KnowledgeStat
 }
 
 fn reference_id(reference: &str, prefix: &str) -> Result<i64> {
-    let value = reference
-        .strip_prefix(prefix)
-        .ok_or_else(|| BackendError::new("invalid_reference", format!("引用须以 {prefix} 开头").as_str()))?;
+    let value = reference.strip_prefix(prefix).ok_or_else(|| {
+        BackendError::new(
+            "invalid_reference",
+            format!("引用须以 {prefix} 开头").as_str(),
+        )
+    })?;
     let id = value
         .parse::<i64>()
         .map_err(|_| BackendError::new("invalid_reference", "笔记或资料引用编号无效"))?;
