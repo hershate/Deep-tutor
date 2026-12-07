@@ -42,6 +42,7 @@ import { useProviderGate } from './backend/useProviderGate'
 
 const StudyRoom = lazy(() => import('./pages/StudyRoom'))
 const ArkTeacher = lazy(() => import('./pages/ArkTeacher'))
+const Forum = lazy(() => import('./pages/Forum'))
 const PlanGenerator = lazy(() => import('./pages/PlanGenerator'))
 const Nursery = lazy(() => import('./pages/Nursery'))
 const Dungeon = lazy(() => import('./pages/Dungeon'))
@@ -538,6 +539,7 @@ export default function App() {
   const openMobilePrimary = (id: PrimaryNavigationId) => {
     const section = primaryNavigation.find(item => item.id === id)
     if (section?.page || id === 'mentor') {
+      if (id === 'mentor' && providerGate.ready) setMobileNav(true)
       activatePrimary(id)
       return
     }
@@ -621,8 +623,8 @@ export default function App() {
       case 'nursery': return <Nursery notify={notify} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
       case 'reports': return <Reports notify={notify} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />
-      case 'community': return <Community notify={notify} />
-      case 'forum': return <Community notify={notify} />
+      case 'community': return <Community notify={notify} onNavigate={navigate} />
+      case 'forum': return <Forum notify={notify} onNavigate={navigate} />
       case 'settings': return <Settings preferences={preferences} setPreferences={setPreferences} onImport={importAll} counts={{ tasks: tasks.length, notes: notes.length, resources: resources.length, projects: projects.length }} onReset={resetAll} notify={notify} />
     }
   }
