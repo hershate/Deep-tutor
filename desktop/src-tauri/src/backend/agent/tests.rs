@@ -2233,3 +2233,100 @@ fn agent_send_button_meets_the_touch_target_floor() {
         "Agent 发送按钮须不小于 44px（DESIGN.md 触屏路径下限），实际：{rule}"
     );
 }
+
+#[test]
+fn teacher_tools_read_notes_locate_sources_and_report_real_growth() {
+    let (app, state) = setup();
+    let material_id = add_material(&app, &state);
+    configure_provider(&app, &state, "http://127.0.0.1:17891");
+    {
+        let store = state.store().unwrap();
+        store.conn.execute(
+            "INSERT INTO kv (namespace, id, data, updated_at) VALUES ('notes', '1', ?1, ?2)",
+            params![json!({"id": 1, "title": "主动回忆", "content": "主动回忆需要真实提取练习。", "tag": "方法", "updated": "2026-01-01T00:00:00Z"}).to_string(), now().unwrap()],
+        ).unwrap();
+    }
+    let session = new_session(app.handle(), &state, Some("方舟老师".into()), None, None).unwrap();
+    let run = deferred_run(&app, &state, &session);
+    let names = tools::catalog(&session);
+    for name in [
+        "knowledge.search",
+        "knowledge.read",
+        "knowledge.locate",
+        "growth.read",
+    ] {
+        assert!(names.iter().any(|tool| tool.function.name == name));
+    }
+    let found = call(
+        &app,
+        &state,
+        run.id,
+        &session,
+        "teacher-search",
+        "knowledge.search",
+        json!({"query": "主动回忆"}),
+    );
+    assert_eq!(found["status"], "done");
+    assert!(found["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["kind"] == "note" && hit["noteId"] == 1));
+    let note = call(
+        &app,
+        &state,
+        run.id,
+        &session,
+        "teacher-note",
+        "knowledge.read",
+        json!({"reference": "note:1"}),
+    );
+    assert_eq!(
+        note["source"]["note"]["content"],
+        "主动回忆需要真实提取练习。"
+    );
+    let material = call(
+        &app,
+        &state,
+        run.id,
+        &session,
+        "teacher-material",
+        "knowledge.read",
+        json!({"reference": format!("material:{material_id}")}),
+    );
+    assert_eq!(material["source"]["detail"]["id"], material_id);
+    let citation = call(
+        &app,
+        &state,
+        run.id,
+        &session,
+        "teacher-locate",
+        "knowledge.locate",
+        json!({"materialId": material_id, "quote": "条件概率"}),
+    );
+    assert_eq!(citation["citation"]["quote"], "条件概率");
+    assert!(citation["citation"]["line"].as_u64().unwrap() >= 1);
+    let invalid = call(
+        &app,
+        &state,
+        run.id,
+        &session,
+        "teacher-bad-quote",
+        "knowledge.locate",
+        json!({"materialId": material_id, "quote": "原文不存在"}),
+    );
+    assert_eq!(invalid["error"]["code"], "citation_mismatch");
+    let growth = call(
+        &app,
+        &state,
+        run.id,
+        &session,
+        "teacher-growth",
+        "growth.read",
+        json!({}),
+    );
+    assert_eq!(growth["status"], "done");
+    assert_eq!(growth["growth"]["currencies"]["essence"], 0);
+    assert_eq!(growth["growth"]["currencies"]["vitality"], 0);
+    assert!(!growth["growth"]["pets"].as_array().unwrap().is_empty());
+}

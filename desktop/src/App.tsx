@@ -72,7 +72,7 @@ export default function App() {
   const initialPage = isAppPage(window.location.hash.slice(1)) ? window.location.hash.slice(1) as PageId : 'today'
   const [page, setPage] = useState<PageId>(initialPage)
   const [expandedNav, setExpandedNav] = useState<PrimaryNavigationId | null>(() => expandedParentFor(initialPage))
-  const providerGate = useProviderGate()
+  const providerGate = useProviderGate(page !== 'shared')
   // P-040：拖放导入监听跨页常驻（原先依赖数组含 page，切页即卸载监听并
   // 冻结进度胶囊），shared 页的跳过改在 drop 回调里按当前页判定
   const pageRef = useRef<PageId>(page)
@@ -603,7 +603,7 @@ export default function App() {
     switch (page) {
       case 'today': return <Dashboard tasks={tasks} setTasks={setTasks} onNavigate={navigate} onFocus={openFocus} notify={notify} overview={homeSummary} summaryError={homeSummaryError} onRetrySummary={() => setSummaryReload(current => current + 1)} />
       case 'generator': return <PlanGenerator onNavigate={navigate} notify={notify} draftRef={generatorDraftRef} aiEnabled={providerGate.ready} />
-      case 'plan': return <Plan setTasks={setTasks} onNavigate={navigate} notify={notify} focusPlanId={planTarget} onFocusConsumed={() => setPlanTarget(null)} />
+      case 'plan': return <Plan setTasks={setTasks} onNavigate={navigate} notify={notify} focusPlanId={planTarget} onFocusConsumed={() => setPlanTarget(null)} growth={homeSummary} />
       case 'agent':
       case 'library':
       case 'wiki':

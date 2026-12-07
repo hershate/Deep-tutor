@@ -5,15 +5,16 @@ import { hasUsableProvider } from './providerGate'
 
 export type ProviderGate = ReturnType<typeof useProviderGate>
 
-export function useProviderGate() {
+export function useProviderGate(enabled = true) {
   const [profiles, setProfiles] = useState<ProviderProfile[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(enabled)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const sequence = useRef(0)
 
   const refresh = useCallback(async () => {
+    if (!enabled) { setLoading(false); return }
     const ticket = ++sequence.current
     try {
       const [items, active] = await Promise.all([backend.listProviderProfiles(), backend.getActiveProvider()])
@@ -26,9 +27,10 @@ export function useProviderGate() {
     } finally {
       if (ticket === sequence.current) setLoading(false)
     }
-  }, [])
+  }, [enabled])
 
   useEffect(() => {
+    if (!enabled) { setLoading(false); return }
     void refresh()
     let active = true
     let stop: (() => void) | undefined
@@ -36,7 +38,7 @@ export function useProviderGate() {
       if (active && (event.kind === 'security.session_started' || ['provider.profile_saved', 'provider.active_changed', 'provider.deleted', 'provider.routing_saved'].includes(event.kind))) void refresh()
     }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(reportBackendError)
     return () => { active = false; stop?.() }
-  }, [refresh])
+  }, [enabled, refresh])
 
   const switchProvider = useCallback(async (id: string) => {
     setBusy(`provider-${id}`)
@@ -82,7 +84,7 @@ export function useProviderGate() {
     loading,
     error,
     busy,
-    ready: hasUsableProvider(profiles),
+    ready: enabled && hasUsableProvider(profiles),
     refresh,
     switchProvider,
     switchModel,

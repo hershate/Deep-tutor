@@ -200,6 +200,15 @@ fn locate(source: &Scope, quote: &str) -> Result<KnowledgeCitation> {
     })
 }
 
+pub(crate) fn locate_material(
+    state: &KnowledgeState,
+    material_id: i64,
+    quote: &str,
+) -> Result<KnowledgeCitation> {
+    let scope = load_scope(state, &[material_id])?;
+    locate(&scope[0], quote)
+}
+
 fn load_scope(state: &KnowledgeState, ids: &[i64]) -> Result<Vec<Scope>> {
     if ids.is_empty()
         || ids.len() > 8

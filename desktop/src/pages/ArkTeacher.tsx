@@ -1,6 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Blocks, Brain, ChevronRight, LoaderCircle, Plus, RefreshCw, ShieldCheck, Sparkles } from '../components/icons'
-import { Badge, Button } from '../components/UI'
+import { Badge, Button, Modal } from '../components/UI'
+import { clampToBytes } from '../limits'
+import { localId } from '../ids'
+import type { TeacherRequest } from './AgentCenter'
 import { backendErrorMessage, onBackendEvent, reportBackendError } from '../backend/client'
 import type { PageId, Note, Resource } from '../data'
 import type { WriteReceipt } from '../backend/client'
@@ -28,6 +31,21 @@ export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setN
   const [pluginError, setPluginError] = useState('')
   const [pluginBusy, setPluginBusy] = useState('')
   const [conversationDraft, setConversationDraft] = useState('')
+  const [teacherRequest, setTeacherRequest] = useState<TeacherRequest | null>(null)
+  const requestNonce = useRef(0)
+  const [noteDraft, setNoteDraft] = useState<{ title: string; tag: string; content: string } | null>(null)
+  const [noteBusy, setNoteBusy] = useState(false)
+  const [noteError, setNoteError] = useState('')
+  const requestTeacher = useCallback((content: string) => {
+    requestNonce.current += 1
+    setTeacherRequest({ nonce: requestNonce.current, content })
+    onNavigate('agent')
+  }, [onNavigate])
+  const consumeTeacherRequest = useCallback(() => setTeacherRequest(null), [])
+  const saveTeacherNote = useCallback((content: string) => {
+    setNoteError('')
+    setNoteDraft({ title: '方舟老师共学笔记', tag: '方舟老师', content })
+  }, [])
   const refreshPlugins = useCallback(async () => {
     try {
       setPlugins(await pluginBackend.overview())
@@ -55,6 +73,22 @@ export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setN
       .finally(() => setPluginBusy(''))
   }
 
+  const saveNote = async () => {
+    if (!noteDraft || noteBusy || !noteDraft.title.trim() || !noteDraft.content.trim()) return
+    setNoteBusy(true)
+    setNoteError('')
+    try {
+      const title = noteDraft.title.trim()
+      const content = noteDraft.content.trim()
+      const tag = noteDraft.tag.trim() || '方舟老师'
+      await setNotes(current => [{ id: localId(), title, content, excerpt: content.slice(0, 90), tag, updated: new Date().toISOString() }, ...current])
+      setNoteDraft(null)
+      notify('回答已由用户确认并保存为共学笔记')
+    } catch (cause) {
+      setNoteError(backendErrorMessage(cause))
+    } finally { setNoteBusy(false) }
+  }
+
   const activeProfile = gate.profiles.find(profile => profile.id === gate.activeId && profile.enabled)
     ?? gate.profiles.find(profile => profile.enabled)
     ?? null
@@ -65,8 +99,8 @@ export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setN
     : page === 'integrations'
       ? <Integrations notify={notify} embedded />
       : page === 'library' || page === 'wiki'
-        ? <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={onImportNotes} notify={notify} initialTab={page === 'wiki' ? 'Wiki 问答' : '笔记'} aiEnabled={aiReady} />
-        : <AgentCenter notify={notify} onNavigate={onNavigate} aiEnabled={aiReady} draft={conversationDraft} onDraftChange={setConversationDraft} />
+        ? <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={onImportNotes} notify={notify} initialTab={page === 'wiki' ? 'Wiki 问答' : '笔记'} aiEnabled={aiReady} onAskTeacher={requestTeacher} />
+        : <AgentCenter notify={notify} onNavigate={onNavigate} aiEnabled={aiReady} draft={conversationDraft} onDraftChange={setConversationDraft} request={teacherRequest} onRequestConsumed={consumeTeacherRequest} onSaveNote={saveTeacherNote} />
 
   return <div className="teacher-page">
     <header className="teacher-header">
@@ -100,5 +134,15 @@ export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setN
         </section>
       </aside>
     </div>
+    <Modal open={noteDraft !== null} onClose={() => { if (!noteBusy) setNoteDraft(null) }} title="保存为共学笔记" wide>
+      {noteDraft && <div className="form-stack">
+        <p className="form-help">回答先进入预览，不会自动覆盖已有笔记。确认标题、标签与正文后才写入本地知识库。</p>
+        <label>笔记标题<input value={noteDraft.title} disabled={noteBusy} onChange={event => setNoteDraft(current => current ? { ...current, title: clampToBytes(event.target.value, 500) } : current)} /></label>
+        <label>笔记标签<input value={noteDraft.tag} disabled={noteBusy} onChange={event => setNoteDraft(current => current ? { ...current, tag: clampToBytes(event.target.value, 100) } : current)} /></label>
+        <label>Markdown 正文<textarea rows={14} value={noteDraft.content} disabled={noteBusy} onChange={event => setNoteDraft(current => current ? { ...current, content: clampToBytes(event.target.value, 1000000) } : current)} /></label>
+        {noteError && <div className="form-error" role="alert">{noteError}</div>}
+        <div className="editor-actions"><Button variant="secondary" disabled={noteBusy} onClick={() => setNoteDraft(null)}>取消</Button><Button onClick={() => void saveNote()} disabled={noteBusy || !noteDraft.title.trim() || !noteDraft.content.trim()}>{noteBusy ? '正在保存…' : '确认保存新笔记'}</Button></div>
+      </div>}
+    </Modal>
   </div>
 }

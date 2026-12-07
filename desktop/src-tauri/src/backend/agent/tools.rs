@@ -103,6 +103,26 @@ pub fn catalog(session: &AgentSession) -> Vec<super::super::providers::tools::To
             json!({"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}),
         ),
         definition(
+            "knowledge.search",
+            "检索真实笔记与资料解析文本，只返回实际匹配结果",
+            json!({"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}),
+        ),
+        definition(
+            "knowledge.read",
+            "按 note:<ID> 或 material:<ID> 读取一篇真实笔记或资料",
+            json!({"type": "object", "properties": {"reference": {"type": "string"}}, "required": ["reference"]}),
+        ),
+        definition(
+            "knowledge.locate",
+            "将资料引用逐字定位到真实解析文本，返回行列与字符位置",
+            json!({"type": "object", "properties": {"materialId": {"type": "integer"}, "quote": {"type": "string"}}, "required": ["materialId", "quote"]}),
+        ),
+        definition(
+            "growth.read",
+            "只读获取当前伙伴、等级、状态与源能/能量，不执行养成或消费",
+            empty(),
+        ),
+        definition(
             "artifact.promote",
             "请求用户批准将 scratch 讲义提升为新版本",
             json!({"type": "object", "properties": {"artifactId": {"type": "integer"}}, "required": ["artifactId"]}),
@@ -174,6 +194,24 @@ fn required_plan_id(session: &AgentSession) -> Result<&str> {
             "通用会话未绑定学习方案；需要方案工具时请新建绑定方案的会话",
         )
     })
+}
+
+fn knowledge_state(state: &AgentState) -> super::super::knowledge::KnowledgeState {
+    let materials = state.learning.material_state();
+    super::super::knowledge::KnowledgeState::new(&state.database_path, &state.providers, &materials)
+}
+
+fn reference_id(reference: &str, prefix: &str) -> Result<i64> {
+    let value = reference
+        .strip_prefix(prefix)
+        .ok_or_else(|| BackendError::new("invalid_reference", format!("引用须以 {prefix} 开头").as_str()))?;
+    let id = value
+        .parse::<i64>()
+        .map_err(|_| BackendError::new("invalid_reference", "笔记或资料引用编号无效"))?;
+    if id <= 0 {
+        return Err(BackendError::new("invalid_reference", "引用编号必须为正数"));
+    }
+    Ok(id)
 }
 
 fn sources(state: &AgentState, session: &AgentSession) -> Result<Vec<Source>> {
@@ -883,6 +921,65 @@ pub fn execute<R: Runtime>(
             }
             "web.fetch" => super::super::web::fetch(string(&arguments, "url")?)
                 .map(|page| json!({"status":"done","page":page})),
+            "knowledge.search" => {
+                let knowledge = knowledge_state(state);
+                super::super::knowledge::search(&knowledge, string(&arguments, "query")?)
+                    .map(|hits| json!({"status": "done", "hits": hits}))
+            }
+            "knowledge.read" => {
+                let reference = string(&arguments, "reference")?;
+                if reference.starts_with("note:") {
+                    let id = reference_id(reference, "note:")?;
+                    let store = state.store()?;
+                    let notes = store.collection("notes")?.value;
+                    let note = notes
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|note| note.get("id").and_then(Value::as_i64) == Some(id))
+                        .cloned()
+                        .ok_or_else(|| BackendError::new("not_found", "笔记不存在"))?;
+                    Ok(
+                        json!({"status": "done", "source": {"kind": "note", "noteId": id, "note": note}}),
+                    )
+                } else if reference.starts_with("material:") {
+                    let id = reference_id(reference, "material:")?;
+                    let materials = state.learning.material_state();
+                    let detail = super::super::materials::detail(&materials, id)?;
+                    if detail
+                        .text
+                        .as_deref()
+                        .is_none_or(|text| text.trim().is_empty())
+                    {
+                        return Err(BackendError::new(
+                            "material_not_parsed",
+                            "资料尚未产生可用解析文本",
+                        ));
+                    }
+                    Ok(
+                        json!({"status": "done", "source": {"kind": "material", "materialId": id, "detail": detail}}),
+                    )
+                } else {
+                    Err(BackendError::new(
+                        "invalid_reference",
+                        "仅支持 note:<ID> 或 material:<ID> 引用",
+                    ))
+                }
+            }
+            "knowledge.locate" => {
+                let knowledge = knowledge_state(state);
+                super::super::knowledge::locate_material(
+                    &knowledge,
+                    number(&arguments, "materialId")?,
+                    string(&arguments, "quote")?,
+                )
+                .map(|citation| json!({"status": "done", "citation": citation}))
+            }
+            "growth.read" => {
+                let game = super::super::game::GameState::new(&state.learning);
+                let growth = super::super::game::overview(&game)?;
+                Ok(json!({"status": "done", "planId": session.plan_id, "growth": growth}))
+            }
             "memory.save" => {
                 let key = memory_key(string(&arguments, "key")?)?;
                 let value = memory_value(string(&arguments, "value")?)?;

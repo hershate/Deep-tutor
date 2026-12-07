@@ -409,6 +409,15 @@ kbd { padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; bac
 .bottom-search { display: none; }
 
 /* Planning */
+.co-growth-panel { padding: 20px; margin-bottom: 18px; }
+.co-growth-grid { display: grid; gap: 12px; }
+.co-growth-grid > div { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft); display: grid; gap: 6px; }
+.co-growth-grid span { color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+.co-growth-grid strong { overflow-wrap: anywhere; }
+.co-growth-grid small { color: var(--muted); }
+.co-growth-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+@media (min-width: 760px) { .co-growth-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 .goal-strip { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding: 22px; margin-bottom: 20px; border-radius: 15px; background: var(--ocean-950); color: white; }
 .goal-main { flex: 1 1 360px; display: flex; align-items: center; gap: 14px; }
 .goal-icon { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid oklch(0.6 0.05 235 / .5); border-radius: 12px; color: var(--foam-400); }

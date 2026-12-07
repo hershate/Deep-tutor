@@ -9,7 +9,7 @@ import { knowledgeBackend, type KnowledgeCitation, type KnowledgeHit, type Knowl
 
 // 150#4：引用范围由 Library 页持有并传入——本组件随「Wiki 问答」页签
 // 条件渲染，组件内 state 会随卸载丢失并静默重置为最老两份已解析资料
-export default function WikiPanel({ resources, notify, selected, onSelectedChange, aiEnabled = true }: { resources: Resource[]; notify: (message: string) => void; selected: number[]; onSelectedChange: (next: number[]) => void; aiEnabled?: boolean }) {
+export default function WikiPanel({ resources, notify, selected, onSelectedChange, aiEnabled = true, onAsk }: { resources: Resource[]; notify: (message: string) => void; selected: number[]; onSelectedChange: (next: number[]) => void; aiEnabled?: boolean; onAsk?: (question: string, materialIds: number[]) => void }) {
   const [question, setQuestion] = useState('')
   const [sessions, setSessions] = useState<KnowledgeSession[]>([])
   const [current, setCurrent] = useState<KnowledgeSession | null>(null)
@@ -95,6 +95,12 @@ export default function WikiPanel({ resources, notify, selected, onSelectedChang
   }
   const ask = async () => {
     if (!aiEnabled || busy || !question.trim() || !selected.length) return
+    if (onAsk) {
+      onAsk(question.trim(), selected)
+      setQuestion('')
+      notify('问题与所选资料范围已转入方舟老师问学对话')
+      return
+    }
     setBusy(true)
     try {
       choose(await knowledgeBackend.ask(question.trim(), selected))
@@ -171,7 +177,7 @@ export default function WikiPanel({ resources, notify, selected, onSelectedChang
       {current.status === 'done' && <><p style={{ whiteSpace: 'pre-wrap' }}>{current.answer}</p>{current.warning && <p className="setting-note">{current.warning}</p>}<div className="wiki-citations">{current.citations.map((citation, index) => <button key={`${citation.materialId}-${citation.charStart}`} onClick={() => void openCitation(citation)}><span>[{index + 1}]</span><div><strong>{citation.title}</strong><small>第 {citation.line} 行 · 字符 {citation.charStart}–{citation.charEnd}</small><p>{citation.quote}</p></div><ChevronRight size={15} /></button>)}</div><div className="wiki-answer-note"><Check size={15} />{current.citations.length ? `${current.citations.length} 条引用均已定位到实际解析文本` : '本次回答没有可定位引用，请核对资料是否足够。'}</div></>}
       <div className="row-actions"><span>实际范围：{current.sources.map(source => source.title).join('、')}</span><Button variant="ghost" size="sm" onClick={() => setRemoveTarget(current)} disabled={['running', 'cancelling'].includes(current.status)}><Trash2 size={14} />删除此条</Button></div>
     </article> : <EmptyState title="向你的真实知识库提问" description="选择已解析资料，再输入问题。回答、引用位置与历史都由原生后端保存。" />}</div>
-    <form className="wiki-composer" onSubmit={event => { event.preventDefault(); void ask() }}><textarea rows={3} disabled={!aiEnabled} value={question} onChange={event => setQuestion(clampToBytes(event.target.value, 8000))} placeholder="例如：根据所选资料，先验概率是什么？" aria-label="向知识库提问" /><div><span>{selected.length ? `基于 ${selected.length} 份实际资料作答` : '请至少选择一份资料'}</span><Button type="submit" disabled={!aiEnabled || busy || !question.trim() || !selected.length}><ArrowUp size={17} />提问</Button></div></form>
+    <form className="wiki-composer" onSubmit={event => { event.preventDefault(); void ask() }}><textarea rows={3} disabled={!aiEnabled} value={question} onChange={event => setQuestion(clampToBytes(event.target.value, 8000))} placeholder="选择资料后提问；新的问题会进入方舟老师问学对话" aria-label="向知识库提问" /><div><span>{selected.length ? `基于 ${selected.length} 份实际资料作答` : '请至少选择一份资料'}</span><Button type="submit" disabled={!aiEnabled || busy || !question.trim() || !selected.length}><ArrowUp size={17} />提问</Button></div></form>
   </main><aside className="wiki-history"><div><History size={17} /><strong>真实问答历史</strong></div>{sessions.map(item => <div key={item.id}><button onClick={() => choose(item)}><strong>{item.question}</strong><span>{item.citations.length} 条引用 · 第 {item.attempt} 次尝试 · {statusName(item.status)}</span></button><button aria-label={`删除问答 ${item.question}`} onClick={() => setRemoveTarget(item)} disabled={['running', 'cancelling'].includes(item.status)}><Trash2 size={13} /></button></div>)}{historyError && !sessions.length && <div className="form-error" role="alert"><span>问答历史读取失败：{historyError}</span><Button variant="ghost" size="sm" onClick={() => { void refresh() }}>重新读取</Button></div>}{/* 117 轮 C6：已有历史时读取失败也给精简提示（对齐 Integrations staleBanner），不再静默停留旧数据 */}{historyError && sessions.length > 0 && <p className="form-error" role="status">问答历史刷新失败，当前显示的是上次读取的结果；<button className="text-action" onClick={() => { void refresh() }}>重新读取</button></p>}{!sessions.length && !historyError && <p className="form-help">尚无问答历史；提问后会保存在本地。</p>}{sessions.length > 0 && <Button variant="ghost" size="sm" onClick={() => setClearOpen(true)}><Trash2 size={15} />清空历史</Button>}<ConfirmDialog open={clearOpen} onClose={() => setClearOpen(false)} onConfirm={() => { setClearOpen(false); void clear() }} title="清空问答历史？" description="将删除全部 Wiki 问答会话与引用记录；此操作不可恢复。" confirmLabel="确认清空" /><ConfirmDialog open={removeTarget !== null} onClose={() => setRemoveTarget(null)} onConfirm={() => { const target = removeTarget; setRemoveTarget(null); if (target) void remove(target.id) }} title="删除这条问答？" description={`「${removeTarget?.question ?? ''}」的回答与引用定位记录将一并删除；此操作不可恢复。`} confirmLabel="确认删除" busy={busy} /></aside>
 
     <Modal open={reading !== null} onClose={() => setReading(null)} title={reading?.detail.title ?? '资料原文'} wide>{reading && <div><p className="form-help">{reading.citation ? `第 ${reading.citation.line} 行 · 字符 ${reading.citation.charStart}–${reading.citation.charEnd}` : '实际解析文本'} · SHA-256 {reading.detail.sha256}</p><pre className="citation-source-text">{reading.citation ? reading.detail.text?.split(reading.citation.quote).map((part, index, parts) => <span key={index}>{part}{index < parts.length - 1 && <mark>{reading.citation!.quote}</mark>}</span>) : reading.detail.text ?? '尚未产生解析文本。'}</pre></div>}</Modal>
