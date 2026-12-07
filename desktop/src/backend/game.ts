@@ -10,7 +10,7 @@ export interface GamePet {
   mood: number
   career: string | null
   weakenedSince: string | null
-  /** 当前捏脸参数（养成所标当前选中态，G-17） */
+  /** 当前捏脸参数（方舟培育舱标当前选中态，G-17） */
   appearance: Record<string, string> | null
 }
 
