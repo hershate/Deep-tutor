@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { backend, backendErrorMessage, onBackendEvent, isCancelRace } from './client'
 import type { AgentRun, AgentSession, LearningPlan } from './client'
+import { tutorSessionTitles } from '../navigation'
 
 type Options = { planId?: string; sessionTitle?: string; enabled?: boolean; strictTitle?: boolean }
 type Stream = { requestId: string; text: string; reasoning: string }
@@ -116,7 +117,9 @@ export function useAgent({ planId, sessionTitle = '新学习会话', enabled = t
       setPlans(adopted)
       const next = activeIdRef.current && available.some(item => item.id === activeIdRef.current)
         ? activeIdRef.current
-        : available.find(item => item.title === sessionTitle)?.id ?? (strictTitle ? null : available[0]?.id ?? null)
+        : available.find(item => sessionTitle === '方舟老师' || sessionTitle === '知舟导师'
+          ? tutorSessionTitles.some(title => title === item.title)
+          : item.title === sessionTitle)?.id ?? (strictTitle ? null : available[0]?.id ?? null)
       activeIdRef.current = next
       setActiveId(next)
       setError('')

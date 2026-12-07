@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { Bell, Blocks, BookOpen, Brain, CalendarDays, Check, Heart, ChevronRight, CircleAlert, Cloud, Command, FileText, FolderKanban, Home, Layers3, LibraryBig, ListChecks, LoaderCircle, Map, Menu, Moon, MoreHorizontal, Pause, Play, Plus, Search, Settings as SettingsIcon, Sparkles, Sun, Target, TimerReset, TrendingUp, Trophy, Users, X, Zap } from './components/icons'
+import { Bell, BookOpen, Brain, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, Command, FileText, FolderKanban, Home, ListChecks, LoaderCircle, Map, Menu, Moon, MoreHorizontal, Pause, Play, Plus, Search, Settings as SettingsIcon, Sparkles, Sun, Target, TimerReset, TrendingUp, Users, X, Zap } from './components/icons'
 import type { LucideIcon } from './components/icons'
 import Dashboard from './pages/Dashboard'
 import Plan from './pages/Plan'
@@ -36,6 +36,8 @@ import { applyAccountTheme, cacheTheme } from './theme'
 import { reportsBackend } from './backend/reports'
 import type { FocusSession } from './backend/reports'
 import type { PracticeTarget } from './backend/practice'
+import { isNavigationPage, primaryForPage, primaryNavigation } from './navigation'
+import type { PrimaryNavigationId } from './navigation'
 
 const StudyRoom = lazy(() => import('./pages/StudyRoom'))
 const Library = lazy(() => import('./pages/Library'))
@@ -47,20 +49,31 @@ const Nursery = lazy(() => import('./pages/Nursery'))
 const Dungeon = lazy(() => import('./pages/Dungeon'))
 const GachaShop = lazy(() => import('./pages/GachaShop'))
 
-const navGroups: { label: string; items: { id: PageId; label: string; icon: LucideIcon }[] }[] = [
-  { label: '学习', items: [{ id: 'today', label: '今日', icon: Home }, { id: 'generator', label: 'AI 方案生成', icon: Sparkles }, { id: 'plan', label: '学习计划', icon: CalendarDays }, { id: 'study', label: '学习空间', icon: BookOpen }, { id: 'map', label: '知识地图', icon: Map }, { id: 'agent', label: 'Agent 助手', icon: Brain }] },
-  { label: '巩固', items: [{ id: 'practice', label: '练习与测评', icon: ListChecks }, { id: 'review', label: '记忆复习', icon: Layers3 }, { id: 'dungeon', label: '秘境闯关', icon: Trophy }, { id: 'gacha', label: '祈愿与商店', icon: Sparkles }, { id: 'nursery', label: '养成所', icon: Heart }, { id: 'library', label: '笔记与 Wiki', icon: LibraryBig }] },
-  { label: '成长', items: [{ id: 'projects', label: '项目作品', icon: FolderKanban }, { id: 'reports', label: '学习报告', icon: TrendingUp }, { id: 'community', label: '学习社区', icon: Users }, { id: 'providers', label: '模型接入中心', icon: Cloud }, { id: 'integrations', label: '插件与事件', icon: Blocks }] },
-]
-const allNav = navGroups.flatMap(group => group.items)
+const primaryIcons: Record<PrimaryNavigationId, LucideIcon> = {
+  mentor: Brain,
+  today: Home,
+  learning: BookOpen,
+  growth: TrendingUp,
+  forum: Users,
+}
+
+function isAppPage(value: string): value is PageId {
+  return isNavigationPage(value) || value === 'settings' || value === 'shared'
+}
+
+function expandedParentFor(page: PageId): PrimaryNavigationId | null {
+  const parent = primaryForPage(page)
+  return parent === 'mentor' || parent === 'learning' || parent === 'growth' ? parent : null
+}
 
 function BrandMark() {
   return <svg viewBox="0 0 36 36" aria-hidden="true" className="brand-mark"><path d="M7 9.5 18 5l11 4.5v15L18 30 7 24.5Z" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="m7 9.5 11 5 11-5M18 14.5V30M11.5 18.5l6.5 3 6.5-3" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="m23 7 2-3 2 3" fill="none" stroke="currentColor" strokeWidth="1.8"/></svg>
 }
 
 export default function App() {
-  const initialPage = allNav.some(item => item.id === window.location.hash.slice(1)) || ['settings', 'shared'].includes(window.location.hash.slice(1)) ? window.location.hash.slice(1) as PageId : 'today'
+  const initialPage = isAppPage(window.location.hash.slice(1)) ? window.location.hash.slice(1) as PageId : 'today'
   const [page, setPage] = useState<PageId>(initialPage)
+  const [expandedNav, setExpandedNav] = useState<PrimaryNavigationId | null>(() => expandedParentFor(initialPage))
   // P-040：拖放导入监听跨页常驻（原先依赖数组含 page，切页即卸载监听并
   // 冻结进度胶囊），shared 页的跳过改在 drop 回调里按当前页判定
   const pageRef = useRef<PageId>(page)
@@ -90,7 +103,7 @@ export default function App() {
   const [planTarget, setPlanTarget] = useState<string | null>(null)
   // 120#5：全局搜索节点结果的地图定位目标（nonce 支持同一节点重复点击）
   const [mapNodeTarget, setMapNodeTarget] = useState<{ planId: string; nodeId: string; nonce: number } | null>(null)
-  // 150#7：方案生成页的输入草稿槽——「前往模型接入中心」会离页，
+  // 150#7：方案生成页的输入草稿槽——「前往方舟智核」会离页，
   // 组件本地 state 随之丢失（目标/基础/日期/里程碑与资料勾选全清）。
   // 用 ref 承载：逐字输入不触发 App 重渲染，离页再回来时按草稿恢复
   const generatorDraftRef = useRef<GeneratorDraft | null>(null)
@@ -166,7 +179,10 @@ export default function App() {
   useEffect(() => {
     const sync = () => {
       const target = window.location.hash.slice(1)
-      if (allNav.some(item => item.id === target) || ['settings', 'shared'].includes(target)) setPage(current => (current === target ? current : target as PageId))
+      if (isAppPage(target)) {
+        setPage(current => (current === target ? current : target as PageId))
+        setExpandedNav(expandedParentFor(target as PageId))
+      }
     }
     window.addEventListener('hashchange', sync)
     window.addEventListener('popstate', sync)
@@ -247,7 +263,7 @@ export default function App() {
   const [homeSummaryError, setHomeSummaryError] = useState('')
   const [summaryReload, setSummaryReload] = useState(0)
   // G-10（S2）：右下角奖励条——来源相同且间隔 1 秒内的入账合并累加；
-  // 点击跳养成所。game.reward_missed（D-12 降级）给一条非阻断提示
+  // 点击跳方舟培育舱。game.reward_missed（D-12 降级）给一条非阻断提示
   const [rewardToasts, setRewardToasts] = useState<
     { id: number; kind: string; amount: number; sourceType: string; updatedAt: number }[]
   >([])
@@ -501,11 +517,29 @@ export default function App() {
     setModal(next)
   }
   const navigate = (target: PageId) => {
-    setPage(target); window.location.hash = target; setMobileNav(false); setTutorOpen(false)
+    setPage(target); setExpandedNav(expandedParentFor(target)); window.location.hash = target; setMobileNav(false); setTutorOpen(false)
     // 24#7：系统级 prefers-reduced-motion 同样禁用平滑滚动——显式 behavior
     // 会覆盖 CSS 的 scroll-behavior，只看应用内偏好会让系统设置失效
     const systemReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     window.scrollTo({ top: 0, behavior: preferences.reducedMotion || systemReduced ? 'auto' : 'smooth' })
+  }
+  const activatePrimary = (id: PrimaryNavigationId) => {
+    const section = primaryNavigation.find(item => item.id === id)
+    if (!section) return
+    if (section.page) {
+      navigate(section.page)
+      return
+    }
+    setExpandedNav(current => current === id ? null : id)
+  }
+  const openMobilePrimary = (id: PrimaryNavigationId) => {
+    const section = primaryNavigation.find(item => item.id === id)
+    if (section?.page) {
+      activatePrimary(id)
+      return
+    }
+    setMobileNav(true)
+    setExpandedNav(id)
   }
   const addQuick = async () => {
     // 43#1：busy 防抖——清空发生在 await 之后，双击/回车连击会经 inflight
@@ -577,10 +611,12 @@ export default function App() {
       case 'dungeon': return <Dungeon notify={notify} />
       case 'gacha': return <GachaShop notify={notify} />
       case 'nursery': return <Nursery notify={notify} />
-      case 'library': return <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} notify={notify} />
+      case 'library':
+      case 'wiki': return <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} notify={notify} initialTab={page === 'wiki' ? 'Wiki 问答' : '笔记'} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
       case 'reports': return <Reports notify={notify} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />
       case 'community': return <Community notify={notify} />
+      case 'forum': return <Community notify={notify} />
       case 'integrations': return <Integrations notify={notify} />
       case 'providers': return <ProviderHub notify={notify} />
       case 'settings': return <Settings preferences={preferences} setPreferences={setPreferences} onImport={importAll} counts={{ tasks: tasks.length, notes: notes.length, resources: resources.length, projects: projects.length }} onReset={resetAll} notify={notify} />
@@ -609,29 +645,55 @@ export default function App() {
     {mobileNav && <button className="nav-backdrop" aria-label="关闭导航" onClick={() => setMobileNav(false)} />}
     <aside id="app-sidebar" className={`sidebar ${mobileNav ? 'is-open' : ''}`}>
       <div className="brand"><BrandMark /><div><strong>知舟</strong><span>个人学习操作系统</span></div><IconButton label="关闭导航" className="mobile-close" onClick={() => setMobileNav(false)}><X size={19} /></IconButton></div>
-      {/* 43#12：ChevronDown 形似可展开的下拉，实际整钮跳转学习计划——改右箭头对齐导航语义 */}
+      {/* 43#12：ChevronDown 形似可展开的下拉，实际整钮跳转共育航线——改右箭头对齐导航语义 */}
       <button className="goal-switch" onClick={() => navigate('plan')}><span><Target size={17} /></span><div><small>当前目标</small><strong>{homeSummary?.goal || '尚未设置学习目标'}</strong></div><ChevronRight size={15} /></button>
-      <nav className="main-nav" aria-label="主导航">{navGroups.map(group => <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.items.map(item => <button key={item.id} className={page === item.id ? 'active' : ''} aria-current={page === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><item.icon size={18} /><span>{item.label}</span>{item.id === 'review' && reviewUnread > 0 && <i>{reviewUnread}</i>}</button>)}</div>)}</nav>
+      <nav className="main-nav" aria-label="主导航">{primaryNavigation.map(section => {
+        const Icon = primaryIcons[section.id]
+        const active = primaryForPage(page) === section.id
+        const expandable = section.groups.length > 0
+        const expanded = expandedNav === section.id
+        return <section className={`nav-primary ${active ? 'is-active' : ''}`} key={section.id}>
+          <button
+            className={`nav-primary-button ${active ? 'active' : ''}`}
+            aria-current={section.page && page === section.page ? 'page' : undefined}
+            aria-expanded={expandable ? expanded : undefined}
+            aria-controls={expandable ? `nav-children-${section.id}` : undefined}
+            onClick={() => activatePrimary(section.id)}
+          >
+            <Icon size={19} /><span>{section.label}</span>
+            {section.id === 'learning' && reviewUnread > 0 && <i>{reviewUnread}</i>}
+            {expandable && <ChevronDown size={15} className={expanded ? 'nav-chevron is-open' : 'nav-chevron'} />}
+          </button>
+          {expanded && <div className="nav-children" id={`nav-children-${section.id}`}>
+            {section.groups.map(group => <div className="nav-group" key={group.label}>
+              <span className="nav-label">{group.label}</span>
+              {group.items.map(item => <button key={item.page} className={`nav-detail-button ${page === item.page ? 'active' : ''}`} aria-current={page === item.page ? 'page' : undefined} onClick={() => navigate(item.page)}>
+                <ChevronRight size={14} /><span>{item.label}</span>{item.page === 'review' && reviewUnread > 0 && <i>{reviewUnread}</i>}
+              </button>)}
+            </div>)}
+          </div>}
+        </section>
+      })}</nav>
       <div className="sidebar-bottom"><button className={page === 'settings' ? 'active' : ''} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => navigate('settings')}><SettingsIcon size={18} /><span>设置与偏好</span></button><button onClick={() => openAppModal('tasks')}><Zap size={18} /><span>Agent 任务中心</span></button><div className="sidebar-profile"><span>{(homeSummary?.name || '本').slice(0, 1)}</span><div><strong>{homeSummary?.name || '本地学习者'}</strong><small>连续学习 {homeSummary?.streak ?? 0} 天</small></div><button aria-label="个人设置" onClick={() => navigate('settings')}><MoreHorizontal size={18} /></button></div></div>
     </aside>
 
     <div className="app-main">
-      <header className="topbar"><div className="topbar-left"><IconButton label="打开导航" className="mobile-menu" onClick={() => setMobileNav(true)}><Menu size={20} /></IconButton><button className="global-search" onClick={() => openAppModal('search')}><Search size={17} /><span>搜索课程、笔记或知识节点…</span><kbd>Ctrl + K</kbd></button></div><div className="topbar-actions"><button className="quick-add" onClick={() => openAppModal('quick')}><Plus size={18} /><span>快速记录</span></button><IconButton label={preferences.theme === 'light' ? '切换深色模式' : '切换明亮模式'} onClick={() => setPreferences(current => ({ ...current, theme: current.theme === 'light' ? 'dark' : 'light' }))}  /* 35#5：updater 形态——渲染闭包整对象会被排队写入整体覆盖（32#13 同型） */>{preferences.theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</IconButton><IconButton label="通知" className="notification-button" onClick={() => openAppModal('notifications')}><Bell size={18} />{notifications && notifications.unreadCount > 0 && <i>{notifications.unreadCount}</i>}</IconButton><Button variant="secondary" size="sm" className="ask-agent" onClick={() => setTutorOpen(true)} title={modelTasks > 0 ? `${modelTasks} 个模型请求进行中（Agent 每步模型调用同时计数），点击打开知舟导师；运行中的任务可在 Agent 任务中心查看或取消` : undefined}>{modelTasks > 0 && <span className="live-dot" aria-hidden="true" />}<Sparkles size={16} />问知舟</Button></div></header>
+      <header className="topbar"><div className="topbar-left"><IconButton label="打开导航" className="mobile-menu" onClick={() => setMobileNav(true)}><Menu size={20} /></IconButton><button className="global-search" onClick={() => openAppModal('search')}><Search size={17} /><span>搜索课程、笔记或知识节点…</span><kbd>Ctrl + K</kbd></button></div><div className="topbar-actions"><button className="quick-add" onClick={() => openAppModal('quick')}><Plus size={18} /><span>快速记录</span></button><IconButton label={preferences.theme === 'light' ? '切换深色模式' : '切换明亮模式'} onClick={() => setPreferences(current => ({ ...current, theme: current.theme === 'light' ? 'dark' : 'light' }))}  /* 35#5：updater 形态——渲染闭包整对象会被排队写入整体覆盖（32#13 同型） */>{preferences.theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</IconButton><IconButton label="通知" className="notification-button" onClick={() => openAppModal('notifications')}><Bell size={18} />{notifications && notifications.unreadCount > 0 && <i>{notifications.unreadCount}</i>}</IconButton><Button variant="secondary" size="sm" className="ask-agent" onClick={() => setTutorOpen(true)} title={modelTasks > 0 ? `${modelTasks} 个模型请求进行中（Agent 每步模型调用同时计数），点击打开方舟老师；运行中的任务可在 Agent 任务中心查看或取消` : undefined}>{modelTasks > 0 && <span className="live-dot" aria-hidden="true" />}<Sparkles size={16} />问知舟</Button></div></header>
       {/* P-001：数据目录缺失提示的全局横幅——启动错误页与设置页之外的
           正常运行路径也要能看到，否则用户只见到一个空工作区 */}
       <DataDirectoryNotice onOpenSettings={() => navigate('settings')} />
       <main id="main-content" className="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" role="status"><LoaderMark />正在加载学习工作区…</div>}><PageErrorBoundary key={page}>{renderPage()}</PageErrorBoundary></Suspense></main>
-      {rewardToasts.length > 0 && <div className="reward-stack" aria-live="polite">{rewardToasts.map(item => <button key={item.id} className={`reward-toast reward-${item.kind}`} onClick={() => navigate('nursery')}><strong>{item.kind === 'essence' ? '源能' : item.kind === 'vitality' ? '能量' : item.kind} +{item.amount}</strong><small>点击前往养成所</small></button>)}</div>}
+      {rewardToasts.length > 0 && <div className="reward-stack" aria-live="polite">{rewardToasts.map(item => <button key={item.id} className={`reward-toast reward-${item.kind}`} onClick={() => navigate('nursery')}><strong>{item.kind === 'essence' ? '源能' : item.kind === 'vitality' ? '能量' : item.kind} +{item.amount}</strong><small>点击前往方舟培育舱</small></button>)}</div>}
       {rewardMissed && <div className="reward-missed" role="status">有奖励未能入账，已记录；学习记录不受影响。<button onClick={() => setRewardMissed(false)}>知道了</button></div>}
     </div>
 
-    <nav className="mobile-bottom-nav" aria-label="移动端快捷导航">{[{ id: 'today' as PageId, label: '今日', icon: Home }, { id: 'study' as PageId, label: '学习', icon: BookOpen }, { id: 'review' as PageId, label: '复习', icon: Layers3 }, { id: 'library' as PageId, label: '笔记', icon: LibraryBig }].map(item => <button key={item.id} className={page === item.id ? 'active' : ''} aria-current={page === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><item.icon size={20} /><span>{item.label}</span></button>)}{/* 146#7：<640 顶栏搜索框隐藏，底栏补搜索入口保证触屏可达（≥640 顶栏已有则隐藏，见样式表） */}<button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar">{/* 128#6：展开状态广播（读屏感知「全部」打开的是侧栏菜单） */}<Menu size={20} /><span>全部</span></button></nav>
+    <nav className="mobile-bottom-nav" aria-label="移动端快捷导航">{[{ id: 'mentor' as PrimaryNavigationId, label: '老师', icon: Brain }, { id: 'today' as PrimaryNavigationId, label: '今日', icon: Home }, { id: 'learning' as PrimaryNavigationId, label: '学习', icon: BookOpen }, { id: 'growth' as PrimaryNavigationId, label: '成长', icon: TrendingUp }].map(item => <button key={item.id} className={primaryForPage(page) === item.id ? 'active' : ''} aria-current={item.id === 'today' && page === 'today' ? 'page' : undefined} onClick={() => openMobilePrimary(item.id)}><item.icon size={20} /><span>{item.label}</span></button>)}{/* 146#7：<640 顶栏搜索框隐藏，底栏补搜索入口保证触屏可达（≥640 顶栏已有则隐藏，见样式表） */}<button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar">{/* 128#6：展开状态广播（读屏感知「全部」打开的是侧栏菜单） */}<Menu size={20} /><span>全部</span></button></nav>
 
-    {tutorOpen && <div className="drawer-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setTutorOpen(false) }}><aside className="global-tutor" role="dialog" aria-modal="true" aria-label="知舟全局导师" tabIndex={-1} ref={tutorRef}><TutorPanel onClose={() => setTutorOpen(false)} planId={tutorContext?.planId} contextLabel={tutorContext?.label} hintsOnly={preferences.hintsOnly} /></aside></div>}
+    {tutorOpen && <div className="drawer-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setTutorOpen(false) }}><aside className="global-tutor" role="dialog" aria-modal="true" aria-label="方舟老师" tabIndex={-1} ref={tutorRef}><TutorPanel onClose={() => setTutorOpen(false)} planId={tutorContext?.planId} contextLabel={tutorContext?.label} hintsOnly={preferences.hintsOnly} /></aside></div>}
 
     <SearchLayer open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} />
     <Modal open={modal === 'quick'} onClose={() => setModal(null)} title="快速记录">
-      <div className="form-stack"><div className="segmented">{['任务', '笔记'].map(item => <button className={quickType === item ? 'active' : ''} aria-pressed={quickType === item} key={item} onClick={() => setQuickType(item)}>{item}</button>)}</div><label>{quickType === '任务' ? '要做什么？' : '想记下什么？'}<input autoFocus value={quickTitle} onChange={e => setQuickTitle(clampToBytes(e.target.value, 500))} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void addQuick() }} placeholder={quickType === '任务' ? '例如：复习递归错题' : '例如：先验概率决定判断的起点'} /></label><p className="form-help">{quickType === '任务' ? '将加入今日任务，之后可在学习计划中调整。' : '将保存到笔记资料库，标签为「复盘」。'}</p><Button onClick={() => void addQuick()} disabled={quickBusy || !quickTitle.trim()}>{quickBusy ? '正在保存…' : `保存${quickType}`}</Button></div>
+      <div className="form-stack"><div className="segmented">{['任务', '笔记'].map(item => <button className={quickType === item ? 'active' : ''} aria-pressed={quickType === item} key={item} onClick={() => setQuickType(item)}>{item}</button>)}</div><label>{quickType === '任务' ? '要做什么？' : '想记下什么？'}<input autoFocus value={quickTitle} onChange={e => setQuickTitle(clampToBytes(e.target.value, 500))} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void addQuick() }} placeholder={quickType === '任务' ? '例如：复习递归错题' : '例如：先验概率决定判断的起点'} /></label><p className="form-help">{quickType === '任务' ? '将加入今日任务，之后可在共育航线中调整。' : '将保存到共学笔记，标签为「复盘」。'}</p><Button onClick={() => void addQuick()} disabled={quickBusy || !quickTitle.trim()}>{quickBusy ? '正在保存…' : `保存${quickType}`}</Button></div>
     </Modal>
     <Modal open={modal === 'notifications'} onClose={() => setModal(null)} title="通知与提醒">
       {notificationsError && <div className="form-error" role="alert"><span>{notificationsError}</span><Button variant="ghost" size="sm" onClick={() => { setNotificationsError(''); void loadNotifications() }}>重新读取</Button></div>}

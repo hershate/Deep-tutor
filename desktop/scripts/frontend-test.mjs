@@ -28,6 +28,7 @@ import { EMPTY_RATE_VALUES, editRateDraft, hasSavedRate, rateDisplayValues, rate
 import { deliversTo, pluginSetShrunk, subscriptionTargetsInternalNamespace } from '../src/pluginEventScope.ts'
 import { guardAppSnapshot, SNAPSHOT_INCOMPATIBLE_MESSAGE } from '../src/backend/appSnapshot.ts'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES, TRANSIENT_RETRY_DELAY_MS } from '../src/backend/transientRetry.ts'
+import { isNavigationPage, primaryForPage, primaryNavigation, tutorSessionTitles } from '../src/navigation.ts'
 
 /** 读取前端源文件（用于「行为只能靠源码断言」的场景） */
 function readSource(relative) {
@@ -1194,4 +1195,25 @@ test('S0-①：game 客户端导出的每个封装都被页面或组件引用', 
       `game.ts 的 ${name} 没有任何页面或组件引用（D-01 类「命令在、入口无」）`,
     )
   }
+})
+
+test('1.2.0：一级导航顺序、功能归属与旧入口兼容使用同一映射', () => {
+  assert.deepEqual(
+    primaryNavigation.map(section => section.label),
+    ['方舟老师', '今日', '学习', '成长', '知海论坛'],
+  )
+  assert.equal(primaryForPage('agent'), 'mentor')
+  assert.equal(primaryForPage('library'), 'mentor')
+  assert.equal(primaryForPage('wiki'), 'mentor')
+  assert.equal(primaryForPage('providers'), 'mentor')
+  assert.equal(primaryForPage('integrations'), 'mentor')
+  assert.equal(primaryForPage('generator'), 'growth')
+  assert.equal(primaryForPage('community'), 'growth')
+  assert.equal(primaryForPage('settings'), null)
+  assert.ok(isNavigationPage('forum'))
+  assert.ok(isNavigationPage('wiki'))
+  assert.ok(!isNavigationPage('settings'))
+  const items = primaryNavigation.flatMap(section => section.groups.flatMap(group => group.items))
+  assert.equal(new Set(items.map(item => item.page)).size, items.length, '主导航不得重复挂载同一页面')
+  assert.deepEqual(tutorSessionTitles, ['方舟老师', '知舟导师'])
 })

@@ -24,10 +24,10 @@ function approvalPayload(approval: AgentApproval) {
 // 146#10：删除 compact prop 与 is-compact 类名——无 CSS 规则、无脚本消费，
 // prop 的唯一效果是挂一个无任何视觉/行为影响的死类，误导维护者
 export default function TutorPanel({ onClose, planId, contextLabel, hintsOnly = false }: { onClose?: () => void; planId?: string; contextLabel?: string; hintsOnly?: boolean }) {
-  // 26#1：strictTitle——导师抽屉只认标题为「知舟导师」的会话。原先回退链
+  // 26#1：strictTitle——导师抽屉只认标题为「方舟老师」的会话。原先回退链
   // 是「标题匹配 → 列表首项」，工作台会话（标题为消息摘要）被当作导师
   // 会话复用，辅导内容带前缀写进无关的工作台会话并共扣预算
-  const { plans, activeSession, activeRun, loading, error, actionError, busy, stream, createSession, send, cancel, resume, resolveApproval } = useAgent({ planId, sessionTitle: '知舟导师', strictTitle: true })
+  const { plans, activeSession, activeRun, loading, error, actionError, busy, stream, createSession, send, cancel, resume, resolveApproval } = useAgent({ planId, sessionTitle: '方舟老师', strictTitle: true })
   const [input, setInput] = useState('')
   const [mode, setMode] = useState('讲解')
   const endRef = useRef<HTMLDivElement>(null)
@@ -63,10 +63,10 @@ export default function TutorPanel({ onClose, planId, contextLabel, hintsOnly = 
     const instruction = prefix + clean
     if (await send(instruction)) setInput('')
   }
-  const newSession = async () => { await createSession('知舟导师', planId ?? null) }
+  const newSession = async () => { await createSession('方舟老师', planId ?? null) }
 
   return <div className="tutor-panel">
-    <div className="tutor-head"><div><span className="agent-mark"><Sparkles size={18} /></span><div><strong>知舟导师</strong><span><i />{error || actionError ? '后端操作失败' : '本地后端会话'}</span></div></div>{onClose && <IconButton label="关闭导师" onClick={onClose}><X size={18} /></IconButton>}</div>
+    <div className="tutor-head"><div><span className="agent-mark"><Sparkles size={18} /></span><div><strong>方舟老师</strong><span><i />{error || actionError ? '后端操作失败' : '本地后端会话'}</span></div></div>{onClose && <IconButton label="关闭导师" onClick={onClose}><X size={18} /></IconButton>}</div>
     <div className="tutor-context"><BookOpen size={14} /><span>{context}</span><button disabled={running || busy === 'create'} onClick={() => void newSession()}><RotateCcw size={13} />新会话</button></div>
     <div className="tutor-modes">{modes.map(item => <button key={item} className={mode === item ? 'active' : ''} aria-pressed={mode === item} disabled={running} onClick={() => setMode(item)}>{item}</button>)}</div>
     {error && <div className="form-error" role="alert">{error}</div>}
@@ -91,7 +91,7 @@ export default function TutorPanel({ onClose, planId, contextLabel, hintsOnly = 
     {/* 148#1：无已采用方案时建议按钮禁用并提示——原先一键即撞 workspace_unavailable */}
     {!messages.some(message => message.role === 'user') && !running && <div className="tutor-suggestions">{workspaceBound ? <><button onClick={() => void submit(`请解释「${context}」的核心概念`)}>解释当前内容</button><button onClick={() => void submit('只给我一个理解当前内容的提示')}>只给一点提示</button><button onClick={() => void submit('依据当前学习内容出一道练习，并等待我回答')}>检查我的理解</button></> : <><button onClick={() => void submit('请用适合零基础的方式解释什么是主动回忆')}>解释学习概念</button><button onClick={() => void submit('我不知道如何开始学习，请给我一个今天能完成的小步骤')}>找到第一步</button><button onClick={() => void submit('出一道基础练习并等待我回答，不要先给答案')}>检查我的理解</button></>}</div>}
     {running && <div className="agent-running"><LoaderCircle size={15} className="spin" /><span>第 {activeRun.steps} / 25 步</span><button disabled={activeRun.status === 'cancelling' || busy === 'cancel'} onClick={() => void cancel(activeRun.id)}><Square size={13} />取消</button></div>}
-    <form className="tutor-composer" onSubmit={event => { event.preventDefault(); void submit() }}><textarea value={input} onChange={event => setInput(clampToBytes(event.target.value, inputBudget))} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() } }} placeholder={mode === '反馈' ? '贴入你的答案，我会给出反馈…' : '提问，或描述你卡住的地方…'} aria-label="向知舟导师提问" rows={2} /><div className="composer-bottom"><span><MessageCircleQuestion size={14} />{mode}模式 · 原生后端实时输出</span><button type="submit" aria-label="发送问题" disabled={!input.trim() || running || busy === 'send' || busy === 'create'}><ArrowUp size={18} /></button></div></form>
+    <form className="tutor-composer" onSubmit={event => { event.preventDefault(); void submit() }}><textarea value={input} onChange={event => setInput(clampToBytes(event.target.value, inputBudget))} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() } }} placeholder={mode === '反馈' ? '贴入你的答案，我会给出反馈…' : '提问，或描述你卡住的地方…'} aria-label="向方舟老师提问" rows={2} /><div className="composer-bottom"><span><MessageCircleQuestion size={14} />{mode}模式 · 原生后端实时输出</span><button type="submit" aria-label="发送问题" disabled={!input.trim() || running || busy === 'send' || busy === 'create'}><ArrowUp size={18} /></button></div></form>
     <div className="tutor-foot"><Lightbulb size={13} />导师会优先引导思考；工具调用与引用可在 Agent 工作台核查。</div>
   </div>
 }

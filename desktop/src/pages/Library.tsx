@@ -59,8 +59,8 @@ function formatUpdated(value: string) {
   return new Date(time).toLocaleDateString()
 }
 
-export default function Library({ notes, setNotes, resources, onImportNotes, notify }: { notes: Note[]; setNotes: (notes: Note[] | ((current: Note[]) => Note[])) => Promise<WriteReceipt>; resources: Resource[]; onImportNotes: (path: string) => Promise<number>; notify: (message: string) => void }) {
-  const [tab, setTab] = useState('笔记')
+export default function Library({ notes, setNotes, resources, onImportNotes, notify, initialTab = '笔记' }: { notes: Note[]; setNotes: (notes: Note[] | ((current: Note[]) => Note[])) => Promise<WriteReceipt>; resources: Resource[]; onImportNotes: (path: string) => Promise<number>; notify: (message: string) => void; initialTab?: string }) {
+  const [tab, setTab] = useState(initialTab)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部')
   // 150#4：Wiki 引用范围由本页持有——WikiPanel 随「Wiki 问答」页签条件
