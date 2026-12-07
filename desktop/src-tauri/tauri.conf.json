@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DeepTutor",
+  "productName": "知舟",
   "version": "1.1.22",
   "identifier": "com.deeptutor.workspace",
   "build": {
@@ -16,7 +16,7 @@
     },
     "windows": [
       {
-        "title": "知舟 Deep Tutor · 个人学习操作系统",
+        "title": "知舟 · 个人学习操作系统",
         "visible": true,
         "width": 1440,
         "height": 900,
@@ -44,7 +44,8 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "startMenuFolder": "DeepTutor"
+        "languages": ["SimpChinese"],
+        "startMenuFolder": "知舟"
       }
     }
   }

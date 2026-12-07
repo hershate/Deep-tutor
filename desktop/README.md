@@ -1,4 +1,4 @@
-# 知舟 Deep Tutor · Tauri 2 桌面应用
+# 知舟 · Tauri 2 桌面应用
 
 本目录是唯一用户界面和应用后端。界面来自 `REF/frontend/app`，由 React 18、TypeScript、Vite 与 Tauri 2（Rust）组成，不包含 Electron、独立网页服务或旧桌面宿主。
 
@@ -44,7 +44,7 @@ cd src-tauri
 cargo test --release --locked -- --test-threads=1
 ```
 
-安装包统一输出到仓库根目录的 `dist/`，例如 `dist/DeepTutor_<版本号>_x64-setup.exe`；复制后校验 SHA-256。第三方许可收集挂在 `beforeBuildCommand`（`npm run build:bundle`），任何构建路径打出的安装包都随包分发许可全文。安装后从开始菜单的 `DeepTutor` 目录运行，不需要脚本、虚拟环境或服务。安装器在目标机缺少 WebView2 运行时时会在线下载引导程序（绝大多数 Windows 10/11 已预装；全新离线机器需先联网或预装 Evergreen WebView2）。默认数据目录自动创建，可在设置中修改；保存后重试或下次启动使用新目录，不自动迁移旧数据。初始化失败在主窗口内提供重试与目录管理入口。
+安装包统一输出到仓库根目录的 `dist/`，例如 `dist/知舟_<版本号>_x64-setup.exe`；复制后校验 SHA-256。第三方许可收集挂在 `beforeBuildCommand`（`npm run build:bundle`），任何构建路径打出的安装包都随包分发许可全文。安装后从开始菜单的 `知舟` 目录运行，安装器使用简体中文，不需要脚本、虚拟环境或服务。安装器在目标机缺少 WebView2 运行时时会在线下载引导程序（绝大多数 Windows 10/11 已预装；全新离线机器需先联网或预装 Evergreen WebView2）。默认数据目录自动创建，可在设置中修改；保存后重试或下次启动使用新目录，不自动迁移旧数据。初始化失败在主窗口内提供重试与目录管理入口。
 
 开发调试可运行 `npm run tauri dev`；Vite 仅绑定 `127.0.0.1:1420` 供开发壳使用，不是产品网页入口。
 

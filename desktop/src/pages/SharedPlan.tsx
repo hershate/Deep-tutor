@@ -64,6 +64,6 @@ export default function SharedPlan({ token = null }: { token?: string | null }) 
       {openError && <><div className="form-error" role="alert"><AlertTriangle size={16} />{openError}<Button variant="ghost" size="sm" onClick={() => setOpenError('')}>关闭</Button></div><p className="form-help">当前分享内容仍然有效，可关闭提示后继续浏览，或重新选择分享包。</p></>}
       <Button variant="secondary" onClick={() => void openPackage()} disabled={opening}><FileUp size={16} />打开另一个分享包</Button>
     </main>
-    <footer>知舟 Deep Tutor · {view.source === 'local' ? '本机只读视图，撤销与过期由原生后端校验' : '离线快照，仅校验内容与有效期'}</footer>
+    <footer>知舟 · {view.source === 'local' ? '本机只读视图，撤销与过期由原生后端校验' : '离线快照，仅校验内容与有效期'}</footer>
   </div>
 }

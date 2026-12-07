@@ -35,7 +35,7 @@ API Key 只能经一次性表单进入系统密钥库。供应商、网页、同
 
 ## Brand commitments
 
-产品名：知舟 Deep Tutor。操作以学习闭环和真实证据为中心，视觉遵循用户提供的 Impeccable 设计方法。
+产品名：知舟。操作以学习闭环和真实证据为中心，视觉遵循用户提供的 Impeccable 设计方法。
 
 ## Evidence and trust
 

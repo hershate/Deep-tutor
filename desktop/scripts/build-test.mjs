@@ -225,7 +225,7 @@ test('P-154：构建成功后安装包发布到仓库根 dist/，两个目录的
     args: [],
   })
 
-  // dist/ 落在仓库根，只保留当前安装包与摘要
+  // dist/ 落在仓库根，只保留当前产品名的最新安装包与摘要
   assert.deepEqual(await names(path.join(repositoryRoot, 'dist')), [
     installer,
     `${installer}.sha256`,
