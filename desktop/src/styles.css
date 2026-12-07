@@ -161,7 +161,7 @@ svg { flex-shrink: 0; }
 .nav-primary-button i + .nav-chevron { margin-left: 0; }
 .nav-children { padding: 4px 0 10px; }
 .nav-group { margin-bottom: 12px; }
-.nav-label { display: block; padding: 0 12px 6px 22px; font-size: 11px; letter-spacing: .14em; opacity: .72; }
+.nav-label { display: block; padding: 0 12px 6px 22px; font-size: 12px; letter-spacing: .14em; opacity: .72; }
 .nav-group .nav-detail-button { min-height: 38px; padding-left: 22px; font-size: 13px; }
 .sidebar-bottom { border-top: 1px solid oklch(0.45 0.05 240 / .55); padding-top: 8px; }
 .sidebar-profile { display: flex; align-items: center; gap: 10px; padding: 16px 6px 2px; }
@@ -1300,7 +1300,7 @@ html.reduce-motion, html.reduce-motion *, html.reduce-motion *::before, html.red
 .teacher-plugin-list > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .teacher-plugin-list > div > div { min-width: 0; display: grid; }
 .teacher-plugin-list strong { overflow-wrap: anywhere; font-size: 13px; }
-.teacher-plugin-list small { color: var(--muted); font-size: 11px; }
+.teacher-plugin-list small { color: var(--muted); font-size: 12px; }
 .task-ledger-page { max-width: 1100px; margin: 0 auto; padding: 22px; }
 @media (min-width: 700px) { .teacher-utilities { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1500px) {
