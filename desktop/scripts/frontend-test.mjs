@@ -29,6 +29,7 @@ import { deliversTo, pluginSetShrunk, subscriptionTargetsInternalNamespace } fro
 import { guardAppSnapshot, SNAPSHOT_INCOMPATIBLE_MESSAGE } from '../src/backend/appSnapshot.ts'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES, TRANSIENT_RETRY_DELAY_MS } from '../src/backend/transientRetry.ts'
 import { isNavigationPage, primaryForPage, primaryNavigation, tutorSessionTitles } from '../src/navigation.ts'
+import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
 
 /** 读取前端源文件（用于「行为只能靠源码断言」的场景） */
 function readSource(relative) {
@@ -1216,4 +1217,22 @@ test('1.2.0：一级导航顺序、功能归属与旧入口兼容使用同一映
   const items = primaryNavigation.flatMap(section => section.groups.flatMap(group => group.items))
   assert.equal(new Set(items.map(item => item.page)).size, items.length, '主导航不得重复挂载同一页面')
   assert.deepEqual(tutorSessionTitles, ['方舟老师', '知舟导师'])
+})
+
+test('1.2.0：智核前置使用真实完整且启用的档案，消耗入口只迁移不复制', () => {
+  const profile = { id: 'p1', name: '本地', baseUrl: 'http://127.0.0.1:11434/v1', defaultModel: 'model', enabled: true }
+  assert.ok(isUsableProvider(profile))
+  assert.ok(hasUsableProvider([profile]))
+  assert.ok(!isUsableProvider({ ...profile, enabled: false }))
+  assert.ok(!isUsableProvider({ ...profile, defaultModel: '' }))
+  assert.ok(!isUsableProvider({ ...profile, baseUrl: ' ' }))
+  assert.ok(!hasUsableProvider([]))
+  const providers = readSource('../src/pages/ProviderHub.tsx')
+  const integrations = readSource('../src/pages/Integrations.tsx')
+  assert.ok(providers.includes('查看消耗'))
+  assert.ok(providers.includes("view === '智核消耗'"))
+  assert.ok(providers.includes('scopeProviderId={usageProviderId}'))
+  assert.ok(!integrations.includes('<UsagePanel'))
+  assert.ok(integrations.includes("'航务任务'"))
+  assert.ok(integrations.includes("'工坊图纸'"))
 })

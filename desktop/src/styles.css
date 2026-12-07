@@ -1263,6 +1263,43 @@ html.reduce-motion, html.reduce-motion *, html.reduce-motion *::before, html.red
 .regen-description { font-size: 13px; }
 
 /* Full Agent workspace */
+.teacher-page { max-width: 1800px; margin: 0 auto; padding: 20px 16px 96px; }
+.teacher-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.teacher-identity { display: flex; align-items: center; gap: 12px; }
+.teacher-identity h1 { margin: 0 0 4px; font-size: 26px; }
+.teacher-identity p { margin: 0; font-size: 13px; }
+.teacher-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; background: var(--accent-strong); color: var(--foam-400); }
+.teacher-header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.teacher-tabs { display: flex; gap: 5px; overflow-x: auto; padding: 4px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.teacher-tabs button { min-height: 40px; flex: 0 0 auto; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; }
+.teacher-tabs button.active { background: var(--accent-strong); color: var(--paper-50); }
+:root[data-theme="dark"] .teacher-tabs button.active { color: var(--ocean-950); }
+.teacher-gate-note { margin-bottom: 12px; }
+.teacher-layout { display: grid; gap: 16px; align-items: start; }
+.teacher-main { min-width: 0; }
+.teacher-main > .page { padding: 0; }
+.teacher-main .agent-workspace-page { border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+.teacher-utilities { order: -1; display: grid; gap: 12px; }
+.teacher-utility { padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.teacher-utility-title { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.teacher-utility-title h2 { flex: 1; margin: 0; font-size: 16px; }
+.teacher-utility-body { display: grid; gap: 12px; }
+.teacher-utility-body label { font-size: 12px; }
+.teacher-utility-body small { color: var(--muted); }
+.teacher-utility-links { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.teacher-plugin-list { display: grid; gap: 8px; }
+.teacher-plugin-list > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.teacher-plugin-list > div > div { min-width: 0; display: grid; }
+.teacher-plugin-list strong { overflow-wrap: anywhere; font-size: 13px; }
+.teacher-plugin-list small { color: var(--muted); font-size: 11px; }
+.task-ledger-page { max-width: 1100px; margin: 0 auto; padding: 22px; }
+@media (min-width: 700px) { .teacher-utilities { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1500px) {
+  .teacher-layout { grid-template-columns: minmax(0, 1fr) 280px; }
+  .teacher-utilities { order: initial; grid-template-columns: 1fr; position: sticky; top: 84px; }
+}
+@media (max-width: 699px) { .teacher-header { flex-direction: column; } .teacher-header-actions { width: 100%; justify-content: space-between; } }
+
 .agent-workspace-page { min-height: calc(100dvh / var(--ui-zoom) - 64px); display: grid; background: var(--surface); } /* P-071 复核：与 .study-page 同口径 */
 .agent-sessions { min-width: 0; display: flex; flex-direction: column; border-bottom: 1px solid var(--border); background: var(--surface); }
 .agent-sessions-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; }

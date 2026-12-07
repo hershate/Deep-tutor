@@ -41,9 +41,14 @@ function ApprovalCard({ approval, busy, onResolve }: { approval: AgentApproval; 
   </div>
 }
 
-export default function AgentCenter({ notify, onNavigate }: { notify: (message: string) => void; onNavigate?: (page: PageId) => void }) {
+export default function AgentCenter({ notify, onNavigate, aiEnabled = true, draft, onDraftChange }: { notify: (message: string) => void; onNavigate?: (page: PageId) => void; aiEnabled?: boolean; draft?: string; onDraftChange?: (value: string) => void }) {
   const { sessions, plans, activeSession, activeId, activeRun, selectSession, loading, error, actionError, busy, stream, createSession, send, cancel, resume, remove, resolveApproval, retry } = useAgent()
-  const [input, setInput] = useState('')
+  const [localInput, setLocalInput] = useState('')
+  const input = draft ?? localInput
+  const setInput = (value: string) => {
+    onDraftChange?.(value)
+    if (draft === undefined) setLocalInput(value)
+  }
   const [rightTab, setRightTab] = useState('运行过程')
   const [sessionSearch, setSessionSearch] = useState('')
   const [newPlan, setNewPlan] = useState('')
@@ -53,7 +58,7 @@ export default function AgentCenter({ notify, onNavigate }: { notify: (message: 
   const running = activeRun?.status === 'running' || activeRun?.status === 'cancelling'
   // 122#2：预算/步数耗尽的终态排除——后端 resume 入口已同口径拦截，
   // 按钮不再展示「恢复运行」（该场景恢复必失败且计费文案误导）
-  const resumable = activeRun && ['failed', 'cancelled', 'interrupted'].includes(activeRun.status) && !['budget_exceeded', 'step_limit'].includes(activeRun.error?.code ?? '')
+  const resumable = aiEnabled && activeRun && ['failed', 'cancelled', 'interrupted'].includes(activeRun.status) && !['budget_exceeded', 'step_limit'].includes(activeRun.error?.code ?? '')
   const messages = useMemo(() => activeSession?.messages.filter(message => message.role !== 'tool') ?? [], [activeSession])
   const plan = plans.find(item => item.id === activeSession?.planId)
   const workspaceBound = activeSession?.planId != null
@@ -108,11 +113,12 @@ export default function AgentCenter({ notify, onNavigate }: { notify: (message: 
   }, [messages.length, stream.text])
   const submit = async () => {
     const value = input.trim()
-    if (!value || running || busy === 'send' || busy === 'create') return
+    if (!aiEnabled || !value || running || busy === 'send' || busy === 'create') return
     const sent = await send(value)
     if (sent) setInput('')
   }
   const create = async () => {
+    if (!aiEnabled) return
     const created = await createSession(undefined, newPlan || undefined)
     if (created) notify('Agent 会话已写入本地后端')
   }
@@ -131,17 +137,17 @@ export default function AgentCenter({ notify, onNavigate }: { notify: (message: 
   if (error && !sessions.length) return <div className="page-loading" role="alert"><h2>Agent 会话读取失败</h2><p>{error}</p><Button onClick={() => void retry()}>重新读取</Button></div>
   return <div className="agent-workspace-page">
     <aside className="agent-sessions">
-      <div className="agent-sessions-head"><div><MessageSquareText size={18} /><strong>Agent 会话</strong></div><IconButton label="新建会话" onClick={() => void create()} disabled={busy === 'create'}><Plus size={18} /></IconButton></div>
+      <div className="agent-sessions-head"><div><MessageSquareText size={18} /><strong>Agent 会话</strong></div><IconButton label="新建会话" onClick={() => void create()} disabled={!aiEnabled || busy === 'create'}><Plus size={18} /></IconButton></div>
       <div className="session-search"><Search size={15} /><input value={sessionSearch} onChange={event => setSessionSearch(event.target.value)} placeholder="搜索真实会话与消息…" aria-label="搜索 Agent 会话" /></div>
       <div className="session-list">{filteredSessions.map(session => <button key={session.id} className={activeId === session.id ? 'active' : ''} aria-current={activeId === session.id ? 'true' : undefined} onClick={() => selectSession(session.id)}><MessageSquareText size={16} /><div><strong>{session.title}</strong><span>{new Date(session.updatedAt).toLocaleString('zh-CN')} · {session.messages.filter(message => message.role === 'user').length} 次提问</span></div><ChevronRight size={15} /></button>)}</div>
       {/* 120#9：搜索无匹配时列表区不再整块空白——补无匹配提示与一键清空 */}
       {!sessions.length ? <div className="inspector-empty"><MessageSquareText size={24} /><p>尚无真实会话。新建后，消息和运行事件会保存在本地。</p></div> : !filteredSessions.length ? <div className="inspector-empty"><Search size={20} /><p>没有匹配「{sessionSearch}」的会话。</p><Button size="sm" variant="secondary" onClick={() => setSessionSearch('')}>清空搜索</Button></div> : null}
-      <div style={{ padding: 12 }}><select aria-label="新会话学习方案" value={newPlan} onChange={event => setNewPlan(event.target.value)}><option value="">通用问答（不绑定方案）</option>{plans.map(item => <option value={item.id} key={item.id}>{item.goal}</option>)}</select><Button size="sm" disabled={busy === 'create'} onClick={() => void create()}><Plus size={14} />创建真实会话</Button></div>
+      <div style={{ padding: 12 }}><select aria-label="新会话学习方案" disabled={!aiEnabled} value={newPlan} onChange={event => setNewPlan(event.target.value)}><option value="">通用问答（不绑定方案）</option>{plans.map(item => <option value={item.id} key={item.id}>{item.goal}</option>)}</select><Button size="sm" disabled={!aiEnabled || busy === 'create'} onClick={() => void create()}><Plus size={14} />创建真实会话</Button></div>
       <div className="session-bottom"><History size={16} /><span>消息、工具结果和运行状态由 SQLite 保存；切回会话可续看真实事件。</span></div>
     </aside>
 
     <main className="agent-chat">
-      <header><div><span className="agent-mark"><Sparkles size={18} /></span><div><h1>{activeSession?.title ?? 'Agent 学习工作台'}</h1><p>{activeSession ? `${plan?.goal ?? (activeSession.planId ? activeSession.planId : '通用问答')} · ${activeSession.providerId}` : '可直接通用问答；需要方案上下文时可选择已采用方案'}</p></div></div><div><Badge tone={error ? 'amber' : 'green'}><i className="live-dot" />{error ? '后端连接异常' : '本地后端已连接'}</Badge><IconButton label="删除当前会话" disabled={!activeSession || running || busy === 'delete'} onClick={() => setDeleteOpen(true)}><Trash2 size={17} /></IconButton></div></header>
+      <header><div><span className="agent-mark"><Sparkles size={18} /></span><div><h1>{activeSession?.title ?? '方舟老师 · 问学对话'}</h1><p>{activeSession ? `${plan?.goal ?? (activeSession.planId ? activeSession.planId : '通用问答')} · ${activeSession.providerId}` : '可直接通用问答；需要方案上下文时可选择已采用方案'}</p></div></div><div><Badge tone={error ? 'amber' : 'green'}><i className="live-dot" />{error ? '后端连接异常' : '本地后端已连接'}</Badge><IconButton label="删除当前会话" disabled={!activeSession || running || busy === 'delete'} onClick={() => setDeleteOpen(true)}><Trash2 size={17} /></IconButton></div></header>
       {error && <div className="form-error" role="alert">{error}</div>}
       <div className="agent-message-scroll">
         {messages.map(message => <AgentMessageRow key={message.id} message={message} />)}
@@ -149,13 +155,13 @@ export default function AgentCenter({ notify, onNavigate }: { notify: (message: 
         {activeSession?.approvals.map(approval => <ApprovalCard key={approval.id} approval={approval} busy={busy === `approval-${approval.id}`} onResolve={approved => void resolve(approval, approved)} />)}
         {/* 53#1：新建/发送失败内联显示并保留真实原因——不再整页替换成
             「Agent 会话读取失败」；未配置供应商时直接给出接入入口 */}
-        {actionError && <div className="form-error" role="alert">{actionError.text}{actionError.code === 'provider_not_configured' && onNavigate && <Button size="sm" onClick={() => onNavigate('providers')}>前往模型接入中心</Button>}</div>}
+        {actionError && <div className="form-error" role="alert">{actionError.text}{actionError.code === 'provider_not_configured' && onNavigate && <Button size="sm" onClick={() => onNavigate('providers')}>前往方舟智核</Button>}</div>}
         {activeRun?.error && <div className="form-error" role="alert">{activeRun.error.code}：{activeRun.error.message}{resumable && <Button size="sm" disabled={busy === 'resume'} onClick={() => void resume(activeRun.id).then(ok => { if (ok) notify('已恢复运行；已完成的步骤不会重复请求，中断的步骤将重新请求并计费') })}>恢复运行</Button>}</div>}
         {running && <div className="agent-running" aria-live="polite"><LoaderCircle size={17} className="spin" /><span>Agent 正在执行真实工具循环（第 {activeRun.steps} / 25 步）</span><button disabled={activeRun.status === 'cancelling' || busy === 'cancel'} onClick={() => void cancel(activeRun.id).then(ok => { if (ok) notify('取消请求已提交，最终状态由后端保存') })}><Square size={13} />取消</button></div>}
-        {!messages.length && !running && <div className="agent-starter"><span>{workspaceBound ? '从当前学习方案开始' : '直接开始通用学习问答'}</span>{/* 53#1：空态明示供应商前置——原先没有任何说明，用户撞到 provider_not_configured 时以为页面坏了 */}<span>开始前需在模型接入中心配置并启用一个供应商档案；未配置时发送会就地提示真实原因。</span><div>{workspaceBound ? <><button onClick={() => setInput('阅读当前方案，找出我最需要补齐的知识缺口')}><Search size={16} />分析当前方案的知识缺口</button><button onClick={() => setInput('使用 workspace.read 读取当前方案，并依据真实内容补充一个直觉案例')}><BookOpen size={16} />读取资料并补充案例</button><button onClick={() => setInput('把当前单元讲义改得更适合零基础学习者')}><FileText size={16} />编辑讲义并提交产物审批</button></> : <><button onClick={() => setInput('请用适合零基础的方式解释什么是主动回忆')}><BookOpen size={16} />解释一个学习概念</button><button onClick={() => setInput('我不知道如何开始学习，请给我一个今天能完成的小步骤')}><Search size={16} />找到第一个学习步骤</button><button onClick={() => setInput('请使用 web.search 检索主动回忆的公开学习资料，只采用实际抓取成功的结果')}><FileText size={16} />检索公开学习资料</button></>}</div></div>}
+        {!messages.length && !running && <div className="agent-starter"><span>{workspaceBound ? '从当前学习方案开始' : '直接开始通用学习问答'}</span>{/* 53#1：空态明示供应商前置——原先没有任何说明，用户撞到 provider_not_configured 时以为页面坏了 */}<span>开始前需在方舟智核配置并启用一个供应商档案；未配置时发送会就地提示真实原因。</span><div>{workspaceBound ? <><button disabled={!aiEnabled} onClick={() => setInput('阅读当前方案，找出我最需要补齐的知识缺口')}><Search size={16} />分析当前方案的知识缺口</button><button disabled={!aiEnabled} onClick={() => setInput('使用 workspace.read 读取当前方案，并依据真实内容补充一个直觉案例')}><BookOpen size={16} />读取资料并补充案例</button><button disabled={!aiEnabled} onClick={() => setInput('把当前单元讲义改得更适合零基础学习者')}><FileText size={16} />编辑讲义并提交产物审批</button></> : <><button disabled={!aiEnabled} onClick={() => setInput('请用适合零基础的方式解释什么是主动回忆')}><BookOpen size={16} />解释一个学习概念</button><button disabled={!aiEnabled} onClick={() => setInput('我不知道如何开始学习，请给我一个今天能完成的小步骤')}><Search size={16} />找到第一个学习步骤</button><button disabled={!aiEnabled} onClick={() => setInput('请使用 web.search 检索主动回忆的公开学习资料，只采用实际抓取成功的结果')}><FileText size={16} />检索公开学习资料</button></>}</div></div>}
         <div ref={endRef} />
       </div>
-      <div className="agent-composer-wrap"><form className="agent-composer" onSubmit={event => { event.preventDefault(); void submit() }}><textarea rows={3} value={input} onChange={event => setInput(clampToBytes(event.target.value, 32000))} aria-label="向 Agent 输入指令" onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() } }} placeholder={workspaceBound ? '让 Agent 阅读、检索或修改当前学习工作区…' : '输入任何学习问题；无需先创建学习方案…'} /><div><span><ShieldCheck size={14} />记忆按需召回，不自动注入</span><button type="submit" aria-label="发送" disabled={!input.trim() || running || busy === 'send' || busy === 'create'}><ArrowUp size={18} /></button></div></form><div className="agent-cost-line"><span>本轮实际输出 {activeRun?.outputTokens ?? 0} tokens</span><span>会话输出预算 {usedTokens} / {budget || 0} tokens</span><ProgressBar value={budgetPercent} srLabel={`会话输出预算占用 ${Math.round(budgetPercent)}%（${usedTokens} / ${budget || 0} tokens）`} /></div></div>
+      <div className="agent-composer-wrap"><form className="agent-composer" onSubmit={event => { event.preventDefault(); void submit() }}><textarea rows={3} disabled={!aiEnabled} value={input} onChange={event => setInput(clampToBytes(event.target.value, 32000))} aria-label="向 Agent 输入指令" onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() } }} placeholder={workspaceBound ? '让 Agent 阅读、检索或修改当前学习工作区…' : '输入任何学习问题；无需先创建学习方案…'} /><div><span><ShieldCheck size={14} />记忆按需召回，不自动注入</span><button type="submit" aria-label="发送" disabled={!aiEnabled || !input.trim() || running || busy === 'send' || busy === 'create'}><ArrowUp size={18} /></button></div></form><div className="agent-cost-line"><span>本轮实际输出 {activeRun?.outputTokens ?? 0} tokens</span><span>会话输出预算 {usedTokens} / {budget || 0} tokens</span><ProgressBar value={budgetPercent} srLabel={`会话输出预算占用 ${Math.round(budgetPercent)}%（${usedTokens} / ${budget || 0} tokens）`} /></div></div>
     </main>
 
     <aside className="agent-inspector">

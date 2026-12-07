@@ -38,13 +38,11 @@ import type { FocusSession } from './backend/reports'
 import type { PracticeTarget } from './backend/practice'
 import { isNavigationPage, primaryForPage, primaryNavigation } from './navigation'
 import type { PrimaryNavigationId } from './navigation'
+import { useProviderGate } from './backend/useProviderGate'
 
 const StudyRoom = lazy(() => import('./pages/StudyRoom'))
-const Library = lazy(() => import('./pages/Library'))
+const ArkTeacher = lazy(() => import('./pages/ArkTeacher'))
 const PlanGenerator = lazy(() => import('./pages/PlanGenerator'))
-const AgentCenter = lazy(() => import('./pages/AgentCenter'))
-const Integrations = lazy(() => import('./pages/Integrations'))
-const ProviderHub = lazy(() => import('./pages/ProviderHub'))
 const Nursery = lazy(() => import('./pages/Nursery'))
 const Dungeon = lazy(() => import('./pages/Dungeon'))
 const GachaShop = lazy(() => import('./pages/GachaShop'))
@@ -74,6 +72,7 @@ export default function App() {
   const initialPage = isAppPage(window.location.hash.slice(1)) ? window.location.hash.slice(1) as PageId : 'today'
   const [page, setPage] = useState<PageId>(initialPage)
   const [expandedNav, setExpandedNav] = useState<PrimaryNavigationId | null>(() => expandedParentFor(initialPage))
+  const providerGate = useProviderGate()
   // P-040：拖放导入监听跨页常驻（原先依赖数组含 page，切页即卸载监听并
   // 冻结进度胶囊），shared 页的跳过改在 drop 回调里按当前页判定
   const pageRef = useRef<PageId>(page)
@@ -526,6 +525,10 @@ export default function App() {
   const activatePrimary = (id: PrimaryNavigationId) => {
     const section = primaryNavigation.find(item => item.id === id)
     if (!section) return
+    if (id === 'mentor' && !providerGate.ready) {
+      navigate('providers')
+      return
+    }
     if (section.page) {
       navigate(section.page)
       return
@@ -534,7 +537,7 @@ export default function App() {
   }
   const openMobilePrimary = (id: PrimaryNavigationId) => {
     const section = primaryNavigation.find(item => item.id === id)
-    if (section?.page) {
+    if (section?.page || id === 'mentor') {
       activatePrimary(id)
       return
     }
@@ -595,12 +598,17 @@ export default function App() {
       navigate(page)
     } catch (error) { reportBackendError(error, 'write') } finally { setNotificationBusy(false) }
   }
+  const renderTeacher = (target: PageId) => <ArkTeacher page={target} gate={providerGate} onNavigate={navigate} notify={notify} notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} />
   const renderPage = () => {
     switch (page) {
       case 'today': return <Dashboard tasks={tasks} setTasks={setTasks} onNavigate={navigate} onFocus={openFocus} notify={notify} overview={homeSummary} summaryError={homeSummaryError} onRetrySummary={() => setSummaryReload(current => current + 1)} />
-      case 'generator': return <PlanGenerator onNavigate={navigate} notify={notify} draftRef={generatorDraftRef} />
+      case 'generator': return <PlanGenerator onNavigate={navigate} notify={notify} draftRef={generatorDraftRef} aiEnabled={providerGate.ready} />
       case 'plan': return <Plan setTasks={setTasks} onNavigate={navigate} notify={notify} focusPlanId={planTarget} onFocusConsumed={() => setPlanTarget(null)} />
-      case 'agent': return <AgentCenter notify={notify} onNavigate={navigate} />
+      case 'agent':
+      case 'library':
+      case 'wiki':
+      case 'providers':
+      case 'integrations': return renderTeacher(page)
       // 104#1：学习空间「专注模式」入口原先绕过 openFocus（不拉取后端
       // 会话、不置 loading）——存在运行中会话时点「开始专注」撞
       // focus_active，且先按默认 25:00 渲染（91#6 要消除的场景）
@@ -611,14 +619,10 @@ export default function App() {
       case 'dungeon': return <Dungeon notify={notify} />
       case 'gacha': return <GachaShop notify={notify} />
       case 'nursery': return <Nursery notify={notify} />
-      case 'library':
-      case 'wiki': return <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} notify={notify} initialTab={page === 'wiki' ? 'Wiki 问答' : '笔记'} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
       case 'reports': return <Reports notify={notify} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />
       case 'community': return <Community notify={notify} />
       case 'forum': return <Community notify={notify} />
-      case 'integrations': return <Integrations notify={notify} />
-      case 'providers': return <ProviderHub notify={notify} />
       case 'settings': return <Settings preferences={preferences} setPreferences={setPreferences} onImport={importAll} counts={{ tasks: tasks.length, notes: notes.length, resources: resources.length, projects: projects.length }} onReset={resetAll} notify={notify} />
     }
   }
@@ -678,18 +682,18 @@ export default function App() {
     </aside>
 
     <div className="app-main">
-      <header className="topbar"><div className="topbar-left"><IconButton label="打开导航" className="mobile-menu" onClick={() => setMobileNav(true)}><Menu size={20} /></IconButton><button className="global-search" onClick={() => openAppModal('search')}><Search size={17} /><span>搜索课程、笔记或知识节点…</span><kbd>Ctrl + K</kbd></button></div><div className="topbar-actions"><button className="quick-add" onClick={() => openAppModal('quick')}><Plus size={18} /><span>快速记录</span></button><IconButton label={preferences.theme === 'light' ? '切换深色模式' : '切换明亮模式'} onClick={() => setPreferences(current => ({ ...current, theme: current.theme === 'light' ? 'dark' : 'light' }))}  /* 35#5：updater 形态——渲染闭包整对象会被排队写入整体覆盖（32#13 同型） */>{preferences.theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</IconButton><IconButton label="通知" className="notification-button" onClick={() => openAppModal('notifications')}><Bell size={18} />{notifications && notifications.unreadCount > 0 && <i>{notifications.unreadCount}</i>}</IconButton><Button variant="secondary" size="sm" className="ask-agent" onClick={() => setTutorOpen(true)} title={modelTasks > 0 ? `${modelTasks} 个模型请求进行中（Agent 每步模型调用同时计数），点击打开方舟老师；运行中的任务可在 Agent 任务中心查看或取消` : undefined}>{modelTasks > 0 && <span className="live-dot" aria-hidden="true" />}<Sparkles size={16} />问知舟</Button></div></header>
+      <header className="topbar"><div className="topbar-left"><IconButton label="打开导航" className="mobile-menu" onClick={() => setMobileNav(true)}><Menu size={20} /></IconButton><button className="global-search" onClick={() => openAppModal('search')}><Search size={17} /><span>搜索课程、笔记或知识节点…</span><kbd>Ctrl + K</kbd></button></div><div className="topbar-actions"><button className="quick-add" onClick={() => openAppModal('quick')}><Plus size={18} /><span>快速记录</span></button><IconButton label={preferences.theme === 'light' ? '切换深色模式' : '切换明亮模式'} onClick={() => setPreferences(current => ({ ...current, theme: current.theme === 'light' ? 'dark' : 'light' }))}  /* 35#5：updater 形态——渲染闭包整对象会被排队写入整体覆盖（32#13 同型） */>{preferences.theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</IconButton><IconButton label="通知" className="notification-button" onClick={() => openAppModal('notifications')}><Bell size={18} />{notifications && notifications.unreadCount > 0 && <i>{notifications.unreadCount}</i>}</IconButton><Button variant="secondary" size="sm" className="ask-agent" onClick={() => providerGate.ready ? setTutorOpen(true) : navigate('providers')} title={modelTasks > 0 ? `${modelTasks} 个模型请求进行中（Agent 每步模型调用同时计数），点击打开方舟老师；运行中的任务可在 Agent 任务中心查看或取消` : undefined}>{modelTasks > 0 && <span className="live-dot" aria-hidden="true" />}<Sparkles size={16} />问知舟</Button></div></header>
       {/* P-001：数据目录缺失提示的全局横幅——启动错误页与设置页之外的
           正常运行路径也要能看到，否则用户只见到一个空工作区 */}
       <DataDirectoryNotice onOpenSettings={() => navigate('settings')} />
-      <main id="main-content" className="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" role="status"><LoaderMark />正在加载学习工作区…</div>}><PageErrorBoundary key={page}>{renderPage()}</PageErrorBoundary></Suspense></main>
+      <main id="main-content" className="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" role="status"><LoaderMark />正在加载学习工作区…</div>}><PageErrorBoundary key={primaryForPage(page) === 'mentor' ? 'mentor' : page}>{renderPage()}</PageErrorBoundary></Suspense></main>
       {rewardToasts.length > 0 && <div className="reward-stack" aria-live="polite">{rewardToasts.map(item => <button key={item.id} className={`reward-toast reward-${item.kind}`} onClick={() => navigate('nursery')}><strong>{item.kind === 'essence' ? '源能' : item.kind === 'vitality' ? '能量' : item.kind} +{item.amount}</strong><small>点击前往方舟培育舱</small></button>)}</div>}
       {rewardMissed && <div className="reward-missed" role="status">有奖励未能入账，已记录；学习记录不受影响。<button onClick={() => setRewardMissed(false)}>知道了</button></div>}
     </div>
 
     <nav className="mobile-bottom-nav" aria-label="移动端快捷导航">{[{ id: 'mentor' as PrimaryNavigationId, label: '老师', icon: Brain }, { id: 'today' as PrimaryNavigationId, label: '今日', icon: Home }, { id: 'learning' as PrimaryNavigationId, label: '学习', icon: BookOpen }, { id: 'growth' as PrimaryNavigationId, label: '成长', icon: TrendingUp }].map(item => <button key={item.id} className={primaryForPage(page) === item.id ? 'active' : ''} aria-current={item.id === 'today' && page === 'today' ? 'page' : undefined} onClick={() => openMobilePrimary(item.id)}><item.icon size={20} /><span>{item.label}</span></button>)}{/* 146#7：<640 顶栏搜索框隐藏，底栏补搜索入口保证触屏可达（≥640 顶栏已有则隐藏，见样式表） */}<button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar">{/* 128#6：展开状态广播（读屏感知「全部」打开的是侧栏菜单） */}<Menu size={20} /><span>全部</span></button></nav>
 
-    {tutorOpen && <div className="drawer-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setTutorOpen(false) }}><aside className="global-tutor" role="dialog" aria-modal="true" aria-label="方舟老师" tabIndex={-1} ref={tutorRef}><TutorPanel onClose={() => setTutorOpen(false)} planId={tutorContext?.planId} contextLabel={tutorContext?.label} hintsOnly={preferences.hintsOnly} /></aside></div>}
+    {tutorOpen && providerGate.ready && <div className="drawer-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setTutorOpen(false) }}><aside className="global-tutor" role="dialog" aria-modal="true" aria-label="方舟老师" tabIndex={-1} ref={tutorRef}><TutorPanel onClose={() => setTutorOpen(false)} planId={tutorContext?.planId} contextLabel={tutorContext?.label} hintsOnly={preferences.hintsOnly} /></aside></div>}
 
     <SearchLayer open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} />
     <Modal open={modal === 'quick'} onClose={() => setModal(null)} title="快速记录">
