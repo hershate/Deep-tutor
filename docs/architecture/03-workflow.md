@@ -47,7 +47,7 @@ CI 不部署应用，也不创建 GitHub Release。构建脚本在复制安装�
 
 ### 2.1 测试组织
 
-- 当前有 419 个 Rust `#[test]`，使用 release、锁定依赖和 `--test-threads=1` 串行执行。共享进程状态包括检索端点、迁移计数和同步测试开关。
+- 当前有 420 个 Rust `#[test]`，使用 release、锁定依赖和 `--test-threads=1` 串行执行。共享进程状态包括检索端点、迁移计数和同步测试开关。
 - Node 测试通道两条：`scripts/frontend-test.mjs`（前端 Markdown 与主题缓存等）与 `scripts/build-test.mjs`（构建脚本：安装包发布顺序与旧版本清理），均用 Node 自带 test runner，不新增依赖，`make test` 与 CI 各执行一次。
 - 每域测试与实现同目录；providers、security、practice、sync 等按协议、守卫、考试、主观题、变式或版本拆分。
 - `tauri::test::MockRuntime` 驱动真实命令 IPC；SQLite 使用真实临时数据库；系统密钥库在测试中使用内存实现。
@@ -231,15 +231,17 @@ JWT 使用 HS256 和 7 天有效期；单活动会话在签发时撤销旧会话
 | Plan | get_plan_overview、apply_plan_intensity、update_learning_goal、assign_task_date | plan、state.changed、security.session_started |
 | StudyRoom | get_lecture、generate_lecture、set_reading_progress、save_study_note | lecture、study、agent.artifact_promoted |
 | KnowledgeMap | get_knowledge_overview/path、add_knowledge_task | plan.adopted、study.progress_changed |
-| AgentCenter | create/list/get/send/cancel/resume、approve_agent_request | agent、provider.chat_delta、provider.route_attempt |
+| ArkTeacher | 组合老师、笔记/Wiki、智核与工坊；真实前置守卫 | provider、plugin、security.session_started |
+| AgentCenter | create/list/get/send/cancel/resume、approve_agent_request、知识/共育工具 | agent、provider.chat_delta、provider.route_attempt |
 | Practice | generate/submit_practice_answer、submit_exam、变式与错题命令 | practice、provider.chat_delta |
 | Review | list/next/grade_review_card、卡片 CRUD | review、plan |
 | Library | 集合命令、saveDraft、import_notes、get_library_overview | material、study.note_saved、state.changed |
 | Projects | get_project_workspace、submit/cancel/resume、迭代笔记 | project、provider.chat_delta |
 | Reports | get_learning_report/calendar、focus、打卡与建议 | focus、study.checkin、practice、review、plan |
-| Community | get_community_overview、帖子/回复/小组/房间命令 | community；App 每 60 秒领取提醒 |
-| Integrations | 插件安装、启停、重载、卸载、事件与资产 | plugin |
-| ProviderHub | 档案、路由、熔断、日志、test_provider、route_provider_chat | 命令返回与主动刷新 |
+| Community（同舟会） | 共学舟群、共学日程、预约与提醒 | community；App 每 60 秒领取提醒 |
+| Forum（知海论坛） | 帖子、回复、互评、资源、秘境见闻与反应 | community |
+| Integrations（方舟工坊） | 机能装配、航务任务、工坊图纸与资产 | plugin |
+| ProviderHub（方舟智核） | 档案、调度、故障接续、配置同步、智核消耗与真实请求 | provider、usage；命令返回与主动刷新 |
 | Settings | 偏好、学习档案、安全、备份、同步、运维和导出 | security.session_started、state.changed |
 | SharedPlan | read_shared_plan、read_shared_plan_file | 只读命令返回 |
 
@@ -247,7 +249,7 @@ JWT 使用 HS256 和 7 天有效期；单活动会话在签发时撤销旧会话
 
 ## 8. 命令与事件一致性
 
-- `main.rs` 注册 213 个命令，前端直接调用 213 个（28 个后端客户端文件中 23 个含直接 `invoke(` 调用点，其余 5 个经 `client.ts` 封装）；命令名和 camelCase 参数由 IPC 测试与 TypeScript 类型共同约束。
+- `main.rs` 注册 213 个命令，前端直接调用 213 个（30 个后端客户端文件中 23 个含直接 `invoke(` 调用点，其余 7 个经 `client.ts` 封装）；命令名和 camelCase 参数由 IPC 测试与 TypeScript 类型共同约束。
 - `read_shared_plan_package`（按分享包字符串读取）只有客户端封装 `sharingBackend.readPackage`，没有页面调用方；SharedPlan 页实际只调用 `read_shared_plan`（令牌）与 `read_shared_plan_file`（文件路径）。
 - `events_since` 仅在 `cfg(test)` 构建中保留；`stream_provider_chat` 和 `get_agent_run` 已删除，当前读取与执行分别使用 `route_provider_chat` 和 `get_agent_session`。`fetch_webpage` IPC 壳已删除。
 - 所有后端事件使用 `{id,kind,payload,createdAt}` 和唯一 `backend://event` 通道。

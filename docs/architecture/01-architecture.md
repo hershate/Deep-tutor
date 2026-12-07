@@ -9,7 +9,7 @@
 ```mermaid
 graph TD
     subgraph WebView
-        P[React 19 个页面] --> CL[28 个后端客户端文件]
+        P[React 21 个页面] --> CL[30 个后端客户端文件]
         CL --> IP[invoke / listen]
     end
     subgraph Rust 进程
@@ -52,7 +52,7 @@ graph TD
 | agent | 通用/方案会话、工具循环、审批、记忆和产物 | `AgentState` |
 | engagement | 搜索、通知、学习档案和首页摘要 | 使用 `Store` / `LearningState` |
 | reports | 专注、打卡、报告、日历和 CSV | `ReportState` 由 `LearningState` 派生 |
-| community | 本机讨论、小组、房间、预约和提醒 | `CommunityState` |
+| community | 同舟会本机舟群、预约与提醒；知海论坛讨论、互评、资源与秘境见闻；远程社交不伪造 | `CommunityState` |
 | plugins | 声明式事件插件、投递记录和开发者资产 | `PluginState` |
 | backup | `.dtbackup` 导出、预演和追加导入 | 临时工作区与事务 |
 | sharing | 只读分享、撤销、过期和离线包 | `SharingState` |
@@ -233,8 +233,8 @@ graph TD
 
 ## 6. 前端结构
 
-- `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 19 个页面。
-- StudyRoom、Library、PlanGenerator、AgentCenter、Integrations、ProviderHub 六个页面通过 `React.lazy` 按需加载。
+- `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 21 个页面。一级导航由 `navigation.ts` 统一登记，老师／学习／成长先展开左侧，细节入口再替换右侧。
+- StudyRoom、ArkTeacher、PlanGenerator、Forum 以及老师内部的 Library、AgentCenter、Integrations、ProviderHub 通过 `React.lazy` 按需加载。
 - 页面守卫顺序为只读分享、启动错误、重新登录、初始化加载、正常工作区。
 - `useBackendState` 保存快照、`lastEventId`、`workspaceId` 和工作区代际。事件经 120ms 去抖后读取全量快照；旧代际或较旧快照不得覆盖新状态。草稿保存事件不触发全量快照。
 - 集合写入接受值或更新函数，并按命名空间串行提交；写回执只携带 revision、事件游标和工作区标识。
