@@ -1,0 +1,920 @@
+{
+  "schema_version": 1,
+  "project": "数学银狐游戏接入资源",
+  "coordinate_system": {
+    "unit": "meter",
+    "up_axis": "+Y",
+    "forward_axis": "+Z",
+    "pivot": "bottom_center",
+    "format": "glTF 2.0 Binary (GLB)"
+  },
+  "integration": {
+    "pet_lod_policy": "按相机距离切换同一只宠物的LOD0/LOD1/LOD2；三档原点、尺寸和材质一致。",
+    "skill_policy": "每个技能GLB均可独立加载；技能尺寸已按对应宠物的接入高度等比换算。",
+    "animation_policy": "当前资源为静态模型，未包含骨骼、动画、碰撞体或引擎特定组件。",
+    "metadata_policy": "稳定ID使用resource_id；人物卡中文说明保留在节点extras及本清单。",
+    "texture_policy": "展示版与游戏宠物采用2K贴图；原始Tripo生成文件保留在工作目录，不纳入精简交付ZIP。",
+    "skill_count_note": "蒙启境6项、精进境6项、通达境8项，共20项；其中16项战斗、3项生活辅助、1项终结技。"
+  },
+  "pets": [
+    {
+      "resource_id": "shuxue.yinhu.stage1",
+      "stage_id": "mengqi",
+      "display_name": "蒙启境·幼狐",
+      "height_m": 0.22,
+      "tripo_task_id": "279d42fc-3e05-41c7-a89c-ce738af4a25a",
+      "rigged": false,
+      "animations": [],
+      "lods": [
+        {
+          "lod": 0,
+          "path": "宠物/01_幼狐_LOD0.glb",
+          "root_node": "PET_YINHU_S1_LOD0",
+          "geometry_ratio": 1.0,
+          "triangles": 47954,
+          "bytes": 4440712,
+          "bounds_gltf_m": {
+            "min": [
+              -0.10750558972358704,
+              0.0,
+              -0.09349149465560913
+            ],
+            "max": [
+              0.10750559717416763,
+              0.2199999988079071,
+              0.09349149465560913
+            ]
+          }
+        },
+        {
+          "lod": 1,
+          "path": "宠物/01_幼狐_LOD1.glb",
+          "root_node": "PET_YINHU_S1_LOD1",
+          "geometry_ratio": 0.55,
+          "triangles": 26374,
+          "bytes": 3956288,
+          "bounds_gltf_m": {
+            "min": [
+              -0.10758396983146667,
+              0.0,
+              -0.09359071403741837
+            ],
+            "max": [
+              0.10758396983146667,
+              0.2199999839067459,
+              0.09359072148799896
+            ]
+          }
+        },
+        {
+          "lod": 2,
+          "path": "宠物/01_幼狐_LOD2.glb",
+          "root_node": "PET_YINHU_S1_LOD2",
+          "geometry_ratio": 0.25,
+          "triangles": 11988,
+          "bytes": 3587344,
+          "bounds_gltf_m": {
+            "min": [
+              -0.10720524191856384,
+              0.0,
+              -0.09316645562648773
+            ],
+            "max": [
+              0.10720523446798325,
+              0.2199999839067459,
+              0.09316645562648773
+            ]
+          }
+        }
+      ],
+      "animal_type": "银狐幼崽",
+      "realm": "蒙启境 · 理数组",
+      "evolution": "本线初生形态；蜕形去向：演算银狐",
+      "appearance": "银灰色绒毛，眼睛泛靛蓝色几何光，尾巴尖带若隐若现的算术符号；跑跳时脚尖会落下细小数字光点。",
+      "personality": "好奇心强，对数字和规律敏感，喜欢摆弄小石子排队、数花瓣；有点迷糊但算起数来眼睛发亮，遇到难题会歪头思考。",
+      "battle_role": "逻辑·精密系；输出、控制。"
+    },
+    {
+      "resource_id": "shuxue.yinhu.stage2",
+      "stage_id": "jingjin",
+      "display_name": "精进境·演算银狐",
+      "height_m": 0.45,
+      "tripo_task_id": "4eb9c4ed-4347-4dcc-bc70-80b28ce3aa57",
+      "rigged": false,
+      "animations": [],
+      "lods": [
+        {
+          "lod": 0,
+          "path": "宠物/02_演算银狐_LOD0.glb",
+          "root_node": "PET_YINHU_S2_LOD0",
+          "geometry_ratio": 1.0,
+          "triangles": 49916,
+          "bytes": 3972932,
+          "bounds_gltf_m": {
+            "min": [
+              -0.24150067567825317,
+              0.0,
+              -0.16461874544620514
+            ],
+            "max": [
+              0.24150069057941437,
+              0.45000001788139343,
+              0.16461873054504395
+            ]
+          }
+        },
+        {
+          "lod": 1,
+          "path": "宠物/02_演算银狐_LOD1.glb",
+          "root_node": "PET_YINHU_S2_LOD1",
+          "geometry_ratio": 0.55,
+          "triangles": 27452,
+          "bytes": 3476324,
+          "bounds_gltf_m": {
+            "min": [
+              -0.2414710968732834,
+              0.0,
+              -0.16463033854961395
+            ],
+            "max": [
+              0.24147111177444458,
+              0.44999998807907104,
+              0.16463033854961395
+            ]
+          }
+        },
+        {
+          "lod": 2,
+          "path": "宠物/02_演算银狐_LOD2.glb",
+          "root_node": "PET_YINHU_S2_LOD2",
+          "geometry_ratio": 0.25,
+          "triangles": 12478,
+          "bytes": 3131664,
+          "bounds_gltf_m": {
+            "min": [
+              -0.24146752059459686,
+              0.0,
+              -0.16467979550361633
+            ],
+            "max": [
+              0.24146752059459686,
+              0.45000001788139343,
+              0.16467979550361633
+            ]
+          }
+        }
+      ],
+      "animal_type": "银狐（少年形态）",
+      "realm": "精进境 · 理数组",
+      "evolution": "蜕形来源：幼狐；蜕形去向：数学银狐／信息技术光鳞狐两线",
+      "appearance": "身形修长的银狐，眼眸中浮现坐标轴纹路，尾巴尖的公式随思考流转，额头与爪垫有几何符号淡光。",
+      "personality": "冷静、专注，喜欢拆解问题、寻找最优解；对模糊表述会皱眉，享受逻辑闭环的畅快感。",
+      "battle_role": "逻辑·精密系；输出、破防、拆解。"
+    },
+    {
+      "resource_id": "shuxue.yinhu.stage3",
+      "stage_id": "tongda",
+      "display_name": "通达境·数学银狐",
+      "height_m": 0.75,
+      "tripo_task_id": "6af2a965-f8c7-4970-931c-f6660ea60cd6",
+      "rigged": false,
+      "animations": [],
+      "lods": [
+        {
+          "lod": 0,
+          "path": "宠物/03_数学银狐_LOD0.glb",
+          "root_node": "PET_YINHU_S3_LOD0",
+          "geometry_ratio": 1.0,
+          "triangles": 49500,
+          "bytes": 4371992,
+          "bounds_gltf_m": {
+            "min": [
+              -0.2234131544828415,
+              0.0,
+              -0.44249796867370605
+            ],
+            "max": [
+              0.2234131544828415,
+              0.75,
+              0.44249799847602844
+            ]
+          }
+        },
+        {
+          "lod": 1,
+          "path": "宠物/03_数学银狐_LOD1.glb",
+          "root_node": "PET_YINHU_S3_LOD1",
+          "geometry_ratio": 0.55,
+          "triangles": 27224,
+          "bytes": 3877660,
+          "bounds_gltf_m": {
+            "min": [
+              -0.2233329713344574,
+              0.0,
+              -0.4425387382507324
+            ],
+            "max": [
+              0.2233329713344574,
+              0.75,
+              0.4425387680530548
+            ]
+          }
+        },
+        {
+          "lod": 2,
+          "path": "宠物/03_数学银狐_LOD2.glb",
+          "root_node": "PET_YINHU_S3_LOD2",
+          "geometry_ratio": 0.25,
+          "triangles": 12375,
+          "bytes": 3522532,
+          "bounds_gltf_m": {
+            "min": [
+              -0.22027987241744995,
+              0.0,
+              -0.4424857795238495
+            ],
+            "max": [
+              0.22027987241744995,
+              0.7500000596046448,
+              0.4424858093261719
+            ]
+          }
+        }
+      ],
+      "animal_type": "银狐",
+      "realm": "通达境 · 理数组",
+      "evolution": "蜕形来源：演算银狐；当前版本数学线终点；另一分支为信息技术·光鳞狐",
+      "appearance": "通体银白，额头有几何分割纹路，瞳孔是精密坐标网格，爪子像圆规；走动时浮现三角形、圆形几何虚影。",
+      "personality": "冷静理性，逻辑极强，追求精准，不爱废话；有点较真，讨厌模糊答案，遇到漏洞立刻指出，外表高冷但很靠谱。",
+      "battle_role": "逻辑·精密系；输出、破防、拆解。"
+    }
+  ],
+  "skills": [
+    {
+      "resource_id": "shuxue.skill.s1.01",
+      "root_node": "SKILL_S1_01",
+      "skill_name": "数感演算",
+      "stage_id": "mengqi",
+      "pet_resource_id": "shuxue.yinhu.stage1",
+      "path": "技能/mengqi_01_数感演算.glb",
+      "static_effect": true,
+      "triangles": 34936,
+      "bytes": 979632,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06130218878388405,
+          2.3283064365386963e-10,
+          -0.06130218878388405
+        ],
+        "max": [
+          0.06130218878388405,
+          0.0868799164891243,
+          0.06130218878388405
+        ]
+      },
+      "category": "攻击·精神·远程",
+      "domain": "数感、量感与运算能力",
+      "lineage": "数感演算→代数推演→推演演算",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "狐爪点地，数字光点跳出，答对简单算术发出光弹。",
+        "Lv4–6 熟稔": "数字光点连成算式链，可连续两击。",
+        "Lv7–9 通明": "尾巴扫出算式光幕，算式自动推导，命中后短暂减速。"
+      },
+      "effect": "E=5.2U；通明伤害约初悟3.2倍。"
+    },
+    {
+      "resource_id": "shuxue.skill.s1.02",
+      "root_node": "SKILL_S1_02",
+      "skill_name": "简单逻辑链",
+      "stage_id": "mengqi",
+      "pet_resource_id": "shuxue.yinhu.stage1",
+      "path": "技能/mengqi_02_简单逻辑链.glb",
+      "static_effect": true,
+      "triangles": 48202,
+      "bytes": 1428472,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06130218878388405,
+          2.3283064365386963e-10,
+          -0.06130218878388405
+        ],
+        "max": [
+          0.06130218878388405,
+          0.09956321865320206,
+          0.06130218878388405
+        ]
+      },
+      "category": "攻击·精神·远程",
+      "domain": "推理意识（如果……那么……）",
+      "lineage": "简单逻辑链→规律归纳→逻辑锁链",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "狐眼亮起，吐出条件与结论组成的小光链。",
+        "Lv4–6 熟稔": "光链串起三步推理，连续削弱对手连招。",
+        "Lv7–9 通明": "推理链织成逻辑锁网，错误前提被锁链缠住。"
+      },
+      "effect": "E=5.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s1.03",
+      "root_node": "SKILL_S1_03",
+      "skill_name": "图形搭构",
+      "stage_id": "mengqi",
+      "pet_resource_id": "shuxue.yinhu.stage1",
+      "path": "技能/mengqi_03_图形搭构.glb",
+      "static_effect": true,
+      "triangles": 18032,
+      "bytes": 549540,
+      "bounds_gltf_m": {
+        "min": [
+          -0.061302173882722855,
+          2.3283064365386963e-10,
+          -0.061302173882722855
+        ],
+        "max": [
+          0.061302173882722855,
+          0.10252262651920319,
+          0.061302173882722855
+        ]
+      },
+      "category": "防御",
+      "domain": "空间观念与几何直观",
+      "lineage": "图形搭构→平面解构→立体重构",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "狐爪虚划，三角形、正方形拼成小光盾。",
+        "Lv4–6 熟稔": "光盾可拆分重组，自动补上被击破的一角。",
+        "Lv7–9 通明": "周身浮起几何构件，瞬间搭成立体几何堡垒。"
+      },
+      "effect": "E=5.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s1.04",
+      "root_node": "SKILL_S1_04",
+      "skill_name": "规律启蒙",
+      "stage_id": "mengqi",
+      "pet_resource_id": "shuxue.yinhu.stage1",
+      "path": "技能/mengqi_04_规律启蒙.glb",
+      "static_effect": true,
+      "triangles": 24918,
+      "bytes": 766848,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06737956404685974,
+          2.3283064365386963e-10,
+          -0.06130218878388405
+        ],
+        "max": [
+          0.06737956404685974,
+          0.10801868885755539,
+          0.06130218878388405
+        ]
+      },
+      "category": "信息·侦查",
+      "domain": "数据意识与创新意识（找规律）",
+      "lineage": "规律启蒙→数据归纳→概率推演",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "骰子光点与图案卡片浮现，找出简单重复规律。",
+        "Lv4–6 熟稔": "规律卡片连成预测光带，可预判对手下一招类型。",
+        "Lv7–9 通明": "规律光带织成概率预示环，标出对手招式落点。"
+      },
+      "effect": "E=4.8U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s1.05",
+      "root_node": "SKILL_S1_05",
+      "skill_name": "量估预判",
+      "stage_id": "mengqi",
+      "pet_resource_id": "shuxue.yinhu.stage1",
+      "path": "技能/mengqi_05_量估预判.glb",
+      "static_effect": true,
+      "triangles": 23217,
+      "bytes": 737888,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06130220368504524,
+          2.3283064365386963e-10,
+          -0.06130220368504524
+        ],
+        "max": [
+          0.06130220368504524,
+          0.10759591311216354,
+          0.06130220368504524
+        ]
+      },
+      "category": "辅助·作战",
+      "domain": "量感、估测（长度、面积、体积）",
+      "lineage": "量估预判→比例推算→极限测算",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "眼中展开标尺虚影，估算攻击距离与范围。",
+        "Lv4–6 熟稔": "标尺化作测量光环，自动提示走位与技能最佳落点。",
+        "Lv7–9 通明": "量估光域展开，全队技能范围与时机被精确校准。"
+      },
+      "effect": "E=5.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s1.06",
+      "root_node": "SKILL_S1_06",
+      "skill_name": "生活算题",
+      "stage_id": "mengqi",
+      "pet_resource_id": "shuxue.yinhu.stage1",
+      "path": "技能/mengqi_06_生活算题.glb",
+      "static_effect": true,
+      "triangles": 25512,
+      "bytes": 736408,
+      "bounds_gltf_m": {
+        "min": [
+          -0.061302199959754944,
+          2.3283064365386963e-10,
+          -0.061302199959754944
+        ],
+        "max": [
+          0.061302199959754944,
+          0.09032712876796722,
+          0.061302199959754944
+        ]
+      },
+      "category": "辅助·生活·长期·成长推进",
+      "domain": "购物找零、时间安排、简单规划",
+      "lineage": "蒙启境生活辅助",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "陪主人做购物找零、时间安排等生活计算。",
+        "Lv4–6 熟稔": "能帮忙列简单计划表，避免重复与遗漏。",
+        "Lv7–9 通明": "养成检查数量、核对安排的习惯，长期有效。"
+      },
+      "effect": "生活当量L=2，不入对战平均。"
+    },
+    {
+      "resource_id": "shuxue.skill.s2.01",
+      "root_node": "SKILL_S2_01",
+      "skill_name": "代数推演",
+      "stage_id": "jingjin",
+      "pet_resource_id": "shuxue.yinhu.stage2",
+      "path": "技能/jingjin_01_代数推演.glb",
+      "static_effect": true,
+      "triangles": 40708,
+      "bytes": 1135268,
+      "bounds_gltf_m": {
+        "min": [
+          -0.14361251890659332,
+          4.656612873077393e-10,
+          -0.13445110619068146
+        ],
+        "max": [
+          0.1436125636100769,
+          0.20002159476280212,
+          0.13445110619068146
+        ]
+      },
+      "category": "攻击·精神·远程",
+      "domain": "代数式、方程与函数初步",
+      "lineage": "数感演算→代数推演→推演演算",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "尾尖划出代数式光带，化简后射出光弹。",
+        "Lv4–6 熟稔": "光带列成方程组，双式联立封住对手两个招式。",
+        "Lv7–9 通明": "函数图象在周身展开，曲线轨迹自动锁定对手。"
+      },
+      "effect": "E=12.5U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s2.02",
+      "root_node": "SKILL_S2_02",
+      "skill_name": "规律归纳",
+      "stage_id": "jingjin",
+      "pet_resource_id": "shuxue.yinhu.stage2",
+      "path": "技能/jingjin_02_规律归纳.glb",
+      "static_effect": true,
+      "triangles": 41738,
+      "bytes": 1191860,
+      "bounds_gltf_m": {
+        "min": [
+          -0.13445107638835907,
+          0.0,
+          -0.13445107638835907
+        ],
+        "max": [
+          0.13445107638835907,
+          0.2107761800289154,
+          0.13445107638835907
+        ]
+      },
+      "category": "信息·侦查",
+      "domain": "推理能力（归纳、猜想、证明）",
+      "lineage": "简单逻辑链→规律归纳→逻辑锁链",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "狐爪点出数列或图形规律光点，提出猜想。",
+        "Lv4–6 熟稔": "猜想连成推理路径，标出对手连招漏洞。",
+        "Lv7–9 通明": "推理路径自动补全成证明，对手虚假规律当场崩解。"
+      },
+      "effect": "E=11.5U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s2.03",
+      "root_node": "SKILL_S2_03",
+      "skill_name": "平面解构",
+      "stage_id": "jingjin",
+      "pet_resource_id": "shuxue.yinhu.stage2",
+      "path": "技能/jingjin_03_平面解构.glb",
+      "static_effect": true,
+      "triangles": 20424,
+      "bytes": 582492,
+      "bounds_gltf_m": {
+        "min": [
+          -0.13445106148719788,
+          0.0,
+          -0.13445106148719788
+        ],
+        "max": [
+          0.13445106148719788,
+          0.20515379309654236,
+          0.13445106148719788
+        ]
+      },
+      "category": "防御＋攻击·精神",
+      "domain": "空间观念、几何直观（平面几何）",
+      "lineage": "图形搭构→平面解构→立体重构",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "三角形、平行四边形光盾展开，可挡一次正面攻击。",
+        "Lv4–6 熟稔": "光盾沿辅助线拆解重排，反弹部分伤害。",
+        "Lv7–9 通明": "平面几何阵图铺展，将对手招式分解为基本图形逐一化解。"
+      },
+      "effect": "E=12.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s2.04",
+      "root_node": "SKILL_S2_04",
+      "skill_name": "数据归纳",
+      "stage_id": "jingjin",
+      "pet_resource_id": "shuxue.yinhu.stage2",
+      "path": "技能/jingjin_04_数据归纳.glb",
+      "static_effect": true,
+      "triangles": 22868,
+      "bytes": 648904,
+      "bounds_gltf_m": {
+        "min": [
+          -0.13445110619068146,
+          4.656612873077393e-10,
+          -0.13445110619068146
+        ],
+        "max": [
+          0.13445110619068146,
+          0.20742522180080414,
+          0.13445110619068146
+        ]
+      },
+      "category": "信息·侦查",
+      "domain": "数据观念（统计图表、平均数）",
+      "lineage": "规律启蒙→数据归纳→概率推演",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "狐尾扫出条形图，读出对手攻击的数值特征。",
+        "Lv4–6 熟稔": "图表汇成数据画像，标出招式高低频分布。",
+        "Lv7–9 通明": "数据画像预测对手下一步行动，并为全队提供命中修正。"
+      },
+      "effect": "E=12.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s2.05",
+      "root_node": "SKILL_S2_05",
+      "skill_name": "比例推算",
+      "stage_id": "jingjin",
+      "pet_resource_id": "shuxue.yinhu.stage2",
+      "path": "技能/jingjin_05_比例推算.glb",
+      "static_effect": true,
+      "triangles": 29852,
+      "bytes": 831396,
+      "bounds_gltf_m": {
+        "min": [
+          -0.13445115089416504,
+          0.0,
+          -0.13445115089416504
+        ],
+        "max": [
+          0.13445115089416504,
+          0.20139020681381226,
+          0.13445115089416504
+        ]
+      },
+      "category": "辅助·作战",
+      "domain": "模型意识（比、比例、相似）",
+      "lineage": "量估预判→比例推算→极限测算",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "狐眼展开比例尺，估算战场距离与攻击倍率。",
+        "Lv4–6 熟稔": "比例尺化为相似光影，可复制己方一个小型护盾。",
+        "Lv7–9 通明": "比例光域展开，全队技能范围与伤害按最优比例校准。"
+      },
+      "effect": "E=12.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s2.06",
+      "root_node": "SKILL_S2_06",
+      "skill_name": "建模实习",
+      "stage_id": "jingjin",
+      "pet_resource_id": "shuxue.yinhu.stage2",
+      "path": "技能/jingjin_06_建模实习.glb",
+      "static_effect": true,
+      "triangles": 32767,
+      "bytes": 938660,
+      "bounds_gltf_m": {
+        "min": [
+          -0.13445110619068146,
+          0.0,
+          -0.13445110619068146
+        ],
+        "max": [
+          0.13445110619068146,
+          0.18081355094909668,
+          0.13445110619068146
+        ]
+      },
+      "category": "辅助·生活·长期·成长推进",
+      "domain": "模型意识与应用意识（简单数学建模）",
+      "lineage": "建模实习→建模实战",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "陪主人把生活问题画成图表、列成算式。",
+        "Lv4–6 熟稔": "能做简单测量、统计与方案比较。",
+        "Lv7–9 通明": "形成提出问题、建立模型、检验结果的习惯。"
+      },
+      "effect": "生活当量L=5，不入对战平均。"
+    },
+    {
+      "resource_id": "shuxue.skill.s3.01",
+      "root_node": "SKILL_S3_01",
+      "skill_name": "推演演算",
+      "stage_id": "tongda",
+      "pet_resource_id": "shuxue.yinhu.stage3",
+      "path": "技能/tongda_01_推演演算.glb",
+      "static_effect": true,
+      "triangles": 31299,
+      "bytes": 921132,
+      "bounds_gltf_m": {
+        "min": [
+          -0.2779533565044403,
+          0.0,
+          -0.24630674719810486
+        ],
+        "max": [
+          0.2779533267021179,
+          0.3961549401283264,
+          0.24630674719810486
+        ]
+      },
+      "category": "攻击·精神·远程＋辅助·作战",
+      "domain": "预备知识、函数主线",
+      "lineage": "数感演算→代数推演→推演演算",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "尾尖划出公式光带，现场推导并射出光弹。",
+        "Lv4–6 熟稔": "公式光带列成推导链，多步联演并修补己方逻辑。",
+        "Lv7–9 通明": "满空公式化作演算光瀑，函数曲线环身，连续推演锁定破绽。"
+      },
+      "effect": "E=30.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s3.02",
+      "root_node": "SKILL_S3_02",
+      "skill_name": "逻辑锁链",
+      "stage_id": "tongda",
+      "pet_resource_id": "shuxue.yinhu.stage3",
+      "path": "技能/tongda_02_逻辑锁链.glb",
+      "static_effect": true,
+      "triangles": 21369,
+      "bytes": 717988,
+      "bounds_gltf_m": {
+        "min": [
+          -0.24630673229694366,
+          9.313225746154785e-10,
+          -0.24630673229694366
+        ],
+        "max": [
+          0.24630673229694366,
+          0.3465687334537506,
+          0.24630673229694366
+        ]
+      },
+      "category": "攻击·精神·远程＋控制",
+      "domain": "集合与常用逻辑用语",
+      "lineage": "简单逻辑链→规律归纳→逻辑锁链",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "狐眼亮起，条件与结论结成逻辑光链，缠住一个招式。",
+        "Lv4–6 熟稔": "光链串成推理锁阵，错误前提被逐步锁死。",
+        "Lv7–9 通明": "逻辑锁链织成天罗地网，对手循环论证被彻底封死。"
+      },
+      "effect": "E=28.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s3.03",
+      "root_node": "SKILL_S3_03",
+      "skill_name": "立体重构",
+      "stage_id": "tongda",
+      "pet_resource_id": "shuxue.yinhu.stage3",
+      "path": "技能/tongda_03_立体重构.glb",
+      "static_effect": true,
+      "triangles": 10447,
+      "bytes": 351284,
+      "bounds_gltf_m": {
+        "min": [
+          -0.24843011796474457,
+          9.313225746154785e-10,
+          -0.24630677700042725
+        ],
+        "max": [
+          0.24843011796474457,
+          0.4161734879016876,
+          0.24630677700042725
+        ]
+      },
+      "category": "防御＋攻击·精神",
+      "domain": "几何与代数（立体几何、解析几何、向量）",
+      "lineage": "图形搭构→平面解构→立体重构",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "狐爪虚划，立体几何光盾展开挡下一次正面攻击。",
+        "Lv4–6 熟稔": "光盾沿截面拆解重排，反弹部分伤害。",
+        "Lv7–9 通明": "立体几何构件腾空重组，将对手招式分解为基本几何体逐一化解。"
+      },
+      "effect": "E=29.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s3.04",
+      "root_node": "SKILL_S3_04",
+      "skill_name": "概率推演",
+      "stage_id": "tongda",
+      "pet_resource_id": "shuxue.yinhu.stage3",
+      "path": "技能/tongda_04_概率推演.glb",
+      "static_effect": true,
+      "triangles": 23228,
+      "bytes": 698448,
+      "bounds_gltf_m": {
+        "min": [
+          -0.24630670249462128,
+          9.313225746154785e-10,
+          -0.24630676209926605
+        ],
+        "max": [
+          0.24630682170391083,
+          0.3772185742855072,
+          0.24630676209926605
+        ]
+      },
+      "category": "信息·侦查＋辅助·作战",
+      "domain": "概率与统计",
+      "lineage": "规律启蒙→数据归纳→概率推演",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "骰子与统计图表浮现，读出对手招式的概率特征。",
+        "Lv4–6 熟稔": "图表汇成概率分布图，预测下一招类型与落点。",
+        "Lv7–9 通明": "概率云图覆盖战场，为全队提供闪避与命中修正。"
+      },
+      "effect": "E=27.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s3.05",
+      "root_node": "SKILL_S3_05",
+      "skill_name": "极限测算",
+      "stage_id": "tongda",
+      "pet_resource_id": "shuxue.yinhu.stage3",
+      "path": "技能/tongda_05_极限测算.glb",
+      "static_effect": true,
+      "triangles": 22085,
+      "bytes": 665808,
+      "bounds_gltf_m": {
+        "min": [
+          -0.2737066447734833,
+          0.0,
+          -0.24630674719810486
+        ],
+        "max": [
+          0.27370667457580566,
+          0.3961549401283264,
+          0.24630674719810486
+        ]
+      },
+      "category": "辅助·作战＋攻击·精神",
+      "domain": "数量关系、导数及其应用",
+      "lineage": "量估预判→比例推算→极限测算",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "眼中展开切线光影，估算变化率并提示走位时机。",
+        "Lv4–6 熟稔": "切线光域展开，全队技能节奏按最优变化率校准。",
+        "Lv7–9 通明": "极限光域锁定战场一瞬，对手招式变化被提前算尽并反制。"
+      },
+      "effect": "E=26.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s3.06",
+      "root_node": "SKILL_S3_06",
+      "skill_name": "建模实战",
+      "stage_id": "tongda",
+      "pet_resource_id": "shuxue.yinhu.stage3",
+      "path": "技能/tongda_06_建模实战.glb",
+      "static_effect": true,
+      "triangles": 40930,
+      "bytes": 1177036,
+      "bounds_gltf_m": {
+        "min": [
+          -0.2630899250507355,
+          9.313225746154785e-10,
+          -0.24630674719810486
+        ],
+        "max": [
+          0.26308998465538025,
+          0.36218151450157166,
+          0.24630674719810486
+        ]
+      },
+      "category": "辅助·作战＋控制",
+      "domain": "数学建模活动与探究",
+      "lineage": "生活算题→建模实习→建模实战",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "尾尖划出问题模型，将战场因素转成变量与约束。",
+        "Lv4–6 熟稔": "模型展开成约束光阵，限制对手行动并优化己方路径。",
+        "Lv7–9 通明": "实景建模领域展开，全场局势被抽象为可解模型，逐步算优。"
+      },
+      "effect": "E=28.0U。"
+    },
+    {
+      "resource_id": "shuxue.skill.s3.07",
+      "root_node": "SKILL_S3_07",
+      "skill_name": "错题诊疗",
+      "stage_id": "tongda",
+      "pet_resource_id": "shuxue.yinhu.stage3",
+      "path": "技能/tongda_07_错题诊疗.glb",
+      "static_effect": true,
+      "triangles": 32215,
+      "bytes": 938284,
+      "bounds_gltf_m": {
+        "min": [
+          -0.24630677700042725,
+          9.313225746154785e-10,
+          -0.24630677700042725
+        ],
+        "max": [
+          0.24630677700042725,
+          0.331240177154541,
+          0.24630677700042725
+        ]
+      },
+      "category": "辅助·生活·长期·成长推进",
+      "domain": "错题复盘与漏洞修补",
+      "lineage": "通达境生活辅助",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "陪主人整理错题，标注错误原因与正确解法。",
+        "Lv4–6 熟稔": "自动归类薄弱知识点，推送针对性复盘。",
+        "Lv7–9 通明": "形成阶段成长诊断报告，修补长期逻辑漏洞。"
+      },
+      "effect": "生活当量L=10，不入对战平均。"
+    },
+    {
+      "resource_id": "shuxue.skill.s3.08",
+      "root_node": "SKILL_S3_08",
+      "skill_name": "万理归宗",
+      "stage_id": "tongda",
+      "pet_resource_id": "shuxue.yinhu.stage3",
+      "path": "技能/tongda_08_万理归宗.glb",
+      "static_effect": true,
+      "triangles": 26188,
+      "bytes": 782076,
+      "bounds_gltf_m": {
+        "min": [
+          -0.24957983195781708,
+          9.313225746154785e-10,
+          -0.24630682170391083
+        ],
+        "max": [
+          0.24957983195781708,
+          0.44250282645225525,
+          0.24630670249462128
+        ]
+      },
+      "category": "终结技",
+      "domain": "数学万象全域终结技",
+      "lineage": "通达境专属；任一技能达到Lv7解锁",
+      "visual_level": "终结技代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "",
+        "Lv4–6 熟稔": "",
+        "Lv7–9 通明": "几何、代数、概率、函数之光汇成数学星穹，大范围逻辑压制、拆解敌方防御并修补己方全部逻辑链。"
+      },
+      "effect": "发动时占用该回合全部能量，不占常驻技能位。"
+    }
+  ],
+  "skill_summary": {
+    "combat": 16,
+    "life_auxiliary": 3,
+    "ultimate": 1,
+    "total": 20
+  }
+}
