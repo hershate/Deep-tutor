@@ -21,6 +21,7 @@
 *.exe -text
 *.dll -text
 *.ico -text
+*.glb -text
 *.png -text
 *.jpg -text
 *.woff -text

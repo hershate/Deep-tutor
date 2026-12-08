@@ -32,6 +32,7 @@ import { isNavigationPage, primaryForPage, primaryNavigation, tutorSessionTitles
 import { achievementSummary, buildAchievements } from '../src/game/achievements.ts'
 import { characterCatalog, characterLoreSource, characterSkillCounts, loreChapters, parseCharacterLore, realmRules } from '../src/game/characterCatalog.ts'
 import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
+import { qingqueModelScale, qingqueViewMetrics } from '../src/game/qingqueScene.ts'
 
 /** 读取前端源文件（用于「行为只能靠源码断言」的场景） */
 function readSource(relative) {
@@ -1403,4 +1404,81 @@ test('1.2.1：游戏写操作、刷新与轮询不被旧响应覆盖', () => {
   const shop = readSource('../src/pages/GachaShop.tsx')
   assert.ok(shop.includes('return loadAll()'))
   assert.ok(!shop.includes('return gameBackend.getShop()'))
+})
+
+test('1.2.2：31 个 GLB 的稳定 ID、根节点、LOD 与面数均匹配接入清单', () => {
+  const manifestUrl = new URL('../src/assets/qingque/manifest.json', import.meta.url)
+  const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'))
+  assert.equal(manifest.schema_version, 1)
+  assert.deepEqual(manifest.coordinate_system, {
+    unit: 'meter', up_axis: '+Y', forward_axis: '+Z', pivot: 'bottom_center', format: 'glTF 2.0 Binary (GLB)',
+  })
+  assert.equal(manifest.pets.length, 3)
+  assert.equal(manifest.skills.length, 22)
+  const resources = [...manifest.pets.flatMap(pet => pet.lods.map(lod => ({ ...lod, resourceId: pet.resource_id, stageId: pet.stage_id }))), ...manifest.skills.map(skill => ({ ...skill, resourceId: skill.resource_id, stageId: skill.stage_id }))]
+  assert.equal(resources.length, 31)
+  assert.equal(new Set(manifest.pets.map(pet => pet.resource_id)).size, 3)
+  assert.equal(new Set(manifest.skills.map(skill => skill.resource_id)).size, 22)
+  assert.equal(new Set(resources.map(item => `${item.resourceId}:${item.path}`)).size, 31)
+  for (const pet of manifest.pets) {
+    assert.deepEqual(pet.lods.map(lod => lod.geometry_ratio), [1, 0.55, 0.25])
+    assert.equal(pet.rigged, false)
+    assert.deepEqual(pet.animations, [])
+  }
+  assert.deepEqual(manifest.pets.map(pet => pet.height_m), [0.18, 0.36, 0.6])
+
+  for (const resource of resources) {
+    const [directory, file] = resource.path.split('/')
+    const target = directory === '宠物' ? 'pets' : 'skills'
+    const bytes = readFileSync(new URL(`../src/assets/qingque/${target}/${file}`, import.meta.url))
+    assert.equal(bytes.readUInt32LE(0), 0x46546c67, `${resource.path} 必须是 GLB`)
+    assert.equal(bytes.readUInt32LE(4), 2, `${resource.path} 必须使用 glTF 2.0`)
+    assert.equal(bytes.readUInt32LE(8), bytes.length, `${resource.path} 声明长度必须等于文件长度`)
+    const jsonLength = bytes.readUInt32LE(12)
+    assert.equal(bytes.readUInt32LE(16), 0x4e4f534a, `${resource.path} 首块必须是 JSON`)
+    const json = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8'))
+    assert.ok(json.nodes.some(node => node.name === resource.root_node), `${resource.path} 缺少 ${resource.root_node}`)
+    assert.ok(!json.animations?.length, `${resource.path} 应保持静态模型边界`)
+    let triangles = 0
+    for (const mesh of json.meshes ?? []) {
+      for (const primitive of mesh.primitives ?? []) {
+        const accessor = json.accessors[primitive.indices ?? primitive.attributes.POSITION]
+        triangles += accessor.count / 3
+      }
+    }
+    assert.equal(triangles, resource.triangles, `${resource.path} 面数必须与接入清单一致`)
+    assert.ok(resource.bounds_gltf_m.min.every(Number.isFinite) && resource.bounds_gltf_m.max.every(Number.isFinite))
+  }
+  const component = readSource('../src/components/GLBModel.tsx')
+  assert.ok(component.includes('new THREE.LOD()'))
+  assert.ok(component.includes('lod.update(camera)'))
+  assert.ok(component.includes('lod.position.set'))
+  assert.ok(component.includes('lod.scale.setScalar'))
+})
+
+test('1.2.2：预览保留真实米制高度，并按模型尺寸适配取景和 LOD', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../src/assets/qingque/manifest.json', import.meta.url), 'utf8'))
+  for (const pet of manifest.pets) {
+    for (const lod of pet.lods) {
+      const sourceHeight = lod.bounds_gltf_m.max[1] - lod.bounds_gltf_m.min[1]
+      assert.ok(Math.abs(qingqueModelScale(pet.height_m, sourceHeight) - 1) < 1e-6, `${pet.display_name} 不得被统一放大`)
+    }
+  }
+  for (const height of [0.1, 0.18, 0.36, 0.6]) {
+    const view = qingqueViewMetrics(height)
+    for (const [index, expected] of [0, 4.4 * height / 1.35, 7.5 * height / 1.35].entries()) {
+      assert.ok(Math.abs(view.lodDistances[index] - expected) < 1e-12)
+    }
+    assert.ok(view.cameraPosition.every(Number.isFinite))
+    assert.ok(view.near < view.minDistance)
+    assert.ok(view.maxDistance > view.lodDistances[2])
+    assert.ok(Math.abs(view.gridSize - 4 * height / 1.35) < 1e-12)
+  }
+  assert.throws(() => qingqueViewMetrics(0), /模型接入高度必须是正数/)
+  const component = readSource('../src/components/GLBModel.tsx')
+  assert.ok(component.includes('qingqueModelScale(heightM, size.y)'))
+  assert.ok(component.includes('view.lodDistances[model.spec.lod]'))
+  assert.ok(!component.includes('1.35 / Math.max(size.y'))
+  const collection = readSource('../src/pages/Collection.tsx')
+  assert.ok(collection.includes('heightM={modelSkill.bounds_gltf_m.max[1] - modelSkill.bounds_gltf_m.min[1]}'))
 })

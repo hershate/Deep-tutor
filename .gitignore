@@ -8,6 +8,7 @@
 /data/
 /backend/data/
 /REF
+/模型组/
 
 # Old Python-era pytest cache with a broken ACL: cannot be opened or deleted
 # without elevation; ignore it until it is removed manually.

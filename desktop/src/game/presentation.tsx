@@ -1,5 +1,8 @@
+import { lazy, Suspense } from 'react'
 import type { GamePet } from '../backend/game'
 import { assetManifest } from './assetManifest'
+import { qingquePetFor } from './qingqueAssets'
+const GLBModel = lazy(() => import('../components/GLBModel'))
 
 export type PetMood = 'happy' | 'neutral' | 'sad' | 'weakened'
 export type PetAction = 'feed' | 'clean' | 'comfort' | 'levelUp' | 'promote'
@@ -12,6 +15,7 @@ export interface PetStageProps {
   mood: PetMood
   action?: PetAction
   size: 'sm' | 'lg'
+  enableModel?: boolean
 }
 
 export function derivePetMood(pet: GamePet): PetMood {
@@ -47,10 +51,13 @@ export function PetStage(props: PetStageProps) {
     const manifestKey = `${props.line}:${props.career ?? 'pre'}`
     const asset = assetManifest.pets[manifestKey] ?? assetManifest.pets[props.line]
     if (asset) return <img className={`pet-stage pet-stage-${props.size} pet-asset`} src={asset} alt={`${name}伙伴`} />
-    return <span className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-mood-${props.mood} ${props.action ? `pet-action-${props.action}` : ''}`} role="img" aria-label={`${name}伙伴，等级 ${props.level}，${props.mood}`} title={props.action ? `${name} · ${props.action}` : name}>
+    const fallback = <span className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-mood-${props.mood} ${props.action ? `pet-action-${props.action}` : ''}`} role="img" aria-label={`${name}伙伴，等级 ${props.level}，${props.mood}`} title={props.action ? `${name} · ${props.action}` : name}>
       <svg viewBox="0 0 120 120" aria-hidden="true"><PetDrawing line={props.line} /></svg>
       {props.career && <span className="pet-career-mark">职</span>}
     </span>
+    const model = props.enableModel === false ? null : qingquePetFor(props.line, props.level, props.career)
+    if (model) return <Suspense fallback={fallback}><GLBModel title={model.display_name} resourceId={model.resource_id} heightM={model.height_m} lods={model.lods} compact={props.size === 'sm'} className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-glb pet-mood-${props.mood}`} fallback={fallback} /></Suspense>
+    return fallback
   } catch (error) {
     console.error('PetStage 渲染失败（不影响业务）', error)
     return null
