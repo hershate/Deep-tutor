@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "pets": {
+    "yuwen.qingque.stage1": "pets/01_LOD0_正面.png",
+    "yuwen.qingque.stage2": "pets/02_LOD0_正面.png",
+    "yuwen.qingque.stage3": "pets/03_LOD0_正面.png"
+  },
+  "skills": {
+    "yuwen.skill.s1.01": "skills/Smengqi_01_识字星芒.png",
+    "yuwen.skill.s1.02": "skills/Smengqi_02_儿歌共鸣.png",
+    "yuwen.skill.s1.03": "skills/Smengqi_03_道理小辩.png",
+    "yuwen.skill.s1.04": "skills/Smengqi_04_小故事检索.png",
+    "yuwen.skill.s1.05": "skills/Smengqi_05_生活认读.png",
+    "yuwen.skill.s1.06": "skills/Smengqi_06_童谣哼唱.png",
+    "yuwen.skill.s1.07": "skills/Smengqi_07_涂鸦小笺.png",
+    "yuwen.skill.s2.01": "skills/Sjingjin_08_积字成章.png",
+    "yuwen.skill.s2.02": "skills/Sjingjin_09_课文意境.png",
+    "yuwen.skill.s2.03": "skills/Sjingjin_10_正反立论.png",
+    "yuwen.skill.s2.04": "skills/Sjingjin_11_短篇典故.png",
+    "yuwen.skill.s2.05": "skills/Sjingjin_12_实用文书.png",
+    "yuwen.skill.s2.06": "skills/Sjingjin_13_课文朗诵.png",
+    "yuwen.skill.s2.07": "skills/Sjingjin_14_丹青小卷.png",
+    "yuwen.skill.s3.01": "skills/Stongda_15_文辞编织.png",
+    "yuwen.skill.s3.02": "skills/Stongda_16_意境共鸣.png",
+    "yuwen.skill.s3.03": "skills/Stongda_17_思辨拆解.png",
+    "yuwen.skill.s3.04": "skills/Stongda_18_典故检索.png",
+    "yuwen.skill.s3.05": "skills/Stongda_19_文书为盾.png",
+    "yuwen.skill.s3.06": "skills/Stongda_20_吟诵之力.png",
+    "yuwen.skill.s3.07": "skills/Stongda_21_文墨日记.png",
+    "yuwen.skill.s3.08": "skills/Stongda_22_文心长河.png"
+  }
+}

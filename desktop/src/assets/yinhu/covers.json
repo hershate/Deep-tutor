@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "pets": {
+    "shuxue.yinhu.stage1": "pets/01_LOD0_正面.png",
+    "shuxue.yinhu.stage2": "pets/02_LOD0_正面.png",
+    "shuxue.yinhu.stage3": "pets/03_LOD0_正面.png"
+  },
+  "skills": {
+    "shuxue.skill.s1.01": "skills/Smengqi_01_数感演算.png",
+    "shuxue.skill.s1.02": "skills/Smengqi_02_简单逻辑链.png",
+    "shuxue.skill.s1.03": "skills/Smengqi_03_图形搭构.png",
+    "shuxue.skill.s1.04": "skills/Smengqi_04_规律启蒙.png",
+    "shuxue.skill.s1.05": "skills/Smengqi_05_量估预判.png",
+    "shuxue.skill.s1.06": "skills/Smengqi_06_生活算题.png",
+    "shuxue.skill.s2.01": "skills/Sjingjin_07_代数推演.png",
+    "shuxue.skill.s2.02": "skills/Sjingjin_08_规律归纳.png",
+    "shuxue.skill.s2.03": "skills/Sjingjin_09_平面解构.png",
+    "shuxue.skill.s2.04": "skills/Sjingjin_10_数据归纳.png",
+    "shuxue.skill.s2.05": "skills/Sjingjin_11_比例推算.png",
+    "shuxue.skill.s2.06": "skills/Sjingjin_12_建模实习.png",
+    "shuxue.skill.s3.01": "skills/Stongda_13_推演演算.png",
+    "shuxue.skill.s3.02": "skills/Stongda_14_逻辑锁链.png",
+    "shuxue.skill.s3.03": "skills/Stongda_15_立体重构.png",
+    "shuxue.skill.s3.04": "skills/Stongda_16_概率推演.png",
+    "shuxue.skill.s3.05": "skills/Stongda_17_极限测算.png",
+    "shuxue.skill.s3.06": "skills/Stongda_18_建模实战.png",
+    "shuxue.skill.s3.07": "skills/Stongda_19_错题诊疗.png",
+    "shuxue.skill.s3.08": "skills/Stongda_20_万理归宗.png"
+  }
+}
