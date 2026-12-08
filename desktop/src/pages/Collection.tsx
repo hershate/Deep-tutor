@@ -14,6 +14,7 @@ import type { QuestionSubject } from '../backend/practice'
 import GLBModel from '../components/GLBModel'
 import { qingquePets, qingqueSkills } from '../game/qingqueAssets'
 import { yinhuPets, yinhuSkills } from '../game/yinhuAssets'
+import { modelCoverFor } from '../game/modelCovers'
 
 const modelPets = [...qingquePets, ...yinhuPets]
 const modelSkills = [...qingqueSkills, ...yinhuSkills]
@@ -147,7 +148,7 @@ export default function Collection({ notify, onNavigate }: { notify: (message: s
           const visualLine = character.playableLine ?? (character.id === 'it-lightfox' ? 'math' : character.id === 'art-peacock' ? 'english' : character.group === '理数组' ? 'physics' : 'chinese')
           const counts = characterSkillCounts(character)
           return <button className="character-card" key={character.id} onClick={() => setSelectedCharacter(character)}>
-            <div className="character-visual"><PetStage line={visualLine} level={currentPet?.level ?? 1} career={currentPet?.career ?? null} appearance={{}} mood={currentPet ? derivePetMood(currentPet) : 'neutral'} size="lg" enableModel={false} /><span>谱系示意</span></div>
+            <div className="character-visual"><PetStage line={visualLine} level={currentPet?.level ?? 1} career={currentPet?.career ?? null} appearance={{}} mood={currentPet ? derivePetMood(currentPet) : 'neutral'} size="lg" /><span>谱系示意</span></div>
             <div className="character-copy"><Badge tone={character.realm === '通达境' ? 'amber' : 'blue'}>{character.realm}</Badge><h2>{character.name}</h2><p>{character.role}</p><div className="character-facts"><span>对战 {counts.battle} · 生活 {counts.life}</span><span>{character.group}</span>{character.ultimate && <span>终结技</span>}{currentPet ? <strong>当前养成 Lv.{currentPet.level}</strong> : <span>设定谱系</span>}</div></div>
           </button>
         })}</div> : <EmptyState title="没有匹配的人物卡" description="尝试搜索“光鳞狐”“彩羽孔雀”“递归回滚”，或切换境界。" action={<Button onClick={() => { setCharacterQuery(''); setRealmFilter('全部') }}>清空筛选</Button>} />}
@@ -158,12 +159,12 @@ export default function Collection({ notify, onNavigate }: { notify: (message: s
         <div className="model-resource-grid">
           <div className="model-resource-item">
             <label>伙伴阶段<select value={modelPetId} onChange={event => setModelPetId(event.target.value)}><optgroup label="语文 · 青雀">{qingquePets.map(pet => <option key={pet.resource_id} value={pet.resource_id}>{pet.display_name} · {pet.height_m.toFixed(2)} 米</option>)}</optgroup><optgroup label="数学 · 银狐">{yinhuPets.map(pet => <option key={pet.resource_id} value={pet.resource_id}>{pet.display_name} · {pet.height_m.toFixed(2)} 米</option>)}</optgroup></select></label>
-            <GLBModel title={modelPet.display_name} resourceId={modelPet.resource_id} heightM={modelPet.height_m} lods={modelPet.lods} />
+            <GLBModel title={modelPet.display_name} resourceId={modelPet.resource_id} heightM={modelPet.height_m} lods={modelPet.lods} fallback={<img className="model-cover" src={modelCoverFor(modelPet.resource_id) ?? undefined} alt={`${modelPet.display_name}静态封面`} />} />
             <div className="model-resource-facts">{modelPet.lods.map(lod => <span key={lod.lod}>LOD{lod.lod} · {lod.triangles.toLocaleString()} 三角面 · {Math.round(lod.geometry_ratio * 100)}% 几何</span>)}</div>
           </div>
           <div className="model-resource-item">
             <label>独立技能<select value={modelSkillId} onChange={event => setModelSkillId(event.target.value)}><optgroup label="语文 · 青雀">{qingqueSkills.map(skill => <option key={skill.resource_id} value={skill.resource_id}>{skill.resource_id} · {skill.skill_name}</option>)}</optgroup><optgroup label="数学 · 银狐">{yinhuSkills.map(skill => <option key={skill.resource_id} value={skill.resource_id}>{skill.resource_id} · {skill.skill_name}</option>)}</optgroup></select></label>
-            <GLBModel title={`技能 · ${modelSkill.skill_name}`} resourceId={modelSkill.resource_id} heightM={modelSkill.bounds_gltf_m.max[1] - modelSkill.bounds_gltf_m.min[1]} lods={[modelSkillLod]} allowTransform />
+            <GLBModel title={`技能 · ${modelSkill.skill_name}`} resourceId={modelSkill.resource_id} heightM={modelSkill.bounds_gltf_m.max[1] - modelSkill.bounds_gltf_m.min[1]} lods={[modelSkillLod]} allowTransform fallback={<img className="model-cover" src={modelCoverFor(modelSkill.resource_id) ?? undefined} alt={`${modelSkill.skill_name}静态封面`} />} />
             <div className="model-resource-facts"><span>{modelSkill.category} · {modelSkill.domain}</span><span>{modelSkill.triangles.toLocaleString()} 三角面 · 静态模型 · 可独立加载</span><span>{modelSkill.effect}</span></div>
           </div>
         </div>
@@ -185,7 +186,7 @@ export default function Collection({ notify, onNavigate }: { notify: (message: s
     </>}
     <Modal open={Boolean(selectedCharacter)} onClose={() => setSelectedCharacter(null)} title={selectedCharacter?.name ?? '人物卡'} wide>
       {selectedCharacter && <div className="character-detail">
-        <div className="character-detail-hero"><div><PetStage line={selectedCharacter.playableLine ?? (selectedCharacter.id === 'it-lightfox' ? 'math' : selectedCharacter.id === 'art-peacock' ? 'english' : selectedCharacter.group === '理数组' ? 'physics' : 'chinese')} level={overview?.pets.find(pet => pet.line === selectedCharacter.playableLine)?.level ?? 1} career={overview?.pets.find(pet => pet.line === selectedCharacter.playableLine)?.career ?? null} appearance={{}} mood="neutral" size="lg" enableModel={false} /><span className="character-visual-caption">谱系示意，非独立实装形象</span></div><div><Badge tone="blue">{selectedCharacter.realm} · {selectedCharacter.group}</Badge><h2>{selectedCharacter.name}</h2><p>{selectedCharacter.role}</p><dl className="character-profile"><div><dt>动物类型</dt><dd>{selectedCharacter.animal}</dd></div><div><dt>蜕形与分化</dt><dd>{selectedCharacter.origin}</dd></div><div><dt>外貌</dt><dd>{selectedCharacter.appearance}</dd></div><div><dt>性格</dt><dd>{selectedCharacter.personality}</dd></div><div><dt>弱点</dt><dd>{selectedCharacter.weakness}</dd></div></dl>{selectedCharacter.playableLine ? <Badge tone="green">对应九领域真实养成线 · 不共享设定等级</Badge> : <Badge tone="neutral">设定集展示 · 未开放独立养成</Badge>}</div></div>
+        <div className="character-detail-hero"><div><PetStage line={selectedCharacter.playableLine ?? (selectedCharacter.id === 'it-lightfox' ? 'math' : selectedCharacter.id === 'art-peacock' ? 'english' : selectedCharacter.group === '理数组' ? 'physics' : 'chinese')} level={overview?.pets.find(pet => pet.line === selectedCharacter.playableLine)?.level ?? 1} career={overview?.pets.find(pet => pet.line === selectedCharacter.playableLine)?.career ?? null} appearance={{}} mood="neutral" size="lg" /><span className="character-visual-caption">谱系示意，非独立实装形象</span></div><div><Badge tone="blue">{selectedCharacter.realm} · {selectedCharacter.group}</Badge><h2>{selectedCharacter.name}</h2><p>{selectedCharacter.role}</p><dl className="character-profile"><div><dt>动物类型</dt><dd>{selectedCharacter.animal}</dd></div><div><dt>蜕形与分化</dt><dd>{selectedCharacter.origin}</dd></div><div><dt>外貌</dt><dd>{selectedCharacter.appearance}</dd></div><div><dt>性格</dt><dd>{selectedCharacter.personality}</dd></div><div><dt>弱点</dt><dd>{selectedCharacter.weakness}</dd></div></dl>{selectedCharacter.playableLine ? <Badge tone="green">对应九领域真实养成线 · 不共享设定等级</Badge> : <Badge tone="neutral">设定集展示 · 未开放独立养成</Badge>}</div></div>
         <div className="character-skill-index" aria-label="本卡技能索引">{selectedCharacter.skills.map(skill => <span key={skill.name} className={skill.kind === '生活' ? 'is-life' : ''}><strong>{skill.name}</strong><small>{skill.kind} · {skill.type}</small></span>)}</div>
         {selectedCharacter.ultimate && <section className="character-ultimate"><h3>终结技 · 通达境通明阶设定</h3><p>{selectedCharacter.ultimate}</p><small>任一技能达到 Lv7 解锁；占用当回合全部能量，不占常驻技能位。此机制尚未接入当前秘境。</small></section>}
         <section className="character-full-lore"><h3>完整人物卡</h3><p className="form-help">以下为原文谱系、知识板块与初悟／熟稔／通明三档效果；不表示当前存档已经习得或解锁。</p><LoreMarkdown source={selectedCharacter.content} /></section>

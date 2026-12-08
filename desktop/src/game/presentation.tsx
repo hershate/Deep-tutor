@@ -3,6 +3,7 @@ import type { GamePet } from '../backend/game'
 import { assetManifest } from './assetManifest'
 import { qingquePetFor } from './qingqueAssets'
 import { yinhuPetFor } from './yinhuAssets'
+import { modelCoverFor } from './modelCovers'
 const GLBModel = lazy(() => import('../components/GLBModel'))
 
 export type PetMood = 'happy' | 'neutral' | 'sad' | 'weakened'
@@ -16,7 +17,7 @@ export interface PetStageProps {
   mood: PetMood
   action?: PetAction
   size: 'sm' | 'lg'
-  enableModel?: boolean
+  interactiveModel?: boolean
 }
 
 export function derivePetMood(pet: GamePet): PetMood {
@@ -47,21 +48,23 @@ function PetDrawing({ line }: { line: string }) {
 }
 
 export function PetStage(props: PetStageProps) {
+  const name = petLineNames[props.line] ?? props.line
+  const fallback = <span className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-mood-${props.mood} ${props.action ? `pet-action-${props.action}` : ''}`} role="img" aria-label={`${name}伙伴，等级 ${props.level}，${props.mood}`} title={props.action ? `${name} · ${props.action}` : name}>
+    <svg viewBox="0 0 120 120" aria-hidden="true"><PetDrawing line={props.line} /></svg>
+    {props.career && <span className="pet-career-mark">职</span>}
+  </span>
   try {
-    const name = petLineNames[props.line] ?? props.line
     const manifestKey = `${props.line}:${props.career ?? 'pre'}`
     const asset = assetManifest.pets[manifestKey] ?? assetManifest.pets[props.line]
     if (asset) return <img className={`pet-stage pet-stage-${props.size} pet-asset`} src={asset} alt={`${name}伙伴`} />
-    const fallback = <span className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-mood-${props.mood} ${props.action ? `pet-action-${props.action}` : ''}`} role="img" aria-label={`${name}伙伴，等级 ${props.level}，${props.mood}`} title={props.action ? `${name} · ${props.action}` : name}>
-      <svg viewBox="0 0 120 120" aria-hidden="true"><PetDrawing line={props.line} /></svg>
-      {props.career && <span className="pet-career-mark">职</span>}
-    </span>
-    const model = props.enableModel === false ? null : qingquePetFor(props.line, props.level, props.career) ?? yinhuPetFor(props.line, props.level, props.career)
-    if (model) return <Suspense fallback={fallback}><GLBModel title={model.display_name} resourceId={model.resource_id} heightM={model.height_m} lods={model.lods} compact={props.size === 'sm'} className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-glb pet-mood-${props.mood}`} fallback={fallback} /></Suspense>
-    return fallback
+    const model = qingquePetFor(props.line, props.level, props.career) ?? yinhuPetFor(props.line, props.level, props.career)
+    const cover = model ? modelCoverFor(model.resource_id) : null
+    const staticStage = cover ? <img className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-mood-${props.mood}`} src={cover} alt={`${model?.display_name ?? name}静态封面`} draggable={false} /> : fallback
+    if (props.interactiveModel && model) return <Suspense fallback={staticStage}><GLBModel title={model.display_name} resourceId={model.resource_id} heightM={model.height_m} lods={model.lods} compact className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-glb pet-mood-${props.mood}`} fallback={staticStage} /></Suspense>
+    return staticStage
   } catch (error) {
     console.error('PetStage 渲染失败（不影响业务）', error)
-    return null
+    return fallback
   }
 }
 

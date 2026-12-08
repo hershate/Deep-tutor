@@ -33,6 +33,7 @@ import { achievementSummary, buildAchievements } from '../src/game/achievements.
 import { characterCatalog, characterLoreSource, characterSkillCounts, loreChapters, parseCharacterLore, realmRules } from '../src/game/characterCatalog.ts'
 import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
 import { qingqueModelScale, qingqueViewMetrics } from '../src/game/qingqueScene.ts'
+import { normalizeModelMetadata } from '../src/game/modelLoader.ts'
 
 /** 读取前端源文件（用于「行为只能靠源码断言」的场景） */
 function readSource(relative) {
@@ -1539,10 +1540,52 @@ test('1.2.3：数学银狐 29 个 GLB、稳定 ID、米制高度与页面映射�
   assert.ok(assets.includes("career ? 'tongda' : level >= 30 ? 'jingjin' : 'mengqi'"))
   const presentation = readSource('../src/game/presentation.tsx')
   assert.ok(presentation.includes('?? yinhuPetFor(props.line, props.level, props.career)'))
-  assert.ok(presentation.includes('props.enableModel === false'))
+  assert.ok(presentation.includes('props.interactiveModel && model'))
   const collection = readSource('../src/pages/Collection.tsx')
   assert.ok(collection.includes('const modelPets = [...qingquePets, ...yinhuPets]'))
   assert.ok(collection.includes('const modelSkills = [...qingqueSkills, ...yinhuSkills]'))
   assert.ok(collection.includes('label="数学 · 银狐"'))
   assert.ok(collection.includes('不改变既有技能解锁、战斗判定或经济数值'))
+})
+
+test('1.2.3：字符串 pivot 不再污染三维坐标，48 张静态封面按稳定 ID 对应', () => {
+  const numericPivot = [1, 2, 3]
+  const metadata = { nodes: [{ extras: { pivot: 'bottom_center', resource_id: 'pet' } }, { extras: { pivot: numericPivot } }] }
+  normalizeModelMetadata(metadata)
+  assert.equal(metadata.nodes[0].extras.pivot, undefined)
+  assert.equal(metadata.nodes[0].extras.pivot_name, 'bottom_center')
+  assert.equal(metadata.nodes[0].extras.resource_id, 'pet')
+  assert.equal(metadata.nodes[1].extras.pivot, numericPivot, '真正的数组 pivot 不得被删除')
+  for (const family of ['qingque', 'yinhu']) {
+    const covers = JSON.parse(readFileSync(new URL(`../src/assets/${family}/covers.json`, import.meta.url), 'utf8'))
+    const manifest = JSON.parse(readFileSync(new URL(`../src/assets/${family}/manifest.json`, import.meta.url), 'utf8'))
+    assert.deepEqual(Object.keys(covers.pets).sort(), manifest.pets.map(pet => pet.resource_id).sort())
+    assert.deepEqual(Object.keys(covers.skills).sort(), manifest.skills.map(skill => skill.resource_id).sort())
+    for (const relative of [...Object.values(covers.pets), ...Object.values(covers.skills)]) {
+      assert.match(relative, /^(pets|skills)\/[^/]+\.png$/)
+      const png = readFileSync(new URL(`../src/assets/${family}/previews/${relative}`, import.meta.url))
+      assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+      assert.ok(png.length > 1000)
+    }
+  }
+  const component = readSource('../src/components/GLBModel.tsx')
+  assert.ok(component.includes('createModelLoader()'))
+  assert.ok(component.includes('renderer.render(scene, camera)\n      setLoading(false)'))
+  assert.ok(component.includes('lods.length > 1 &&'), '单文件技能不得提供不存在的 LOD1/2')
+  assert.ok(component.includes('{fallback}<span className="model-loading-note">'))
+  assert.ok(component.includes('{fallback}<span>{error}</span>'))
+})
+
+test('1.2.3：伙伴卡片默认静态封面，选中详情不显示 LOD 工具栏', () => {
+  const presentation = readSource('../src/game/presentation.tsx')
+  assert.ok(presentation.includes('const staticStage = cover ? <img'))
+  assert.ok(presentation.includes('if (props.interactiveModel && model)'))
+  assert.ok(presentation.includes('lods={model.lods} compact className'))
+  assert.ok(presentation.includes('return fallback'))
+  const nursery = readSource('../src/pages/Nursery.tsx')
+  assert.ok(nursery.includes('size="lg" interactiveModel'))
+  const collection = readSource('../src/pages/Collection.tsx')
+  assert.ok(collection.includes('modelCoverFor(modelPet.resource_id)'))
+  assert.ok(collection.includes('modelCoverFor(modelSkill.resource_id)'))
+  assert.ok(!collection.includes('enableModel='))
 })

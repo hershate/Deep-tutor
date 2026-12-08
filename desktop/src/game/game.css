@@ -15,6 +15,7 @@
 .game-tabs button.active { border-color: var(--accent); color: var(--accent); font-weight: 700; }
 
 .pet-stage { --pet-ink: var(--accent); --pet-bg: var(--accent-soft); --pet-detail: var(--accent-bright); position: relative; display: inline-grid; place-items: center; flex-shrink: 0; border: 1px solid color-mix(in oklch, var(--pet-ink) 28%, var(--border)); border-radius: 24px; background: var(--pet-bg); color: var(--pet-ink); }
+img.pet-stage { object-fit: contain; }
 .pet-stage-sm { width: 54px; height: 54px; border-radius: 16px; }
 .pet-stage-lg { width: 148px; height: 148px; }
 .pet-stage svg { width: 92%; height: 92%; overflow: visible; }
@@ -357,10 +358,10 @@
 .model-lod-buttons button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .model-viewport { position: relative; width: 100%; height: 340px; min-height: 240px; overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: radial-gradient(circle at 50% 35%, var(--surface-raised), var(--surface-soft)); }
 .model-viewport canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-.model-loading { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; background: color-mix(in oklch, var(--surface) 72%, transparent); color: var(--muted); font-size: 13px; text-align: center; }
-.model-error { position: absolute; inset: 0; display: grid; place-items: center; gap: 8px; padding: 12px; background: var(--surface-soft); text-align: center; }
-.model-error > span:first-child { color: var(--muted); font-size: 12px; }
-.model-error .pet-stage { width: 100%; height: 100%; border: 0; }
+.model-loading, .model-error { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; padding: 0; background: var(--surface-soft); color: var(--muted); font-size: 12px; text-align: center; }
+.model-loading .pet-stage, .model-loading .model-cover, .model-error .pet-stage, .model-error .model-cover { width: 100%; height: 100%; min-height: 0; border: 0; object-fit: contain; }
+.model-loading-note { justify-self: center; padding: 7px 10px; }
+.model-error > span:last-child { align-self: center; padding: 7px 10px; }
 .model-status { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
 .model-transform { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .model-transform label { color: var(--text-secondary); font-size: 12px; }

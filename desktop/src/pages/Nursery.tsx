@@ -185,7 +185,7 @@ export default function Nursery({ notify }: { notify: (message: string) => void 
       </article>)}</section>
 
       {pet && <section className="nursery-hero surface">
-        <div className="nursery-hero-visual"><PetStage line={pet.line} level={pet.level} career={pet.career} appearance={pet.appearance ?? {}} mood={derivePetMood(pet)} size="lg" action={busy === 'upgrade' ? 'levelUp' : busy === 'promote' ? 'promote' : undefined} /><Badge tone={pet.weakenedSince ? 'red' : 'green'}>{petStatusName(pet)}</Badge></div>
+        <div className="nursery-hero-visual"><PetStage line={pet.line} level={pet.level} career={pet.career} appearance={pet.appearance ?? {}} mood={derivePetMood(pet)} size="lg" interactiveModel action={busy === 'upgrade' ? 'levelUp' : busy === 'promote' ? 'promote' : undefined} /><Badge tone={pet.weakenedSince ? 'red' : 'green'}>{petStatusName(pet)}</Badge></div>
         <div className="nursery-hero-copy"><div className="nursery-title-line"><div><h2>{petLineNames[selectedLine]}伙伴</h2><p>{pet.career ? `${pet.career} 职业线 · 等级上限 100` : '预大学形态 · 60 级后可转职'}</p></div><strong className="nursery-level">Lv.{pet.level}</strong></div><PetStatusMeters pet={pet} />
           <div className="nursery-care-actions"><Button variant="secondary" size="sm" disabled={busy !== '' || pet.hunger >= 100} onClick={() => care('feed')}>{pet.hunger >= 100 ? '饱食已满' : '喂食 · 5 能量'}</Button><Button variant="secondary" size="sm" disabled={busy !== '' || pet.cleanliness >= 100} onClick={() => care('clean')}>{pet.cleanliness >= 100 ? '清洁已满' : '清洁 · 5 能量'}</Button><Button variant="secondary" size="sm" disabled={busy !== '' || pet.mood >= 100} onClick={() => care('comfort')}>{pet.mood >= 100 ? '心情已满' : '哄慰 · 5 能量'}</Button></div>
         </div>

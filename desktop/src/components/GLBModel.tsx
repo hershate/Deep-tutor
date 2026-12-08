@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { createModelLoader } from '../game/modelLoader'
 import type { QingqueLod } from '../game/qingqueAssets'
 import { qingqueModelScale, qingqueViewMetrics } from '../game/qingqueScene'
 
@@ -48,7 +48,7 @@ export default function GLBModel({ title, resourceId, heightM, lods, fallback, a
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
     } catch {
       setLoading(false)
-      setError('当前环境无法创建 WebGL 渲染器，已保留内置伙伴形象。')
+      setError('当前环境无法创建 WebGL 渲染器，已保留静态封面。')
       return
     }
     setLoading(true)
@@ -137,7 +137,7 @@ export default function GLBModel({ title, resourceId, heightM, lods, fallback, a
       frame = requestAnimationFrame(animate)
     }
 
-    const loader = new GLTFLoader()
+    const loader = createModelLoader()
     Promise.all(lods.map(async spec => {
       const gltf = await loader.loadAsync(spec.url)
       const root = gltf.scene
@@ -164,6 +164,7 @@ export default function GLBModel({ title, resourceId, heightM, lods, fallback, a
       }
       applyMode()
       applyTransform()
+      renderer.render(scene, camera)
       setLoading(false)
       animate()
     }).catch(cause => {
@@ -201,15 +202,15 @@ export default function GLBModel({ title, resourceId, heightM, lods, fallback, a
     {!compact && <div className="model-toolbar">
       <div><strong>{title}</strong><code>{resourceId}</code></div>
       <div className="model-lod-buttons" aria-label="模型细节级别">
-        {(['auto', 0, 1, 2] as LodMode[]).map(item => <button key={item} type="button" className={mode === item ? 'active' : ''} aria-pressed={mode === item} onClick={() => chooseMode(item)}>{item === 'auto' ? '自动 LOD' : `LOD${item}`}</button>)}
+        {lods.length > 1 && (['auto', 0, 1, 2] as LodMode[]).map(item => <button key={item} type="button" className={mode === item ? 'active' : ''} aria-pressed={mode === item} onClick={() => chooseMode(item)}>{item === 'auto' ? '自动 LOD' : `LOD${item}`}</button>)}
         <button type="button" onClick={() => controlsRef.current?.reset()}>复位视角</button>
       </div>
     </div>}
     <div className="model-viewport" ref={container}>
-      {loading && <div className="model-loading" role="status">正在加载真实 GLB 模型…</div>}
-      {error && <div className="model-error" role="alert"><span>{error}</span>{fallback}</div>}
+      {loading && <div className="model-loading" role="status">{fallback}<span className="model-loading-note">三维预览加载中…</span></div>}
+      {error && <div className="model-error" role="alert">{fallback}<span>{error}</span></div>}
     </div>
-    {!compact && <div className="model-status"><span>当前 LOD{currentLod} · 滚轮缩放会触发自动切换</span><span>接入高度 {heightM.toFixed(2)} 米 · 原点底部中心 · +Y 向上 / +Z 正面</span></div>}
+    {!compact && <div className="model-status"><span>{lods.length > 1 ? `当前 LOD${currentLod} · 滚轮缩放会触发自动切换` : '独立技能模型 · 静态资源'}</span><span>接入高度 {heightM.toFixed(2)} 米 · 原点底部中心 · +Y 向上 / +Z 正面</span></div>}
     {allowTransform && !compact && <div className="model-transform">
       <button type="button" className={!visible ? 'active' : ''} aria-pressed={!visible} onClick={() => setVisible(current => !current)}>{visible ? '隐藏技能模型' : '显示技能模型'}</button>
       {(['x', 'y', 'z'] as const).map(axis => <label key={axis}>{axis.toUpperCase()} 位移 {transform[axis].toFixed(2)}<input type="range" min="-1" max="1" step="0.01" value={transform[axis]} onChange={event => setTransform(current => ({ ...current, [axis]: Number(event.target.value) }))} /></label>)}
