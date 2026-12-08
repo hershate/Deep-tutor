@@ -8,7 +8,7 @@
 
 | 命令 | 实际动作 |
 |---|---|
-| `make lint` | Rust 格式检查、六处版本一致性、架构文档命令指标核对、TypeScript/Vite 生产构建、npm runtime 与 dev 双口径审计 |
+| `make lint` | Rust 格式检查、六处版本一致性、架构文档命令指标核对、TypeScript/Vite 生产构建、npm audit（runtime 严格零漏洞 + dev 例外感知） |
 | `make test` | 先跑 Node 自带的构建脚本与前端回归测试，再在 `desktop/src-tauri` 执行 `cargo test --release --locked -- --test-threads=1` |
 | `make dev-smoke` | 检查 43198 端口，启动 strictPort Vite，断言应用挂载标记，终止自身进程树并清理该端口残留监听 |
 | `make check` | `lint + test + dev-smoke` |

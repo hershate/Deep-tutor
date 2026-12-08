@@ -57,10 +57,10 @@ sequenceDiagram
 flowchart TD
     A[Store::open] --> B[解析 root / owner 路径]
     B --> C[配置 WAL / 外键 / busy_timeout / synchronous]
-    C --> D{数据库版本高于 4?}
+    C --> D{数据库版本高于 5?}
     D -->|是| E[unsupported_schema]
     D -->|否| F[建立通用表并计算指纹]
-    F --> G{指纹一致且版本不低于 4?}
+    F --> G{指纹一致且版本不低于 5?}
     G -->|是| H[直接使用]
     G -->|否| I[执行 15 项幂等迁移]
     I --> J[写入指纹和 schema_version]
