@@ -13,6 +13,10 @@ import type { PageId } from '../data'
 import type { QuestionSubject } from '../backend/practice'
 import GLBModel from '../components/GLBModel'
 import { qingquePets, qingqueSkills } from '../game/qingqueAssets'
+import { yinhuPets, yinhuSkills } from '../game/yinhuAssets'
+
+const modelPets = [...qingquePets, ...yinhuPets]
+const modelSkills = [...qingqueSkills, ...yinhuSkills]
 
 const lines = Object.keys(petLineNames) as QuestionSubject[]
 const tabs = ['伙伴图鉴', '人物卡与谱系', '模型资源', '学习成就', '经济账本']
@@ -83,8 +87,8 @@ export default function Collection({ notify, onNavigate }: { notify: (message: s
     && `${character.name}${character.subject}${character.content}${character.ultimate ?? ''}`.toLowerCase().includes(characterQuery.trim().toLowerCase()),
   )
   const activeChapter = loreChapters.find(chapter => chapter.id === chapterId) ?? loreChapters[0]
-  const modelPet = qingquePets.find(pet => pet.resource_id === modelPetId) ?? qingquePets[0]
-  const modelSkill = qingqueSkills.find(skill => skill.resource_id === modelSkillId) ?? qingqueSkills[0]
+  const modelPet = modelPets.find(pet => pet.resource_id === modelPetId) ?? modelPets[0]
+  const modelSkill = modelSkills.find(skill => skill.resource_id === modelSkillId) ?? modelSkills[0]
   const modelSkillLod = { lod: 0 as const, root_node: modelSkill.root_node, geometry_ratio: 1, triangles: modelSkill.triangles, bytes: modelSkill.bytes, bounds_gltf_m: modelSkill.bounds_gltf_m, url: modelSkill.url }
 
   const loadMoreLedger = () => {
@@ -150,20 +154,20 @@ export default function Collection({ notify, onNavigate }: { notify: (message: s
       </section>}
 
       {tab === '模型资源' && <section className="collection-section">
-        <SectionHeader title="语文青雀 · GLB 模型资源" description="直接读取接入清单中的 resource_id、路径、面数、包围盒与人物卡说明。9 个宠物 LOD 与 22 个独立技能均为本地真实 GLB，不使用预览图冒充三维模型。" />
+        <SectionHeader title="学科伙伴 · GLB 模型资源" description="直接读取青雀与银狐接入清单中的 resource_id、路径、面数、包围盒与人物卡说明。18 个宠物 LOD 与 42 个独立技能均为本地真实 GLB，不使用预览图冒充三维模型。" />
         <div className="model-resource-grid">
           <div className="model-resource-item">
-            <label>伙伴阶段<select value={modelPetId} onChange={event => setModelPetId(event.target.value)}>{qingquePets.map(pet => <option key={pet.resource_id} value={pet.resource_id}>{pet.display_name} · {pet.height_m.toFixed(2)} 米</option>)}</select></label>
+            <label>伙伴阶段<select value={modelPetId} onChange={event => setModelPetId(event.target.value)}><optgroup label="语文 · 青雀">{qingquePets.map(pet => <option key={pet.resource_id} value={pet.resource_id}>{pet.display_name} · {pet.height_m.toFixed(2)} 米</option>)}</optgroup><optgroup label="数学 · 银狐">{yinhuPets.map(pet => <option key={pet.resource_id} value={pet.resource_id}>{pet.display_name} · {pet.height_m.toFixed(2)} 米</option>)}</optgroup></select></label>
             <GLBModel title={modelPet.display_name} resourceId={modelPet.resource_id} heightM={modelPet.height_m} lods={modelPet.lods} />
             <div className="model-resource-facts">{modelPet.lods.map(lod => <span key={lod.lod}>LOD{lod.lod} · {lod.triangles.toLocaleString()} 三角面 · {Math.round(lod.geometry_ratio * 100)}% 几何</span>)}</div>
           </div>
           <div className="model-resource-item">
-            <label>独立技能<select value={modelSkillId} onChange={event => setModelSkillId(event.target.value)}>{qingqueSkills.map(skill => <option key={skill.resource_id} value={skill.resource_id}>{skill.resource_id} · {skill.skill_name}</option>)}</select></label>
+            <label>独立技能<select value={modelSkillId} onChange={event => setModelSkillId(event.target.value)}><optgroup label="语文 · 青雀">{qingqueSkills.map(skill => <option key={skill.resource_id} value={skill.resource_id}>{skill.resource_id} · {skill.skill_name}</option>)}</optgroup><optgroup label="数学 · 银狐">{yinhuSkills.map(skill => <option key={skill.resource_id} value={skill.resource_id}>{skill.resource_id} · {skill.skill_name}</option>)}</optgroup></select></label>
             <GLBModel title={`技能 · ${modelSkill.skill_name}`} resourceId={modelSkill.resource_id} heightM={modelSkill.bounds_gltf_m.max[1] - modelSkill.bounds_gltf_m.min[1]} lods={[modelSkillLod]} allowTransform />
             <div className="model-resource-facts"><span>{modelSkill.category} · {modelSkill.domain}</span><span>{modelSkill.triangles.toLocaleString()} 三角面 · 静态模型 · 可独立加载</span><span>{modelSkill.effect}</span></div>
           </div>
         </div>
-        <details className="setting-note"><summary>坐标与资源接入规范</summary><p>glTF 2.0 Binary · 1 单位＝1 米 · +Y 向上 · +Z 为正面 · 原点位于底部中心。当前资源为静态模型，不含骨骼、动画或碰撞体。预览图与资源总览保留在用户提供的原压缩包中，不作为运行时三维替代。</p></details>
+        <details className="setting-note"><summary>坐标与资源接入规范</summary><p>glTF 2.0 Binary · 1 单位＝1 米 · +Y 向上 · +Z 为正面 · 原点位于底部中心。当前资源为静态模型，不含骨骼、动画或碰撞体；技能说明来自接入清单，不改变既有技能解锁、战斗判定或经济数值。预览图与资源总览保留在用户提供的原压缩包中，不作为运行时三维替代。</p></details>
       </section>}
 
       {tab === '学习成就' && <section className="collection-section"><SectionHeader title="真实学习里程碑" description="只奖励已经发生的学习与收集行为，不设置点击应用或无效日常任务。" />

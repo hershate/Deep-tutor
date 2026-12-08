@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import type { GamePet } from '../backend/game'
 import { assetManifest } from './assetManifest'
 import { qingquePetFor } from './qingqueAssets'
+import { yinhuPetFor } from './yinhuAssets'
 const GLBModel = lazy(() => import('../components/GLBModel'))
 
 export type PetMood = 'happy' | 'neutral' | 'sad' | 'weakened'
@@ -55,7 +56,7 @@ export function PetStage(props: PetStageProps) {
       <svg viewBox="0 0 120 120" aria-hidden="true"><PetDrawing line={props.line} /></svg>
       {props.career && <span className="pet-career-mark">职</span>}
     </span>
-    const model = props.enableModel === false ? null : qingquePetFor(props.line, props.level, props.career)
+    const model = props.enableModel === false ? null : qingquePetFor(props.line, props.level, props.career) ?? yinhuPetFor(props.line, props.level, props.career)
     if (model) return <Suspense fallback={fallback}><GLBModel title={model.display_name} resourceId={model.resource_id} heightM={model.height_m} lods={model.lods} compact={props.size === 'sm'} className={`pet-stage pet-stage-${props.size} pet-line-${props.line} pet-glb pet-mood-${props.mood}`} fallback={fallback} /></Suspense>
     return fallback
   } catch (error) {

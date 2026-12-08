@@ -1482,3 +1482,67 @@ test('1.2.2：预览保留真实米制高度，并按模型尺寸适配取景和
   const collection = readSource('../src/pages/Collection.tsx')
   assert.ok(collection.includes('heightM={modelSkill.bounds_gltf_m.max[1] - modelSkill.bounds_gltf_m.min[1]}'))
 })
+
+test('1.2.3：数学银狐 29 个 GLB、稳定 ID、米制高度与页面映射完整接入', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../src/assets/yinhu/manifest.json', import.meta.url), 'utf8'))
+  assert.equal(manifest.schema_version, 1)
+  assert.deepEqual(manifest.coordinate_system, {
+    unit: 'meter', up_axis: '+Y', forward_axis: '+Z', pivot: 'bottom_center', format: 'glTF 2.0 Binary (GLB)',
+  })
+  assert.deepEqual(manifest.pets.map(pet => pet.resource_id), ['shuxue.yinhu.stage1', 'shuxue.yinhu.stage2', 'shuxue.yinhu.stage3'])
+  assert.deepEqual(manifest.pets.map(pet => pet.height_m), [0.22, 0.45, 0.75])
+  assert.equal(manifest.skills.length, 20)
+  assert.equal(manifest.skill_summary.total, 20)
+  const resources = [...manifest.pets.flatMap(pet => pet.lods.map(lod => ({ ...lod, resourceId: pet.resource_id, heightM: pet.height_m }))), ...manifest.skills.map(skill => ({ ...skill, resourceId: skill.resource_id }))]
+  assert.equal(resources.length, 29)
+  assert.equal(new Set(manifest.skills.map(skill => skill.resource_id)).size, 20)
+  for (const pet of manifest.pets) {
+    assert.deepEqual(pet.lods.map(lod => lod.geometry_ratio), [1, 0.55, 0.25])
+    assert.equal(pet.rigged, false)
+    assert.deepEqual(pet.animations, [])
+  }
+  for (const resource of resources) {
+    const [directory, file] = resource.path.split('/')
+    const target = directory === '宠物' ? 'pets' : directory === '技能' ? 'skills' : null
+    assert.ok(target && file, `${resource.path} 路径必须受清单约束`)
+    const bytes = readFileSync(new URL(`../src/assets/yinhu/${target}/${file}`, import.meta.url))
+    assert.equal(bytes.length, resource.bytes)
+    assert.equal(bytes.readUInt32LE(0), 0x46546c67)
+    assert.equal(bytes.readUInt32LE(4), 2)
+    assert.equal(bytes.readUInt32LE(8), bytes.length)
+    const jsonLength = bytes.readUInt32LE(12)
+    assert.equal(bytes.readUInt32LE(16), 0x4e4f534a)
+    const gltf = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8'))
+    const roots = gltf.nodes.filter(node => node.name === resource.root_node)
+    assert.equal(roots.length, 1, `${resource.path} 必须有唯一根节点`)
+    assert.equal(roots[0].extras?.resource_id, resource.resourceId, `${resource.path} 节点稳定 ID 必须匹配清单`)
+    assert.ok(!gltf.animations?.length, `${resource.path} 应保持静态模型边界`)
+    let triangles = 0
+    for (const mesh of gltf.meshes ?? []) {
+      for (const primitive of mesh.primitives ?? []) {
+        triangles += gltf.accessors[primitive.indices ?? primitive.attributes.POSITION].count / 3
+      }
+    }
+    assert.equal(triangles, resource.triangles)
+    assert.ok(resource.bounds_gltf_m.min.every(Number.isFinite) && resource.bounds_gltf_m.max.every(Number.isFinite))
+    assert.ok(Math.abs(resource.bounds_gltf_m.min[1]) < 1e-6, `${resource.path} 原点必须贴地`)
+    if (resource.heightM) {
+      const sourceHeight = resource.bounds_gltf_m.max[1] - resource.bounds_gltf_m.min[1]
+      assert.ok(Math.abs(qingqueModelScale(resource.heightM, sourceHeight) - 1) < 1e-6)
+    }
+  }
+  const qingque = JSON.parse(readFileSync(new URL('../src/assets/qingque/manifest.json', import.meta.url), 'utf8'))
+  const ids = [...qingque.pets, ...qingque.skills, ...manifest.pets, ...manifest.skills].map(item => item.resource_id)
+  assert.equal(new Set(ids).size, ids.length, '跨学科 resource_id 不得冲突')
+  const assets = readSource('../src/game/yinhuAssets.ts')
+  assert.ok(assets.includes("if (line !== 'math') return null"))
+  assert.ok(assets.includes("career ? 'tongda' : level >= 30 ? 'jingjin' : 'mengqi'"))
+  const presentation = readSource('../src/game/presentation.tsx')
+  assert.ok(presentation.includes('?? yinhuPetFor(props.line, props.level, props.career)'))
+  assert.ok(presentation.includes('props.enableModel === false'))
+  const collection = readSource('../src/pages/Collection.tsx')
+  assert.ok(collection.includes('const modelPets = [...qingquePets, ...yinhuPets]'))
+  assert.ok(collection.includes('const modelSkills = [...qingqueSkills, ...yinhuSkills]'))
+  assert.ok(collection.includes('label="数学 · 银狐"'))
+  assert.ok(collection.includes('不改变既有技能解锁、战斗判定或经济数值'))
+})

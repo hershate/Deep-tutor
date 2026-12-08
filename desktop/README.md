@@ -4,13 +4,13 @@
 
 一级导航依次为方舟老师、今日、学习、成长，知海论坛独立其后。方舟老师统一承载问学对话、共学笔记、资料与 Wiki、方舟智核和方舟工坊；学习计划显示为共育航线，养成所显示为方舟培育舱，学习社区显示为同舟会。内部 PageId 与协议标识保持兼容。
 
-语文青雀三阶段 LOD 和 22 个独立技能通过 Three.js／WebGL 在「图鉴与成就 → 模型资源」中实际加载，支持距离或手动 LOD、技能隐藏、移动、缩放和复位；资源为静态模型，不包含骨骼、动画或碰撞体。人物卡列表继续使用轻量内置形象，避免批量创建 WebGL 上下文。
+语文青雀与数学银狐三阶段 LOD、42 个独立技能通过 Three.js／WebGL 在「图鉴与成就 → 模型资源」中实际加载，支持距离或手动 LOD、技能隐藏、移动、缩放和复位；资源为静态模型，不包含骨骼、动画或碰撞体。人物卡列表继续使用轻量内置形象，避免批量创建 WebGL 上下文。
 
 ## 目录
 
 | 路径 | 作用 |
 |---|---|
-| `src/`、`public/` | 应用页面、组件、样式与静态资产；`src/assets/qingque/` 保存青雀 GLB 与接入清单 |
+| `src/`、`public/` | 应用页面、组件、样式与静态资产；`src/assets/qingque/`、`src/assets/yinhu/` 分别保存青雀、银狐 GLB 与接入清单 |
 | `src/backend/` | Tauri commands/events 客户端与状态恢复 |
 | `index.html`、`vite.config.ts`、`tsconfig.json` | Vite/TypeScript 入口与配置 |
 | `package.json`、`package-lock.json` | 界面依赖与 Tauri CLI |
