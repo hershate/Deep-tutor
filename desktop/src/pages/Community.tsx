@@ -15,7 +15,7 @@ const tabs = [
 
 type SocialTab = typeof tabs[number][0]
 
-export default function Community({ notify, onNavigate }: { notify: (message: string) => void; onNavigate: (page: PageId) => void }) {
+export default function Community({ notify, onNavigate, gameUIEnabled }: { notify: (message: string) => void; onNavigate: (page: PageId) => void; gameUIEnabled: boolean }) {
   const [data, setData] = useState<CommunityOverview | null>(null)
   const [tab, setTab] = useState<SocialTab>('groups')
   const [modal, setModal] = useState<'group' | 'room' | null>(null)
@@ -111,7 +111,7 @@ export default function Community({ notify, onNavigate }: { notify: (message: st
     <div className="community-layout"><main>
       <div className="community-toolbar"><div className="library-tabs">{tabs.map(([id, label]) => <button key={id} className={tab === id ? 'active' : ''} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div></div>
       {tab === 'friends' && <>{serviceUnavailable}<EmptyState title="同舟好友尚未接入远程服务" description="好友申请、接受、备注、删除和屏蔽会在真实账号与服务接入后开放；当前不展示虚构好友或在线状态。" /></>}
-      {tab === 'teams' && <>{serviceUnavailable}<EmptyState title="远航小队尚未接入远程服务" description="小队邀请、准备与退出需要真实成员和持久化服务。现有秘境仍可单人挑战，判分与奖励始终独立。" action={<Button variant="secondary" onClick={() => onNavigate('dungeon')}>查看单人秘境</Button>} /></>}
+      {tab === 'teams' && <>{serviceUnavailable}<EmptyState title="远航小队尚未接入远程服务" description="小队邀请、准备与退出需要真实成员和持久化服务。现有秘境仍可单人挑战，判分与奖励始终独立。" action={gameUIEnabled ? <Button variant="secondary" onClick={() => onNavigate('dungeon')}>查看单人秘境</Button> : undefined} /></>}
       {tab === 'groups' && <>
         <div className="section-actions"><Button variant="secondary" onClick={() => setModal('group')}><Plus size={16} />创建共学舟群</Button><Button onClick={() => setModal('room')}><CalendarClock size={16} />安排共学日程</Button></div>
         <div className="group-grid">{data?.groups.map(group => <article className="group-card" key={group.id}><div className="group-card-head"><Users size={22} /><Badge tone={group.joined ? 'green' : 'neutral'}>{group.joined ? '已加入' : '本机舟群'}</Badge></div><h2>{group.name}</h2><p>{group.topic}</p><div><span>{group.memberCount} 位本机成员</span><span>{group.schedule}</span></div><Button variant={group.joined ? 'secondary' : 'primary'} disabled={busy} onClick={() => void toggleGroup(group.id, !group.joined)}>{group.joined ? '退出舟群' : '加入舟群'}<ArrowRight size={16} /></Button></article>)}{data && !data.groups.length && <EmptyState title="还没有本机共学舟群" description="创建舟群、设置共学主题与常规时间，再决定是否加入。" action={<Button onClick={() => setModal('group')}>创建舟群</Button>} />}</div>

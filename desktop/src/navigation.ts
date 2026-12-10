@@ -71,6 +71,18 @@ export const primaryNavigation: PrimaryNavigation[] = [
   { id: 'forum', label: '知海论坛', page: 'forum', groups: [] },
 ]
 
+export const gamePageIds: ReadonlySet<PageId> = new Set(['nursery', 'collection', 'dungeon', 'gacha'])
+
+export function navigationForGameUI(gameUIEnabled: boolean): PrimaryNavigation[] {
+  if (gameUIEnabled) return primaryNavigation
+  return primaryNavigation.map(section => ({
+    ...section,
+    groups: section.groups
+      .map(group => ({ ...group, items: group.items.filter(item => !gamePageIds.has(item.page)) }))
+      .filter(group => group.items.length > 0),
+  }))
+}
+
 const parentAliases: Partial<Record<PageId, PrimaryNavigationId>> = {
   providers: 'mentor',
   integrations: 'mentor',

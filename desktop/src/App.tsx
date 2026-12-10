@@ -19,7 +19,7 @@ import TutorPanel from './components/TutorPanel'
 import AgentTaskCenter from './components/AgentTaskCenter'
 import DataDirectoryPanel, { DataDirectoryNotice } from './components/DataDirectoryPanel'
 import SecurityPanel from './components/SecurityPanel'
-import { Button, ConfirmDialog, hasOpenModal, IconButton, Modal, useFocusContainment } from './components/UI'
+import { Button, ConfirmDialog, EmptyState, hasOpenModal, IconButton, Modal, useFocusContainment } from './components/UI'
 import type { PageId, Project, Task, GeneratorDraft } from './data'
 import { backendErrorMessage, isCancelRace, onBackendEvent, reportBackendError } from './backend/client'
 import type { AppSnapshot } from './backend/client'
@@ -36,7 +36,7 @@ import { applyAccountTheme, cacheTheme } from './theme'
 import { reportsBackend } from './backend/reports'
 import type { FocusSession } from './backend/reports'
 import type { PracticeTarget } from './backend/practice'
-import { isNavigationPage, primaryForPage, primaryNavigation } from './navigation'
+import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage } from './navigation'
 import type { PrimaryNavigationId } from './navigation'
 import { useProviderGate } from './backend/useProviderGate'
 
@@ -90,6 +90,8 @@ export default function App() {
   }, [])
   const { snapshot, ready, startupError, loginRequired, replaceCollection, resetApplication, importBackup, importNotes } = useBackendState()
   const { tasks, notes, resources, projects, preferences } = snapshot
+  const gameUIEnabled = preferences.gameUIEnabled === true
+  const visibleNavigation = navigationForGameUI(gameUIEnabled)
   // 24#5：集合 setter 支持更新函数（以最新集合为基准），消除一帧双写的静默丢失
   const setTasks = (value: Task[] | ((current: Task[]) => Task[])) => replaceCollection('tasks', value)
   const setNotes = (value: AppSnapshot['notes'] | ((current: AppSnapshot['notes']) => AppSnapshot['notes'])) => replaceCollection('notes', value)
@@ -529,7 +531,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: preferences.reducedMotion || systemReduced ? 'auto' : 'smooth' })
   }
   const activatePrimary = (id: PrimaryNavigationId) => {
-    const section = primaryNavigation.find(item => item.id === id)
+    const section = visibleNavigation.find(item => item.id === id)
     if (!section) return
     if (id === 'mentor' && !providerGate.ready) {
       navigate('providers')
@@ -542,7 +544,7 @@ export default function App() {
     setExpandedNav(current => current === id ? null : id)
   }
   const openMobilePrimary = (id: PrimaryNavigationId) => {
-    const section = primaryNavigation.find(item => item.id === id)
+    const section = visibleNavigation.find(item => item.id === id)
     if (section?.page || id === 'mentor') {
       if (id === 'mentor' && providerGate.ready) setMobileNav(true)
       activatePrimary(id)
@@ -619,10 +621,11 @@ export default function App() {
   }
   const renderTeacher = (target: PageId) => <ArkTeacher page={target} gate={providerGate} onNavigate={navigate} notify={notify} notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} />
   const renderPage = () => {
+    if (!gameUIEnabled && gamePageIds.has(page)) return <div className="page"><EmptyState title="激励层已隐藏" description="当前只显示学习主线。开启激励层入口后，可继续使用既有宠物、图鉴、秘境与祈愿存档。" action={<Button onClick={() => navigate('settings')}>前往设置开启</Button>} /></div>
     switch (page) {
-      case 'today': return <Dashboard tasks={tasks} onNavigate={navigate} overview={homeSummary} nextAction={homeNextAction} onNextAction={openNextAction} summaryError={homeSummaryError} onRetrySummary={() => setSummaryReload(current => current + 1)} />
+      case 'today': return <Dashboard tasks={tasks} onNavigate={navigate} overview={homeSummary} nextAction={homeNextAction} onNextAction={openNextAction} summaryError={homeSummaryError} onRetrySummary={() => setSummaryReload(current => current + 1)} gameUIEnabled={gameUIEnabled} />
       case 'generator': return <PlanGenerator onNavigate={navigate} notify={notify} draftRef={generatorDraftRef} aiEnabled={providerGate.ready} />
-      case 'plan': return <Plan setTasks={setTasks} onNavigate={navigate} notify={notify} focusPlanId={planTarget} onFocusConsumed={() => setPlanTarget(null)} growth={homeSummary} />
+      case 'plan': return <Plan setTasks={setTasks} onNavigate={navigate} notify={notify} focusPlanId={planTarget} onFocusConsumed={() => setPlanTarget(null)} growth={homeSummary} gameUIEnabled={gameUIEnabled} />
       case 'agent':
       case 'library':
       case 'wiki':
@@ -641,7 +644,7 @@ export default function App() {
       case 'nursery': return <Nursery notify={notify} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
       case 'reports': return <Reports notify={notify} target={reportTarget} onTargetConsumed={() => setReportTarget(null)} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />
-      case 'community': return <Community notify={notify} onNavigate={navigate} />
+      case 'community': return <Community notify={notify} onNavigate={navigate} gameUIEnabled={gameUIEnabled} />
       case 'forum': return <Forum notify={notify} onNavigate={navigate} />
       case 'settings': return <Settings preferences={preferences} setPreferences={setPreferences} onImport={importAll} counts={{ tasks: tasks.length, notes: notes.length, resources: resources.length, projects: projects.length }} onReset={resetAll} notify={notify} />
     }
@@ -671,7 +674,7 @@ export default function App() {
       <div className="brand"><BrandMark /><div><strong>知舟</strong><span>个人学习操作系统</span></div><IconButton label="关闭导航" className="mobile-close" onClick={() => setMobileNav(false)}><X size={19} /></IconButton></div>
       {/* 43#12：ChevronDown 形似可展开的下拉，实际整钮跳转共育航线——改右箭头对齐导航语义 */}
       <button className="goal-switch" onClick={() => navigate('plan')}><span><Target size={17} /></span><div><small>当前目标</small><strong>{homeSummary?.goal || '尚未设置学习目标'}</strong></div><ChevronRight size={15} /></button>
-      <nav className="main-nav" aria-label="主导航">{primaryNavigation.map(section => {
+      <nav className="main-nav" aria-label="主导航">{visibleNavigation.map(section => {
         const Icon = primaryIcons[section.id]
         const active = primaryForPage(page) === section.id
         const expandable = section.groups.length > 0
@@ -707,15 +710,15 @@ export default function App() {
           正常运行路径也要能看到，否则用户只见到一个空工作区 */}
       <DataDirectoryNotice onOpenSettings={() => navigate('settings')} />
       <main id="main-content" className="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" role="status"><LoaderMark />正在加载学习工作区…</div>}><PageErrorBoundary key={primaryForPage(page) === 'mentor' ? 'mentor' : page}>{renderPage()}</PageErrorBoundary></Suspense></main>
-      {rewardToasts.length > 0 && <div className="reward-stack" aria-live="polite">{rewardToasts.map(item => <button key={item.id} className={`reward-toast reward-${item.kind}`} onClick={() => navigate('nursery')}><strong>{item.kind === 'essence' ? '源能' : item.kind === 'vitality' ? '能量' : item.kind} +{item.amount}</strong><small>点击前往方舟培育舱</small></button>)}</div>}
-      {rewardMissed && <div className="reward-missed" role="status">有奖励未能入账，已记录；学习记录不受影响。<button onClick={() => setRewardMissed(false)}>知道了</button></div>}
+      {gameUIEnabled && rewardToasts.length > 0 && <div className="reward-stack" aria-live="polite">{rewardToasts.map(item => <button key={item.id} className={`reward-toast reward-${item.kind}`} onClick={() => navigate('nursery')}><strong>{item.kind === 'essence' ? '源能' : item.kind === 'vitality' ? '能量' : item.kind} +{item.amount}</strong><small>点击前往方舟培育舱</small></button>)}</div>}
+      {gameUIEnabled && rewardMissed && <div className="reward-missed" role="status">有奖励未能入账，已记录；学习记录不受影响。<button onClick={() => setRewardMissed(false)}>知道了</button></div>}
     </div>
 
     <nav className="mobile-bottom-nav" aria-label="移动端快捷导航">{[{ id: 'mentor' as PrimaryNavigationId, label: '老师', icon: Brain }, { id: 'today' as PrimaryNavigationId, label: '今日', icon: Home }, { id: 'learning' as PrimaryNavigationId, label: '学习', icon: BookOpen }, { id: 'growth' as PrimaryNavigationId, label: '成长', icon: TrendingUp }].map(item => <button key={item.id} className={primaryForPage(page) === item.id ? 'active' : ''} aria-current={item.id === 'today' && page === 'today' ? 'page' : undefined} onClick={() => openMobilePrimary(item.id)}><item.icon size={20} /><span>{item.label}</span></button>)}{/* 146#7：<640 顶栏搜索框隐藏，底栏补搜索入口保证触屏可达（≥640 顶栏已有则隐藏，见样式表） */}<button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar">{/* 128#6：展开状态广播（读屏感知「全部」打开的是侧栏菜单） */}<Menu size={20} /><span>全部</span></button></nav>
 
     {tutorOpen && providerGate.ready && <div className="drawer-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setTutorOpen(false) }}><aside className="global-tutor" role="dialog" aria-modal="true" aria-label="方舟老师" tabIndex={-1} ref={tutorRef}><TutorPanel onClose={() => setTutorOpen(false)} planId={tutorContext?.planId} contextLabel={tutorContext?.label} hintsOnly={preferences.hintsOnly} /></aside></div>}
 
-    <SearchLayer open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} />
+    <SearchLayer open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} gameUIEnabled={gameUIEnabled} />
     <Modal open={modal === 'quick'} onClose={() => setModal(null)} title="快速记录">
       <div className="form-stack"><div className="segmented">{['任务', '笔记'].map(item => <button className={quickType === item ? 'active' : ''} aria-pressed={quickType === item} key={item} onClick={() => setQuickType(item)}>{item}</button>)}</div><label>{quickType === '任务' ? '要做什么？' : '想记下什么？'}<input autoFocus value={quickTitle} onChange={e => setQuickTitle(clampToBytes(e.target.value, 500))} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void addQuick() }} placeholder={quickType === '任务' ? '例如：复习递归错题' : '例如：先验概率决定判断的起点'} /></label><p className="form-help">{quickType === '任务' ? '将加入今日任务，之后可在共育航线中调整。' : '将保存到共学笔记，标签为「复盘」。'}</p><Button onClick={() => void addQuick()} disabled={quickBusy || !quickTitle.trim()}>{quickBusy ? '正在保存…' : `保存${quickType}`}</Button></div>
     </Modal>
@@ -865,10 +868,11 @@ function FocusLayer({ session, tasks, busy, loading = false, onToggle, onFinish,
 
 // 全局搜索独立组件（14#11）：输入 state 只重渲染弹层，
 // 击键不再整页 reconcile
-function SearchLayer({ open, onClose, onOpenResult }: {
+function SearchLayer({ open, onClose, onOpenResult, gameUIEnabled }: {
   open: boolean
   onClose: () => void
   onOpenResult: (result: SearchResult) => void
+  gameUIEnabled: boolean
 }) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResult[]>([])
@@ -879,18 +883,18 @@ function SearchLayer({ open, onClose, onOpenResult }: {
   useEffect(() => {
     let active = true
     // 空查询直接给本地页面快捷入口，不发 IPC；有词时 120ms 去抖后走后端全文检索
-    if (!query.trim()) { setResults(quickPages); setSearching(false); setError(''); return }
+    if (!query.trim()) { setResults(quickPages.filter(result => gameUIEnabled || !gamePageIds.has(result.page))); setSearching(false); setError(''); return }
     const timer = window.setTimeout(() => {
       setSearching(true)
       setError('')
       void engagementBackend.search(query).then(next => {
-        if (active) setResults(next)
+        if (active) setResults(next.filter(result => gameUIEnabled || !gamePageIds.has(result.page)))
       }).catch(cause => {
         if (active) { setError(backendErrorMessage(cause)); reportBackendError(cause) }
       }).finally(() => { if (active) setSearching(false) })
     }, 120)
     return () => { active = false; window.clearTimeout(timer) }
-  }, [query])
+  }, [query, gameUIEnabled])
   useEffect(() => { setActiveIndex(0) }, [results])
   const openResult = (result: SearchResult) => { setQuery(''); onOpenResult(result) }
   // P-161：↑↓ 移动的高亮原先只有视觉底色（.active），读屏既不知道当前

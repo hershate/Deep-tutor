@@ -35,7 +35,7 @@ function shiftWeek(start: string, amount: number) {
   return localDate(date)
 }
 
-export default function Plan({ setTasks, onNavigate, notify, focusPlanId, onFocusConsumed, growth }: { setTasks: (tasks: Task[] | ((current: Task[]) => Task[])) => Promise<WriteReceipt>; onNavigate: (page: PageId) => void; notify: (message: string) => void; focusPlanId?: string | null; onFocusConsumed?: () => void; growth?: DashboardOverview | null }) {
+export default function Plan({ setTasks, onNavigate, notify, focusPlanId, onFocusConsumed, growth, gameUIEnabled }: { setTasks: (tasks: Task[] | ((current: Task[]) => Task[])) => Promise<WriteReceipt>; onNavigate: (page: PageId) => void; notify: (message: string) => void; focusPlanId?: string | null; onFocusConsumed?: () => void; growth?: DashboardOverview | null; gameUIEnabled: boolean }) {
   const [overview, setOverview] = useState<PlanOverview | null>(null)
   const [weekStart, setWeekStart] = useState(currentMonday)
   const [busy, setBusy] = useState('')
@@ -228,12 +228,12 @@ export default function Plan({ setTasks, onNavigate, notify, focusPlanId, onFocu
   return <div className="page plan-page">
     <div className="page-heading"><div><h1>共育航线</h1><p>规划真实学习，也让同行伙伴在学习成果中持续成长。</p></div><div className="heading-actions"><Button variant="secondary" disabled={!ready} onClick={() => setShareOpen(true)}><Share2 size={17} />分享</Button><Button variant="secondary" onClick={() => setExportOpen(true)}><ArrowDownToLine size={17} />导出</Button><Button onClick={() => onNavigate('generator')}><Sparkles size={17} />生成共育航线</Button><Button variant="secondary" onClick={() => { setSubject(current => current || plan?.goal || ''); setError(''); setAddOpen(true) }}><Plus size={17} />添加任务</Button></div></div>
     <section className="surface co-growth-panel">
-      <SectionHeader title="我的修行 × 同行伙伴" description="真实学习行为产出源能与能量；游戏资源只服务伙伴成长，不代表学习能力或判分结果。" />
+      <SectionHeader title={gameUIEnabled ? '我的修行 × 同行伙伴' : '我的修行'} description={gameUIEnabled ? '真实学习行为产出源能与能量；游戏资源只服务伙伴成长，不代表学习能力或判分结果。' : '学习目标、排期与阶段进度均来自真实记录。'} />
       <div className="co-growth-grid">
         <div><span>我的修行</span><strong>{plan?.goal ?? '尚未创建学习方案'}</strong><small>{overview ? `本周已排 ${Math.round(overview.weeklyMinutes)} 分钟 · 阶段阅读 ${progress}%` : '正在读取真实学习计划…'}</small></div>
-        <div><span>同行伙伴</span><strong>{activePet ? `当前出战伙伴 · Lv.${activePet.level}` : '尚未形成出战伙伴'}</strong><small>{growth ? `源能 ${growth.gameCurrencies.essence} · 能量 ${growth.gameCurrencies.vitality}` : '正在读取真实共育状态…'}</small></div>
+        {gameUIEnabled && <div><span>同行伙伴</span><strong>{activePet ? `当前出战伙伴 · Lv.${activePet.level}` : '尚未形成出战伙伴'}</strong><small>{growth ? `源能 ${growth.gameCurrencies.essence} · 能量 ${growth.gameCurrencies.vitality}` : '正在读取真实共育状态…'}</small></div>}
       </div>
-      <div className="co-growth-actions"><Button variant="secondary" size="sm" onClick={() => onNavigate('today')}>继续学习</Button><Button variant="ghost" size="sm" onClick={() => onNavigate('agent')}>询问方舟老师</Button><Button variant="ghost" size="sm" onClick={() => onNavigate('nursery')}>培育伙伴</Button></div>
+      <div className="co-growth-actions"><Button variant="secondary" size="sm" onClick={() => onNavigate('today')}>继续学习</Button><Button variant="ghost" size="sm" onClick={() => onNavigate('agent')}>询问方舟老师</Button>{gameUIEnabled && <Button variant="ghost" size="sm" onClick={() => onNavigate('nursery')}>培育伙伴</Button>}</div>
     </section>
     {/* 120#8：三个自带错误区块的弹窗（添加任务/任务排期/调整目标）打开期间
         页面级横幅不重复展示——关闭弹窗后顶部残留且无关闭按钮。

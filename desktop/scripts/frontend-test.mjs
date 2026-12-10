@@ -28,7 +28,7 @@ import { EMPTY_RATE_VALUES, editRateDraft, hasSavedRate, rateDisplayValues, rate
 import { deliversTo, pluginSetShrunk, subscriptionTargetsInternalNamespace } from '../src/pluginEventScope.ts'
 import { guardAppSnapshot, SNAPSHOT_INCOMPATIBLE_MESSAGE } from '../src/backend/appSnapshot.ts'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES, TRANSIENT_RETRY_DELAY_MS } from '../src/backend/transientRetry.ts'
-import { isNavigationPage, primaryForPage, primaryNavigation, tutorSessionTitles } from '../src/navigation.ts'
+import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage, primaryNavigation, tutorSessionTitles } from '../src/navigation.ts'
 import { achievementSummary, buildAchievements } from '../src/game/achievements.ts'
 import { characterCatalog, characterLoreSource, characterSkillCounts, loreChapters, parseCharacterLore, realmRules } from '../src/game/characterCatalog.ts'
 import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
@@ -1608,4 +1608,29 @@ test('学习主线 M1：今日页唯一动作携带完整上下文并持久化�
   assert.ok(!dashboard.includes('onFocus'))
   assert.ok(reports.includes('engagementBackend.markRead(id)'))
   assert.ok(reports.includes('stage-report:'))
+})
+
+test('学习主线 M0：激励层默认隐藏且所有页面入口共用一个开关', () => {
+  assert.deepEqual([...gamePageIds].sort(), ['collection', 'dungeon', 'gacha', 'nursery'])
+  const hiddenItems = navigationForGameUI(false).flatMap(section => section.groups.flatMap(group => group.items))
+  const visibleItems = navigationForGameUI(true).flatMap(section => section.groups.flatMap(group => group.items))
+  assert.ok(!hiddenItems.some(item => gamePageIds.has(item.page)))
+  assert.ok(hiddenItems.some(item => item.page === 'plan'))
+  for (const page of gamePageIds) {
+    assert.ok(visibleItems.some(item => item.page === page))
+    assert.ok(isNavigationPage(page), '规范路由表必须保留隐藏页以进入说明态')
+  }
+  const app = stripLineComments(readSource('../src/App.tsx'))
+  const dashboard = stripLineComments(readSource('../src/pages/Dashboard.tsx'))
+  const plan = stripLineComments(readSource('../src/pages/Plan.tsx'))
+  const settings = stripLineComments(readSource('../src/pages/Settings.tsx'))
+  assert.ok(app.includes('navigationForGameUI('))
+  assert.ok(app.includes('gamePageIds.has(page)'))
+  assert.ok(app.includes('gameUIEnabled && rewardToasts.length > 0'))
+  assert.ok(app.includes('!gamePageIds.has(result.page)'))
+  assert.ok(dashboard.includes('gameUIEnabled && <section className="surface pet-panel"'))
+  assert.ok(plan.includes('gameUIEnabled && <Button'))
+  assert.ok(settings.includes("update('gameUIEnabled', value)"))
+  const defaults = readSource('../src/backend/useBackendState.ts')
+  assert.ok(defaults.includes('gameUIEnabled: false'))
 })

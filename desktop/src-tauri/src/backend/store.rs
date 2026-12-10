@@ -560,6 +560,7 @@ impl Store {
             "highContrast": false,
             "reducedMotion": false,
             "largeText": false,
+            "gameUIEnabled": false,
             "theme": "light",
             "language": "zh-CN",
             "weeklyHours": 15,
@@ -1506,6 +1507,7 @@ pub(crate) fn validate_preferences(value: &Value) -> Result<()> {
             "highContrast",
             "reducedMotion",
             "largeText",
+            "gameUIEnabled",
             "theme",
             "language",
             "weeklyHours",
@@ -1534,6 +1536,9 @@ pub(crate) fn validate_preferences(value: &Value) -> Result<()> {
     }
     if object.contains_key("quietEnabled") {
         boolean(object, "quietEnabled")?;
+    }
+    if object.contains_key("gameUIEnabled") {
+        boolean(object, "gameUIEnabled")?;
     }
     if object.contains_key("weeklyHours")
         && !(1..=80).contains(&field(object, "weeklyHours")?.as_u64().unwrap_or_default())
@@ -1650,6 +1655,21 @@ mod tests {
         let reopened = Store::at(&path).unwrap();
         assert_eq!(reopened.app_state().unwrap()["tasks"][0]["title"], "学习");
         assert_eq!(reopened.bootstrap().unwrap()["lastEventId"], 1);
+    }
+
+    #[test]
+    fn game_ui_preference_defaults_off_and_legacy_values_remain_valid() {
+        let mut legacy = Store::defaults();
+        legacy.as_object_mut().unwrap().remove("gameUIEnabled");
+        assert!(validate_preferences(&legacy).is_ok());
+        assert_eq!(Store::defaults()["gameUIEnabled"], json!(false));
+        legacy["gameUIEnabled"] = json!(true);
+        assert!(validate_preferences(&legacy).is_ok());
+        legacy["gameUIEnabled"] = json!("yes");
+        assert_eq!(
+            validate_preferences(&legacy).unwrap_err().code,
+            "invalid_field"
+        );
     }
 
     #[test]
