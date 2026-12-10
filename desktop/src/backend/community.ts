@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 
-export type PostKind = 'discussion' | 'peer_review' | 'resource'
+export type PostKind = 'discussion' | 'peer_review' | 'resource' | 'dungeon'
 export type CommunityReply = { id: number; postId: number; body: string; author: string; accepted: boolean; createdAt: string }
 export type CommunityPost = {
   id: number

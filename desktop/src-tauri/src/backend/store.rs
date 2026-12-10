@@ -24,7 +24,12 @@ pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
 /// v5（P-113）：resources 快照新增 status 字段——快照由 materials 表派生，
 /// 存量库的旧快照缺该字段（前端只能退回 progress===100 判定，把「已取消」
 /// 显示成「已解析」）；递增版本使 materials::migrate 重建一次快照
-const SCHEMA_VERSION: i64 = 5;
+/// v6（游戏化激励层 v2.1 计划 Phase 1）：新增 game_pets 与 game_currency_ledger
+/// v7（随机/秘境出题 Phase 3）：practice_sets.plan_id 放宽为可空（重建父表）
+/// v8（秘境闯关 Phase 3 切片 C）：新增 game_dungeon_runs
+/// v9（祈愿与装备 Phase 4）：新增 game_inventory/game_gacha_state/game_gacha_history
+/// v10（技能与转职 Phase 5/6）：新增 game_skills；game_pets 增 appearance_json/carried_skills
+const SCHEMA_VERSION: i64 = 14;
 static STORE_OPEN_LOCK: Mutex<()> = Mutex::new(());
 // 107#5：每路径一次性的「schema 已就绪」登记——首开（迁移/schema 建立/
 // user1 整库迁移段）持全局锁，同路径后续打开跳锁；原实现无条件持锁，
@@ -498,6 +503,7 @@ impl Store {
             super::reports::migrate(&conn)?;
             super::security::migrate(&conn)?;
             super::sync::migrate(&conn)?;
+            super::game::migrate(&conn)?;
             let verified = Self::schema_fingerprint(&conn)?;
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES ('schema_fingerprint', ?1)
@@ -1917,7 +1923,15 @@ mod tests {
             .unwrap();
         // 152#2：SCHEMA_VERSION 递增至 4（129 波索引迁移补登记）
         // P-113：递增至 5（resources 快照补 status 字段的迁移补登记）
-        assert_eq!(version, "5");
+        // v6：游戏化激励层（game_pets + game_currency_ledger，Phase 1）
+        // v7：practice_sets.plan_id 放宽为可空（随机/秘境出题，Phase 3）
+        // v8：秘境闯关（game_dungeon_runs，Phase 3 切片 C）
+        // v9：祈愿与装备（库存/祈愿状态/祈愿历史，Phase 4）
+        // v10：技能与转职（game_skills；game_pets 增列，Phase 5/6）
+        // v12：主观题草稿（practice_answer_drafts，B-s10/S2）
+        // v13：难度带状态（practice_difficulty_state，S5/G-07）
+        // v14：降难重试标记（reward_halved，S8）+ level CHECK 放宽到 100（S6/⑭）
+        assert_eq!(version, "14");
     }
 
     /// P-094：项目删除后社区互评帖的 project_id 悬挂——帖子正文与回复是

@@ -4,7 +4,8 @@ import { ArrowRight, CheckCircle2, ChevronRight, CircleAlert, Clock3, FileQuesti
 import { Badge, Button, ConfirmDialog, EmptyState, Modal, ProgressBar, SectionHeader } from './UI'
 import { backend, backendErrorMessage, onBackendEvent, reportBackendError, isCancelRace, type LearningPlan, deltaThrottle } from '../backend/client'
 import { clampToBytes } from '../limits'
-import { practiceBackend, type PracticeDetail, type PracticeInput, type PracticeSet, type QuestionKind } from '../backend/practice'
+import { practiceBackend, rubricName, type PracticeDetail, type PracticeInput, type PracticeSet, type QuestionKind } from '../backend/practice'
+import { QuestionText } from './QuestionText'
 import { statusName } from '../status'
 
 type Props = {
@@ -229,7 +230,7 @@ export default function ExamWorkspace({ detail, history, plans, generationOutput
       {question ? <>
         <div className="question-top"><div><Badge tone="neutral">{kindNames[question.kind]}</Badge><span>第 {index + 1} / {exam.questions.length} 题 · 难度 {question.difficulty}/5</span></div><span>已判分 {exam.set.answeredQuestions} / {exam.set.totalQuestions}</span></div>
         <ProgressBar value={exam.set.answeredQuestions / exam.set.totalQuestions * 100} srLabel={`已判分 ${exam.set.answeredQuestions} / ${exam.set.totalQuestions} 题`} />
-        <div className="question-body"><h2>{question.prompt}</h2>
+        <div className="question-body"><h2><QuestionText text={question.prompt} /></h2>
           {question.kind === 'choice' && <div className="option-list">{question.options.map((option, optionIndex) => {
             const correct = completed && answer?.feedback?.answer === optionIndex
             const wrong = completed && selectedValue === optionIndex && answer?.correct === false
@@ -240,7 +241,7 @@ export default function ExamWorkspace({ detail, history, plans, generationOutput
               setDraft('') 清空，已保存作答立即从界面消失，考生无法确认已保存 */}
           {question.kind === 'fill' && <input className="practice-fill-input" value={recorded && typeof answer?.response === 'string' ? answer.response : draft} disabled={recorded || busy || expired} onChange={event => { const next = clampToBytes(event.target.value, 30000); if (question) draftByQuestion.current[question.id] = next; setDraft(next) }} placeholder="填写准确术语" aria-label={`填空作答：${question?.prompt ?? ''}`} />}
           {['short', 'essay'].includes(question.kind) && <textarea rows={question.kind === 'essay' ? 8 : 5} value={recorded && typeof answer?.response === 'string' ? answer.response : draft} disabled={recorded || busy || expired} onChange={event => { const next = clampToBytes(event.target.value, 30000); if (question) draftByQuestion.current[question.id] = next; setDraft(next) }} placeholder="组织自己的回答，交卷后由后端按评分要点评分" aria-label={`${question?.kind === 'essay' ? '论述' : '简答'}作答：${question?.prompt ?? ''}`} />}
-          {question.rubric.length > 0 && <div className="rubric-preview"><strong>评分要点</strong>{question.rubric.map(criterion => <div key={criterion.id}><span>{criterion.description}</span><small>{criterion.points.toFixed(2)} 分</small></div>)}</div>}
+          {question.rubric.length > 0 && <div className="rubric-preview"><strong>{rubricName(question.rubric)}</strong>{question.rubric.map(criterion => <div key={criterion.id}><span>{criterion.description}</span><small>{criterion.points.toFixed(2)} 分</small></div>)}</div>}
           {recorded && !answer && <div className="answer-feedback"><h3>答案已保存</h3><p>交卷后统一显示得分与解析。</p></div>}
           {answer && ['grading', 'cancelling'].includes(answer.status) && <div className="answer-feedback" aria-live="polite"><h3>正在按评分要点判分</h3>{/* P-010：评分模型的原始输出在反馈公开前不再回传（后端按遮蔽口径清空），此处只提示进度，不展示判分原文 */}<pre className="streaming-output">{output || '作答已保存，正在按评分要点判分；判分结果将在反馈公开后显示。'}</pre><Button variant="secondary" onClick={() => void cancelAnswer()} disabled={busy || answer.status === 'cancelling'}>{busy ? '正在取消…' : '取消评分'}</Button></div>}
           {answer && ['failed', 'cancelled', 'interrupted'].includes(answer.status) && <div className="answer-feedback is-wrong"><h3>评分未完成</h3><p>{answer.error ? backendErrorMessage(answer.error) : '评分已停止'}</p><p>可恢复评分重试；模型持续失败时可放弃该题按 0 分交卷。</p><Button onClick={() => void resumeAnswer()}>恢复评分<RefreshCw size={17} /></Button><Button variant="secondary" onClick={() => setAbandonOpen(true)} disabled={busy}>放弃本题，按 0 分计<XCircle size={17} /></Button></div>}

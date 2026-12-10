@@ -48,7 +48,7 @@ sequenceDiagram
 1. 解析根库或 `users/{user_id}/` 工作区库路径。
 2. 首次打开路径时持有全局打开锁；同路径后续打开通过进程内登记跳过该锁。首位用户旧库迁移仍在首开临界区内完成。
 3. 启用 WAL、`foreign_keys=ON`、`busy_timeout=10000`、`synchronous=NORMAL`。
-4. 读取 `PRAGMA user_version` 和 `meta.schema_version`，两者最大值高于 `SCHEMA_VERSION=5` 时返回 `unsupported_schema`。
+4. 读取 `PRAGMA user_version` 和 `meta.schema_version`，两者最大值高于 `SCHEMA_VERSION=14` 时返回 `unsupported_schema`。
 5. 建立 `kv`、`meta`、`revisions`、`events` 及事件表达式索引。
 6. 对 `sqlite_master` 计算完整 schema 指纹。指纹与记录不同，或记录版本低于代码版本时，执行 15 个模块的幂等 `migrate`，再写入新指纹和版本。
 7. `PRAGMA user_version` 按兼容惯例写 1；实际代码版本保存在 `meta.schema_version`。
@@ -57,10 +57,10 @@ sequenceDiagram
 flowchart TD
     A[Store::open] --> B[解析 root / owner 路径]
     B --> C[配置 WAL / 外键 / busy_timeout / synchronous]
-    C --> D{数据库版本高于 5?}
+    C --> D{数据库版本高于 14?}
     D -->|是| E[unsupported_schema]
     D -->|否| F[建立通用表并计算指纹]
-    F --> G{指纹一致且版本不低于 5?}
+    F --> G{指纹一致且版本不低于 14?}
     G -->|是| H[直接使用]
     G -->|否| I[执行 15 项幂等迁移]
     I --> J[写入指纹和 schema_version]
@@ -232,7 +232,7 @@ ZIP 使用两阶段流式导入：第一阶段逐条读取、校验并释放，�
 ### 9.1 客观题和主观题
 
 - 选择题要求合法选项下标并等于期望；填空题去除空白并转小写后全等。
-- 简答和论述先创建 grading 答案，再由模型按量规评分。量规为 2–6 项，权重均大于 0 且总和为 1；分数乘权重求和并钳制，达到 0.8 判定正确。
+- 简答和论述先创建 grading 答案，再由模型按量规评分。量规为 2–6 项，权重均大于 0 且总和为 1；essay 按学科保存作文四维或理科过程模板，模型逐项返回完成比例、证据与反馈；分数乘权重求和并钳制，达到本组通过线判定正确。随机题组的 plan_id 为空时直接评分，不伪造方案证据。
 - 主观评分复用模型请求并校验引用；项目量规只评估提交内容，不声称执行代码。
 - hints 模式在数据库中保存分数，但 IPC 遮蔽逐题和整组分数、对错与解析；不写错题和掌握度证据。
 - deferred 考试进行中返回考生本人作答，遮蔽判分字段；交卷后返回完整结果。

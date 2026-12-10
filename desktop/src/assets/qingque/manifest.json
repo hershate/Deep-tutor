@@ -1,0 +1,960 @@
+{
+  "schema_version": 1,
+  "project": "语文青雀游戏接入资源",
+  "coordinate_system": {
+    "unit": "meter",
+    "up_axis": "+Y",
+    "forward_axis": "+Z",
+    "pivot": "bottom_center",
+    "format": "glTF 2.0 Binary (GLB)"
+  },
+  "integration": {
+    "pet_lod_policy": "按相机距离切换同一只宠物的LOD0/LOD1/LOD2；三档原点、尺寸和材质一致。",
+    "skill_policy": "每个技能GLB均可独立加载；技能尺寸已按对应宠物的接入高度等比换算。",
+    "animation_policy": "当前资源为静态模型，未包含骨骼、动画、碰撞体或引擎特定组件。",
+    "metadata_policy": "稳定ID使用resource_id；人物卡中文说明保留在节点extras及本清单。"
+  },
+  "pets": [
+    {
+      "resource_id": "yuwen.qingque.stage1",
+      "stage_id": "mengqi",
+      "display_name": "蒙启境·青雀雏鸟",
+      "height_m": 0.18,
+      "tripo_task_id": "ceefca84-4c3d-4386-be83-a7e543355fe8",
+      "rigged": false,
+      "animations": [],
+      "lods": [
+        {
+          "lod": 0,
+          "path": "宠物/01_青雀雏鸟_LOD0.glb",
+          "root_node": "PET_QINGQUE_S1_LOD0",
+          "geometry_ratio": 1.0,
+          "triangles": 28530,
+          "bytes": 2808608,
+          "bounds_gltf_m": {
+            "min": [
+              -0.07730066031217575,
+              0.0,
+              -0.12146963179111481
+            ],
+            "max": [
+              0.07730064541101456,
+              0.17999999225139618,
+              0.12146962434053421
+            ]
+          }
+        },
+        {
+          "lod": 1,
+          "path": "宠物/01_青雀雏鸟_LOD1.glb",
+          "root_node": "PET_QINGQUE_S1_LOD1",
+          "geometry_ratio": 0.55,
+          "triangles": 15691,
+          "bytes": 2522488,
+          "bounds_gltf_m": {
+            "min": [
+              -0.0773458182811737,
+              0.0,
+              -0.12149962782859802
+            ],
+            "max": [
+              0.0773458182811737,
+              0.17999999225139618,
+              0.12149962782859802
+            ]
+          }
+        },
+        {
+          "lod": 2,
+          "path": "宠物/01_青雀雏鸟_LOD2.glb",
+          "root_node": "PET_QINGQUE_S1_LOD2",
+          "geometry_ratio": 0.25,
+          "triangles": 7131,
+          "bytes": 2319124,
+          "bounds_gltf_m": {
+            "min": [
+              -0.07749436795711517,
+              0.0,
+              -0.12157870829105377
+            ],
+            "max": [
+              0.07749436795711517,
+              0.17999999225139618,
+              0.12157870829105377
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "resource_id": "yuwen.qingque.stage2",
+      "stage_id": "jingjin",
+      "display_name": "精进境·青翎雀",
+      "height_m": 0.36,
+      "tripo_task_id": "f8b28eda-3d7b-4f7e-b289-485235609598",
+      "rigged": false,
+      "animations": [],
+      "lods": [
+        {
+          "lod": 0,
+          "path": "宠物/02_青翎雀_LOD0.glb",
+          "root_node": "PET_QINGQUE_S2_LOD0",
+          "geometry_ratio": 1.0,
+          "triangles": 28568,
+          "bytes": 3608344,
+          "bounds_gltf_m": {
+            "min": [
+              -0.2129153460264206,
+              0.0,
+              -0.13518086075782776
+            ],
+            "max": [
+              0.2129153460264206,
+              0.35999998450279236,
+              0.13518086075782776
+            ]
+          }
+        },
+        {
+          "lod": 1,
+          "path": "宠物/02_青翎雀_LOD1.glb",
+          "root_node": "PET_QINGQUE_S2_LOD1",
+          "geometry_ratio": 0.55,
+          "triangles": 15711,
+          "bytes": 3319780,
+          "bounds_gltf_m": {
+            "min": [
+              -0.21299895644187927,
+              0.0,
+              -0.13514471054077148
+            ],
+            "max": [
+              0.21299895644187927,
+              0.35999998450279236,
+              0.13514471054077148
+            ]
+          }
+        },
+        {
+          "lod": 2,
+          "path": "宠物/02_青翎雀_LOD2.glb",
+          "root_node": "PET_QINGQUE_S2_LOD2",
+          "geometry_ratio": 0.25,
+          "triangles": 7142,
+          "bytes": 3106664,
+          "bounds_gltf_m": {
+            "min": [
+              -0.21371856331825256,
+              0.0,
+              -0.13550198078155518
+            ],
+            "max": [
+              0.21371856331825256,
+              0.35999995470046997,
+              0.13550198078155518
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "resource_id": "yuwen.qingque.stage3",
+      "stage_id": "tongda",
+      "display_name": "通达境·语文青雀",
+      "height_m": 0.6,
+      "tripo_task_id": "bbe8facd-7296-48ab-ae43-9fc6524b7192",
+      "rigged": false,
+      "animations": [],
+      "lods": [
+        {
+          "lod": 0,
+          "path": "宠物/03_语文青雀_LOD0.glb",
+          "root_node": "PET_QINGQUE_S3_LOD0",
+          "geometry_ratio": 1.0,
+          "triangles": 37972,
+          "bytes": 3512548,
+          "bounds_gltf_m": {
+            "min": [
+              -0.27060678601264954,
+              0.0,
+              -0.38052046298980713
+            ],
+            "max": [
+              0.2706068456172943,
+              0.5999999642372131,
+              0.38052046298980713
+            ]
+          }
+        },
+        {
+          "lod": 1,
+          "path": "宠物/03_语文青雀_LOD1.glb",
+          "root_node": "PET_QINGQUE_S3_LOD1",
+          "geometry_ratio": 0.55,
+          "triangles": 20884,
+          "bytes": 3131556,
+          "bounds_gltf_m": {
+            "min": [
+              -0.27068814635276794,
+              0.0,
+              -0.38036584854125977
+            ],
+            "max": [
+              0.27068811655044556,
+              0.6000000238418579,
+              0.38036584854125977
+            ]
+          }
+        },
+        {
+          "lod": 2,
+          "path": "宠物/03_语文青雀_LOD2.glb",
+          "root_node": "PET_QINGQUE_S3_LOD2",
+          "geometry_ratio": 0.25,
+          "triangles": 9493,
+          "bytes": 2855620,
+          "bounds_gltf_m": {
+            "min": [
+              -0.26816654205322266,
+              0.0,
+              -0.3804892599582672
+            ],
+            "max": [
+              0.26816657185554504,
+              0.6000000238418579,
+              0.3804892599582672
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "resource_id": "yuwen.skill.s1.01",
+      "root_node": "SKILL_S1_01",
+      "skill_name": "识字星芒",
+      "stage_id": "mengqi",
+      "pet_resource_id": "yuwen.qingque.stage1",
+      "path": "技能/mengqi_01_识字星芒.glb",
+      "static_effect": true,
+      "triangles": 37153,
+      "bytes": 1075480,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06763429194688797,
+          0.0,
+          -0.06763429194688797
+        ],
+        "max": [
+          0.06763429194688797,
+          0.10561229288578033,
+          0.06763429194688797
+        ]
+      },
+      "category": "攻击·精神·远程",
+      "domain": "识字与写字",
+      "lineage": "识字星芒→积字成章→文辞编织",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "翅膀尖抖落细小墨点，空中浮出单字微光；星光小刺造成微量精神伤害。",
+        "Lv4–6 熟稔": "墨点连成一排字光带绕身缓转；可串成短句缠住小招，并小幅修补己方护盾。",
+        "Lv7–9 通明": "满身墨点齐鸣，头顶展开识字小星光幕；答题判定加成，伤害提升并减速施招。"
+      },
+      "effect": "E=5.2U；通明档伤害约为初悟3.2倍。"
+    },
+    {
+      "resource_id": "yuwen.skill.s1.02",
+      "root_node": "SKILL_S1_02",
+      "skill_name": "儿歌共鸣",
+      "stage_id": "mengqi",
+      "pet_resource_id": "yuwen.qingque.stage1",
+      "path": "技能/mengqi_02_儿歌共鸣.glb",
+      "static_effect": true,
+      "triangles": 35174,
+      "bytes": 1043420,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06763428449630737,
+          2.3283064365386963e-10,
+          -0.06763428449630737
+        ],
+        "max": [
+          0.06763428449630737,
+          0.11882605403661728,
+          0.06763428449630737
+        ]
+      },
+      "category": "信息·共情",
+      "domain": "阅读与鉴赏（儿歌、童诗）",
+      "lineage": "儿歌共鸣→课文意境→意境共鸣",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "轻轻啾啾哼唱，浮出简单童谣画面；感知情绪并安抚轻微慌乱。",
+        "Lv4–6 熟稔": "童谣画面成圈环绕，歌声清亮；标记简单招式破绽，安抚扩到全队。",
+        "Lv7–9 通明": "整片羽翼发光，童谣画面化作护心光环；免疫轻微精神干扰，队友下一击必中弱点。"
+      },
+      "effect": "E=4.8U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s1.03",
+      "root_node": "SKILL_S1_03",
+      "skill_name": "道理小辩",
+      "stage_id": "mengqi",
+      "pet_resource_id": "yuwen.qingque.stage1",
+      "path": "技能/mengqi_03_道理小辩.glb",
+      "static_effect": true,
+      "triangles": 31910,
+      "bytes": 943752,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06763429194688797,
+          0.0,
+          -0.06763429194688797
+        ],
+        "max": [
+          0.06763429194688797,
+          0.1066989004611969,
+          0.06763429194688797
+        ]
+      },
+      "category": "攻击·精神·远程",
+      "domain": "表达与交流（口语表达观点）",
+      "lineage": "道理小辩→正反立论→思辨拆解",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "歪头认真开口，吐出一个小小道理泡泡；指出明显不讲理之处并削弱气势。",
+        "Lv4–6 熟稔": "泡泡变成一串道理泡泡链；连续反驳两点，削势约为初悟2倍。",
+        "Lv7–9 通明": "道理泡泡汇成一面是非镜虚影；照出立论片面处，使下一次精神攻击威力减半。"
+      },
+      "effect": "E=5.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s1.04",
+      "root_node": "SKILL_S1_04",
+      "skill_name": "小故事检索",
+      "stage_id": "mengqi",
+      "pet_resource_id": "yuwen.qingque.stage1",
+      "path": "技能/mengqi_04_小故事检索.glb",
+      "static_effect": true,
+      "triangles": 28710,
+      "bytes": 859176,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06763429194688797,
+          0.0,
+          -0.06763429194688797
+        ],
+        "max": [
+          0.06763429194688797,
+          0.09041375666856766,
+          0.06763429194688797
+        ]
+      },
+      "category": "防御",
+      "domain": "梳理与探究（绘本小故事）",
+      "lineage": "小故事检索→短篇典故→典故检索",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "翅膀翻开小绘本，飞出彩色故事碎片；碎片拼成小屏障挡下一次轻攻击。",
+        "Lv4–6 熟稔": "绘本页片翻飞，屏障上故事画面流动；可反弹简单论点类攻击，耐久约初悟2倍。",
+        "Lv7–9 通明": "整本绘本虚影展开如屏风；己方获得“有据”状态，反驳类技能消耗减半。"
+      },
+      "effect": "E=5.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s1.05",
+      "root_node": "SKILL_S1_05",
+      "skill_name": "生活认读",
+      "stage_id": "mengqi",
+      "pet_resource_id": "yuwen.qingque.stage1",
+      "path": "技能/mengqi_05_生活认读.glb",
+      "static_effect": true,
+      "triangles": 51729,
+      "bytes": 1440604,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06763429939746857,
+          0.0,
+          -0.06763429939746857
+        ],
+        "max": [
+          0.06763429939746857,
+          0.11113014072179794,
+          0.06763429939746857
+        ]
+      },
+      "category": "信息·鉴伪",
+      "domain": "实用性阅读（招牌、说明、便条）",
+      "lineage": "生活认读→实用文书→文书为盾",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "眼睛一亮，看懂小招牌、小纸条；读懂招式简单说明并提示全队。",
+        "Lv4–6 熟稔": "文字标签浮现在敌方招式旁；识破一个简单伪装或陷阱并标记。",
+        "Lv7–9 通明": "周身浮起一圈认读光环；免疫简单文字迷惑，识破结果共享给全队视野。"
+      },
+      "effect": "E=5.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s1.06",
+      "root_node": "SKILL_S1_06",
+      "skill_name": "童谣哼唱",
+      "stage_id": "mengqi",
+      "pet_resource_id": "yuwen.qingque.stage1",
+      "path": "技能/mengqi_06_童谣哼唱.glb",
+      "static_effect": true,
+      "triangles": 26436,
+      "bytes": 807576,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06763430684804916,
+          0.0,
+          -0.06763431429862976
+        ],
+        "max": [
+          0.06763432174921036,
+          0.1110135018825531,
+          0.06763431429862976
+        ]
+      },
+      "category": "辅助·生活·短期爆发·其他（艺术寄宿环）",
+      "domain": "诵读实践",
+      "lineage": "童谣哼唱→课文朗诵→吟诵之力",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "哼起不成调的童谣，音波一圈圈荡开；短时间平复主人急躁情绪。",
+        "Lv4–6 熟稔": "童谣调子变准，音波带起细小光尘；陪伴朗读背诵，当日记忆顺畅度小幅提升。",
+        "Lv7–9 通明": "整只小鸟像一枚会唱歌的音符；考前安抚紧张，对战唤醒后转为吟诵之力雏形。"
+      },
+      "effect": "生活当量L=2，不入对战平均。"
+    },
+    {
+      "resource_id": "yuwen.skill.s1.07",
+      "root_node": "SKILL_S1_07",
+      "skill_name": "涂鸦小笺",
+      "stage_id": "mengqi",
+      "pet_resource_id": "yuwen.qingque.stage1",
+      "path": "技能/mengqi_07_涂鸦小笺.glb",
+      "static_effect": true,
+      "triangles": 40544,
+      "bytes": 1151020,
+      "bounds_gltf_m": {
+        "min": [
+          -0.06763428449630737,
+          0.0,
+          -0.06763428449630737
+        ],
+        "max": [
+          0.06763428449630737,
+          0.10028532147407532,
+          0.06763428449630737
+        ]
+      },
+      "category": "辅助·生活·长期·其他（艺术寄宿环）",
+      "domain": "表现与创造（涂鸦、简笔画）",
+      "lineage": "涂鸦小笺→丹青小卷→造型构图／审美开屏",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "爪子蘸墨在纸上按出小爪印画；把想法画成随手小图便于记忆。",
+        "Lv4–6 熟稔": "小图有简单配色与边框；养成笔记配图习惯，整理更有条理。",
+        "Lv7–9 通明": "小笺拼成一张手绘小报；形成长期审美整理习惯，艺术线成宠后回收。"
+      },
+      "effect": "生活当量L=2，不入对战平均。"
+    },
+    {
+      "resource_id": "yuwen.skill.s2.01",
+      "root_node": "SKILL_S2_01",
+      "skill_name": "积字成章",
+      "stage_id": "jingjin",
+      "pet_resource_id": "yuwen.qingque.stage2",
+      "path": "技能/jingjin_01_积字成章.glb",
+      "static_effect": true,
+      "triangles": 44915,
+      "bytes": 1245516,
+      "bounds_gltf_m": {
+        "min": [
+          -0.11860785633325577,
+          4.656612873077393e-10,
+          -0.11860785633325577
+        ],
+        "max": [
+          0.11860785633325577,
+          0.18097920715808868,
+          0.11860785633325577
+        ]
+      },
+      "category": "攻击·精神·远程",
+      "domain": "语言文字积累与梳理",
+      "lineage": "识字星芒→积字成章→文辞编织",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "翎羽扫过，字光带连成短句绕场；缠住对手，减速并干扰组织答案。",
+        "Lv4–6 熟稔": "短句排成段落光网；束缚更强，延长施招前摇并修补己方小护盾。",
+        "Lv7–9 通明": "段落光网织成一页文章虚影罩下；文章罩内对手每说一句病句就被墨点命中。"
+      },
+      "effect": "E=12.5U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s2.02",
+      "root_node": "SKILL_S2_02",
+      "skill_name": "课文意境",
+      "stage_id": "jingjin",
+      "pet_resource_id": "yuwen.qingque.stage2",
+      "path": "技能/jingjin_02_课文意境.glb",
+      "static_effect": true,
+      "triangles": 19851,
+      "bytes": 599840,
+      "bounds_gltf_m": {
+        "min": [
+          -0.11860782653093338,
+          4.656612873077393e-10,
+          -0.11860785633325577
+        ],
+        "max": [
+          0.11860782653093338,
+          0.2040872871875763,
+          0.11860779672861099
+        ]
+      },
+      "category": "信息·共情",
+      "domain": "文学阅读与创意表达（课文名篇）",
+      "lineage": "儿歌共鸣→课文意境→意境共鸣",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "闭目轻鸣，浮出课文的山水人物虚影；感知情感底色并安抚己方躁动。",
+        "Lv4–6 熟稔": "虚影立体，意境成环；看破并标记情感破绽，安抚覆盖全队。",
+        "Lv7–9 通明": "意境环展开成画卷天地；己方免疫精神干扰，破绽标记使队友下一击伤害加深。"
+      },
+      "effect": "E=11.5U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s2.03",
+      "root_node": "SKILL_S2_03",
+      "skill_name": "正反立论",
+      "stage_id": "jingjin",
+      "pet_resource_id": "yuwen.qingque.stage2",
+      "path": "技能/jingjin_03_正反立论.glb",
+      "static_effect": true,
+      "triangles": 17612,
+      "bytes": 625696,
+      "bounds_gltf_m": {
+        "min": [
+          -0.11860784143209457,
+          4.656612873077393e-10,
+          -0.11860784143209457
+        ],
+        "max": [
+          0.11860784143209457,
+          0.16768693923950195,
+          0.11860784143209457
+        ]
+      },
+      "category": "攻击·精神·远程",
+      "domain": "思辨性阅读与表达（立论与驳论）",
+      "lineage": "道理小辩→正反立论→思辨拆解",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "分出正反两面光牌交替拍出；从两面驳对手一个论点。",
+        "Lv4–6 熟稔": "光牌连成论证链；连续反驳两层立论，使对手下一招威力下降。",
+        "Lv7–9 通明": "正反光牌合成一面思辨明镜；照出论证地基不稳，精神类招式威力减半一回合。"
+      },
+      "effect": "E=12.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s2.04",
+      "root_node": "SKILL_S2_04",
+      "skill_name": "短篇典故",
+      "stage_id": "jingjin",
+      "pet_resource_id": "yuwen.qingque.stage2",
+      "path": "技能/jingjin_04_短篇典故.glb",
+      "static_effect": true,
+      "triangles": 38125,
+      "bytes": 1065680,
+      "bounds_gltf_m": {
+        "min": [
+          -0.11860785633325577,
+          -4.656612873077393e-10,
+          -0.11860785633325577
+        ],
+        "max": [
+          0.11860785633325577,
+          0.20613202452659607,
+          0.11860785633325577
+        ]
+      },
+      "category": "防御",
+      "domain": "整本书阅读（名篇、名著片段）",
+      "lineage": "小故事检索→短篇典故→典故检索",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "翅膀翻开半厚读本，飞出名篇片段虚影；片段拼成典故屏障。",
+        "Lv4–6 熟稔": "屏障上文字流转换页；可反弹论点类攻击，耐久约初悟2倍。",
+        "Lv7–9 通明": "半本名著虚影立起如门；门内全队获得“有据”，反驳类技能消耗减半。"
+      },
+      "effect": "E=12.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s2.05",
+      "root_node": "SKILL_S2_05",
+      "skill_name": "实用文书",
+      "stage_id": "jingjin",
+      "pet_resource_id": "yuwen.qingque.stage2",
+      "path": "技能/jingjin_05_实用文书.glb",
+      "static_effect": true,
+      "triangles": 26793,
+      "bytes": 774272,
+      "bounds_gltf_m": {
+        "min": [
+          -0.11860784143209457,
+          -4.656612873077393e-10,
+          -0.11860784143209457
+        ],
+        "max": [
+          0.11860784143209457,
+          0.1846638023853302,
+          0.11860784143209457
+        ]
+      },
+      "category": "信息·鉴伪",
+      "domain": "实用性阅读与交流（新闻、说明、应用文）",
+      "lineage": "生活认读→实用文书→文书为盾",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "羽尖点出一张应用文格式卡；读懂招式使用条件并提示限制。",
+        "Lv4–6 熟稔": "格式卡连成一叠文书；比对招式说明漏洞并标记失效点。",
+        "Lv7–9 通明": "文书叠展开成一纸公文屏障；条件不符的招式直接被判无效一次。"
+      },
+      "effect": "E=12.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s2.06",
+      "root_node": "SKILL_S2_06",
+      "skill_name": "课文朗诵",
+      "stage_id": "jingjin",
+      "pet_resource_id": "yuwen.qingque.stage2",
+      "path": "技能/jingjin_06_课文朗诵.glb",
+      "static_effect": true,
+      "triangles": 20567,
+      "bytes": 626796,
+      "bounds_gltf_m": {
+        "min": [
+          -0.11860787868499756,
+          4.656612873077393e-10,
+          -0.11860787868499756
+        ],
+        "max": [
+          0.11860787868499756,
+          0.2006106674671173,
+          0.11860787868499756
+        ]
+      },
+      "category": "辅助·生活·长期·成长推进",
+      "domain": "朗诵课文与古诗文（吟诵链精进环）",
+      "lineage": "童谣哼唱→课文朗诵→吟诵之力",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "每天陪主人朗诵课文与古诗文，培养语感与背诵。",
+        "Lv4–6 熟稔": "自动分段领读，提升朗诵与断句能力。",
+        "Lv7–9 通明": "能带感情朗诵并纠正断句，形成长期稳定成长辅助。"
+      },
+      "effect": "生活当量L=5，不入对战平均。"
+    },
+    {
+      "resource_id": "yuwen.skill.s2.07",
+      "root_node": "SKILL_S2_07",
+      "skill_name": "丹青小卷",
+      "stage_id": "jingjin",
+      "pet_resource_id": "yuwen.qingque.stage2",
+      "path": "技能/jingjin_07_丹青小卷.glb",
+      "static_effect": true,
+      "triangles": 21207,
+      "bytes": 637060,
+      "bounds_gltf_m": {
+        "min": [
+          -0.11860785633325577,
+          -4.656612873077393e-10,
+          -0.11860785633325577
+        ],
+        "max": [
+          0.11860785633325577,
+          0.17279937863349915,
+          0.11860785633325577
+        ]
+      },
+      "category": "辅助·生活·长期·其他（艺术寄宿环）",
+      "domain": "水墨思维导图与手账插图",
+      "lineage": "涂鸦小笺→丹青小卷→造型构图／审美开屏",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "以水墨小画辅助图文整理。",
+        "Lv4–6 熟稔": "思维导图与手账插图更完整，整理习惯持续养成。",
+        "Lv7–9 通明": "形成长期图文整理与审美习惯；艺术线成宠后由彩羽孔雀回收。"
+      },
+      "effect": "生活当量L=5，不入对战平均。"
+    },
+    {
+      "resource_id": "yuwen.skill.s3.01",
+      "root_node": "SKILL_S3_01",
+      "skill_name": "文辞编织",
+      "stage_id": "tongda",
+      "pet_resource_id": "yuwen.qingque.stage3",
+      "path": "技能/tongda_01_文辞编织.glb",
+      "static_effect": true,
+      "triangles": 39602,
+      "bytes": 1139260,
+      "bounds_gltf_m": {
+        "min": [
+          -0.21191184222698212,
+          0.0,
+          -0.21191184222698212
+        ],
+        "max": [
+          0.21191184222698212,
+          0.36244237422943115,
+          0.21191184222698212
+        ]
+      },
+      "category": "攻击·精神·远程＋防御",
+      "domain": "语言积累、梳理与探究",
+      "lineage": "识字星芒→积字成章→文辞编织",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "振翅洒落墨色丝线，织成文字光带；缠住思路并修补小面积护盾。",
+        "Lv4–6 熟稔": "丝线加密织出成篇光绸；缚敌、修复答题逻辑并叠加文韵护甲。",
+        "Lv7–9 通明": "满空文字化作墨色织锦长卷垂落；限制快速组织答案，己方全部护盾缓慢自愈。"
+      },
+      "effect": "E=30.0U；通明伤害约为初悟3.2倍。"
+    },
+    {
+      "resource_id": "yuwen.skill.s3.02",
+      "root_node": "SKILL_S3_02",
+      "skill_name": "意境共鸣",
+      "stage_id": "tongda",
+      "pet_resource_id": "yuwen.qingque.stage3",
+      "path": "技能/tongda_02_意境共鸣.glb",
+      "static_effect": true,
+      "triangles": 25352,
+      "bytes": 754248,
+      "bounds_gltf_m": {
+        "min": [
+          -0.21191184222698212,
+          -9.313225746154785e-10,
+          -0.21191184222698212
+        ],
+        "max": [
+          0.21191184222698212,
+          0.36463451385498047,
+          0.21191184222698212
+        ]
+      },
+      "category": "信息·共情＋辅助·作战",
+      "domain": "文学阅读与写作",
+      "lineage": "儿歌共鸣→课文意境→意境共鸣",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "闭目轻鸣，浮现朦胧山水、诗文画卷；感知情感内核、看破破绽并安抚一人。",
+        "Lv4–6 熟稔": "画卷环身，鸣声成韵；破绽标记全场可见，全队受精神干扰概率降低。",
+        "Lv7–9 通明": "诗境落成一方山水天地；敌方精神招式衰减，己方情感类技能威力上升。"
+      },
+      "effect": "E=27.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s3.03",
+      "root_node": "SKILL_S3_03",
+      "skill_name": "思辨拆解",
+      "stage_id": "tongda",
+      "pet_resource_id": "yuwen.qingque.stage3",
+      "path": "技能/tongda_03_思辨拆解.glb",
+      "static_effect": true,
+      "triangles": 26492,
+      "bytes": 821224,
+      "bounds_gltf_m": {
+        "min": [
+          -0.2119118720293045,
+          0.0,
+          -0.2119118720293045
+        ],
+        "max": [
+          0.2119118720293045,
+          0.33900707960128784,
+          0.2119118720293045
+        ]
+      },
+      "category": "攻击·精神·远程",
+      "domain": "思辨性阅读与表达",
+      "lineage": "道理小辩→正反立论→思辨拆解",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "展翅分出立论光柱与驳论光刃；拆解一处论点并削弱下一招说服力。",
+        "Lv4–6 熟稔": "光刃连环逐层剥论；实证、推理两路连拆并短暂打断蓄力。",
+        "Lv7–9 通明": "光刃织成思辨罗网罩下；逐条检验立论地基，全部空洞处现形受创。"
+      },
+      "effect": "E=28.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s3.04",
+      "root_node": "SKILL_S3_04",
+      "skill_name": "典故检索",
+      "stage_id": "tongda",
+      "pet_resource_id": "yuwen.qingque.stage3",
+      "path": "技能/tongda_04_典故检索.glb",
+      "static_effect": true,
+      "triangles": 17492,
+      "bytes": 594708,
+      "bounds_gltf_m": {
+        "min": [
+          -0.21191184222698212,
+          2.479896732410225e-09,
+          -0.21191184222698212
+        ],
+        "max": [
+          0.21191184222698212,
+          0.38063567876815796,
+          0.21191184222698212
+        ]
+      },
+      "category": "防御＋攻击·精神",
+      "domain": "整本书阅读与研讨、经典研习",
+      "lineage": "小故事检索→短篇典故→典故检索",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "身后翻开悬浮古籍，书页飞出金色典故碎片；结成屏障并以典故削弱一招。",
+        "Lv4–6 熟稔": "古籍连页翻动，碎片成阵；屏障耐久提升，典故反驳可连锁两条论点。",
+        "Lv7–9 通明": "古籍长卷环身，典故群像列队而出；未经查证的论断全部被压制一回合。"
+      },
+      "effect": "E=26.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s3.05",
+      "root_node": "SKILL_S3_05",
+      "skill_name": "文书为盾",
+      "stage_id": "tongda",
+      "pet_resource_id": "yuwen.qingque.stage3",
+      "path": "技能/tongda_05_文书为盾.glb",
+      "static_effect": true,
+      "triangles": 19970,
+      "bytes": 610740,
+      "bounds_gltf_m": {
+        "min": [
+          -0.21191184222698212,
+          0.0,
+          -0.21191184222698212
+        ],
+        "max": [
+          0.21191184222698212,
+          0.31807953119277954,
+          0.21191184222698212
+        ]
+      },
+      "category": "防御＋信息·鉴伪",
+      "domain": "实用性阅读与交流",
+      "lineage": "生活认读→实用文书→文书为盾",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "羽尖写就章程并展开护盾光膜；挡下中等攻击并标注使用限制。",
+        "Lv4–6 熟稔": "章程加页，条文流转；条件不符的招式威力下降，盾耐久约初悟2倍。",
+        "Lv7–9 通明": "文书屏障化作一纸判例高墙；与自身说明不符的招式被判缓发一拍。"
+      },
+      "effect": "E=29.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s3.06",
+      "root_node": "SKILL_S3_06",
+      "skill_name": "吟诵之力",
+      "stage_id": "tongda",
+      "pet_resource_id": "yuwen.qingque.stage3",
+      "path": "技能/tongda_06_吟诵之力.glb",
+      "static_effect": true,
+      "triangles": 18683,
+      "bytes": 635268,
+      "bounds_gltf_m": {
+        "min": [
+          -0.21191184222698212,
+          0.0,
+          -0.21191184222698212
+        ],
+        "max": [
+          0.21191184222698212,
+          0.4161503314971924,
+          0.21191184222698212
+        ]
+      },
+      "category": "辅助·作战",
+      "domain": "跨媒介阅读与交流、当代文化参与",
+      "lineage": "童谣哼唱→课文朗诵→吟诵之力",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "仰头清啼，声波化作诗文波纹；清除一人轻微混乱、走神并缓慢回能。",
+        "Lv4–6 熟稔": "波纹成环，吟声不断；全队清负面并持续回能，回复量约初悟2倍。",
+        "Lv7–9 通明": "诗波如潮，墨点化星；己方免疫新的精神干扰，能量持续回复直到吟诵停止。"
+      },
+      "effect": "E=28.0U。"
+    },
+    {
+      "resource_id": "yuwen.skill.s3.07",
+      "root_node": "SKILL_S3_07",
+      "skill_name": "文墨日记",
+      "stage_id": "tongda",
+      "pet_resource_id": "yuwen.qingque.stage3",
+      "path": "技能/tongda_07_文墨日记.glb",
+      "static_effect": true,
+      "triangles": 26509,
+      "bytes": 805920,
+      "bounds_gltf_m": {
+        "min": [
+          -0.2119118720293045,
+          -5.21921927898461e-09,
+          -0.2119118720293045
+        ],
+        "max": [
+          0.2119118720293045,
+          0.3236842155456543,
+          0.2119118720293045
+        ]
+      },
+      "category": "辅助·生活·长期·成长推进",
+      "domain": "每日学习日记与读书笔记",
+      "lineage": "通达境生活辅助",
+      "visual_level": "Lv7–9 通明的代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "陪主人写每日学习日记与读书笔记，表达与反思稳步成长。",
+        "Lv4–6 熟稔": "自动润色排版，提高日记与读书笔记整理质量。",
+        "Lv7–9 通明": "生成阶段成长小传，形成长期表达与反思辅助。"
+      },
+      "effect": "生活当量L=10，不入对战平均。"
+    },
+    {
+      "resource_id": "yuwen.skill.s3.08",
+      "root_node": "SKILL_S3_08",
+      "skill_name": "文心长河",
+      "stage_id": "tongda",
+      "pet_resource_id": "yuwen.qingque.stage3",
+      "path": "技能/tongda_08_文心长河.glb",
+      "static_effect": true,
+      "triangles": 36875,
+      "bytes": 1096740,
+      "bounds_gltf_m": {
+        "min": [
+          -0.21552245318889618,
+          0.0,
+          -0.21191184222698212
+        ],
+        "max": [
+          0.21552248299121857,
+          0.33444327116012573,
+          0.21191184222698212
+        ]
+      },
+      "category": "终结技",
+      "domain": "诗文意象全域终结技",
+      "lineage": "通达境专属；任一技能达到Lv7解锁",
+      "visual_level": "终结技代表静态意象",
+      "levels": {
+        "Lv1–3 初悟": "",
+        "Lv4–6 熟稔": "",
+        "Lv7–9 通明": "诗文意象汇成墨色长河洗涤全场，大范围精神压制并清除己方全部负面。"
+      },
+      "effect": "发动时占用该回合全部能量，不占常驻技能位。"
+    }
+  ]
+}

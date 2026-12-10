@@ -5,6 +5,7 @@ pub mod community;
 pub mod engagement;
 pub mod error;
 pub mod export;
+pub mod game;
 pub mod knowledge;
 pub mod learning;
 pub mod maintenance;

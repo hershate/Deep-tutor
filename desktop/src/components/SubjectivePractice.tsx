@@ -3,10 +3,26 @@ import type { MutableRefObject } from 'react'
 import { ArrowRight, CheckCircle2, CircleAlert, Clock3, Lightbulb, PenLine, RefreshCw, SlidersHorizontal, XCircle } from './icons'
 import { Badge, Button, ConfirmDialog, EmptyState, Modal, ProgressBar, SectionHeader } from './UI'
 import { backend, backendErrorMessage, onBackendEvent, reportBackendError, type LearningPlan, isCancelRace, deltaThrottle } from '../backend/client'
-import { practiceBackend, type PracticeDetail, type PracticeInput, type PracticeSet } from '../backend/practice'
+import { practiceBackend, rubricName, type PracticeDetail, type PracticeInput, type PracticeSet, type QuestionSubject } from '../backend/practice'
+import { QuestionText } from './QuestionText'
 import { statusName } from '../status'
 import { clampToBytes } from '../limits'
 import type { PageId } from '../data'
+
+const subjectLabels: Record<QuestionSubject, string> = {
+  chinese: '语文', math: '数学', english: '英语', physics: '物理', chemistry: '化学',
+  biology: '生物', politics: '政治', history: '历史', geography: '地理',
+}
+/** S0-②（D-14 显示部分）：随机题组的名称如实标注领域与学段，其余按方案名 */
+const setLabel = (item: PracticeSet, plans: { id: string; goal: string }[]) => {
+  if (item.mode === 'random') {
+    const match = /^random:([^:]+):([^:]+)$/.exec(item.stageId ?? '')
+    const line = match?.[1] ?? ''
+    const stage = match?.[2] === 'junior' ? '初中' : '高中'
+    return `随机 · ${(subjectLabels[line as QuestionSubject] ?? line) || '未指定领域'} · ${stage}`
+  }
+  return plans.find(plan => plan.id === item.planId)?.goal ?? item.planId
+}
 
 type Props = {
   detail: PracticeDetail | null
@@ -38,7 +54,6 @@ export default function SubjectivePractice({ detail, history, plans, onUpdated, 
   const question = questions[index]
   const answer = question ? detail?.answers.find(item => item.questionId === question.id) : undefined
   const recorded = question ? detail?.answeredQuestionIds.includes(question.id) ?? false : false
-  const plan = detail ? plans.find(item => item.id === detail.set.planId) : undefined
   const selectedPlan = plans.find(item => item.id === input.planId)
   const setId = detail?.set.id
   // P-137：主观题历史按题型过滤后成表——空列表需要独立空态，
@@ -165,10 +180,10 @@ export default function SubjectivePractice({ detail, history, plans, onUpdated, 
     // 倒计时提示，作答会静默计入考试
     ? <div className="practice-result"><span className="result-mark"><Clock3 size={32} /></span><h2>这是模拟考试卷</h2><p>模拟考试只在「模拟考试」标签作答，首次打开试卷才开始计时；这里不提供答题入口。</p>{onShowExam && <Button onClick={onShowExam}>打开模拟考试<ArrowRight size={17} /></Button>}</div>
     : question && detail ? <>
-    <div className="question-top"><div><Badge tone="blue">{question.kind === 'short' ? '简答题' : '论述题'}</Badge><span>{plan?.goal ?? detail.set.planId}</span></div><span>{index + 1} / {questions.length}</span></div>
+    <div className="question-top"><div><Badge tone="blue">{question.kind === 'short' ? '简答题' : '论述题'}</Badge><span>{setLabel(detail.set, plans)}</span></div><span>{index + 1} / {questions.length}</span></div>
     <ProgressBar value={questions.filter(item => detail.answeredQuestionIds.includes(item.id)).length / questions.length * 100} srLabel={`作答进度 ${questions.filter(item => detail.answeredQuestionIds.includes(item.id)).length} / ${questions.length} 题`} />
-    <div className="subjective-body"><PenLine size={24} /><h2>{question.prompt}</h2>
-      <div className="rubric-preview"><strong>评分要点（合计 1 分）</strong>{question.rubric.map(criterion => <div key={criterion.id}><span>{criterion.description}</span><small>{criterion.points.toFixed(2)} 分</small></div>)}</div>
+    <div className="subjective-body"><PenLine size={24} /><h2><QuestionText text={question.prompt} /></h2>
+      <div className="rubric-preview"><strong>{rubricName(question.rubric)}（合计 1 分）</strong>{question.rubric.map(criterion => <div key={criterion.id}><span>{criterion.description}</span><small>{criterion.points.toFixed(2)} 分</small></div>)}</div>
       <textarea rows={question.kind === 'essay' ? 9 : 5} value={recorded && typeof answer?.response === 'string' ? answer.response : draft} onChange={event => { const next = clampToBytes(event.target.value, 30000); if (question) draftByQuestion.current[question.id] = next; setDraft(next) }} disabled={recorded || busy} placeholder="先组织自己的回答，再由后端按评分要点评价…" aria-label={`作答：${question.prompt}`} />
       {hint && !recorded && <div className="hint-box"><Lightbulb size={17} /><p>{question.hint}</p></div>}
       {answer && ['grading', 'cancelling'].includes(answer.status) && <div className="answer-feedback" aria-live="polite"><h3>{answer.status === 'cancelling' ? '正在取消评分' : '正在按评分要点判分'}</h3>{/* P-010：评分模型的原始输出在反馈公开前不再回传（后端按遮蔽口径清空），此处只提示进度，不展示判分原文 */}<pre className="streaming-output">{output || '作答已保存，正在按评分要点判分；判分结果将在反馈公开后显示。'}</pre><Button variant="secondary" onClick={() => void cancel()} disabled={busy || answer.status === 'cancelling'}>取消评分</Button></div>}
@@ -185,13 +200,13 @@ export default function SubjectivePractice({ detail, history, plans, onUpdated, 
       {question.citations.length > 0 && <div className="practice-citations"><strong>资料依据</strong>{question.citations.map((citation, citationIndex) => <p key={`${citation.materialId}-${citationIndex}`}>资料 #{citation.materialId}：{citation.quote}</p>)}</div>}
     </div>
     <div className="question-actions"><Button variant="ghost" onClick={() => setHint(!hint)} disabled={recorded}><Lightbulb size={16} />{hint ? '收起提示' : '查看提示'}</Button>{!recorded ? <Button onClick={() => void submit()} disabled={busy || !draft.trim()}>提交并真实评分<ArrowRight size={16} /></Button> : <Button onClick={() => setIndex(Math.min(index + 1, questions.length - 1))} disabled={index === questions.length - 1}>下一题<ArrowRight size={16} /></Button>}</div>
-  </> : <div className="practice-result"><span className="result-mark"><PenLine size={32} /></span><h2>从学习方案生成主观题</h2><p>{plans.length ? '每次生成 2 道主观题，默认简答与论述各 1 道（以模型实际生成为准）。作答由后端按题目保存的评分要点逐项判分；有资料时核验原文引用。' : <>请先创建并采用学习方案，辅助资料可选。{onNavigate && <Button variant="secondary" size="sm" onClick={() => onNavigate('generator')}>前往方案生成<ArrowRight size={15} /></Button>}</>}</p>{plans.length > 0 && <Button onClick={() => setSetupOpen(true)}>生成主观题<ArrowRight size={17} /></Button>}</div>
+  </> : <div className="practice-result"><span className="result-mark"><PenLine size={32} /></span><h2>从学习方案生成主观题</h2><p>{plans.length ? '每次生成 2 道主观题，默认简答与论述各 1 道（以模型实际生成为准）。作答由后端按题目保存的评分要点逐项判分；有资料时核验原文引用。' : <>请先创建并采用学习方案，辅助资料可选；也可以到「针对练习」标签用「随机学科」出随机主观题（不依赖方案与资料）。{onNavigate && <Button variant="secondary" size="sm" onClick={() => onNavigate('generator')}>前往方案生成<ArrowRight size={15} /></Button>}</>}</p>{plans.length > 0 && <Button onClick={() => setSetupOpen(true)}>生成主观题<ArrowRight size={17} /></Button>}</div>
 
   return <div className="practice-layout"><section className="surface subjective-practice"><SectionHeader title="简答与论述" description="分项得分、评分依据和资料引用都来自真实后端评分结果。" action={<Button size="sm" onClick={() => setSetupOpen(true)} disabled={!plans.length}><SlidersHorizontal size={16} />生成主观题</Button>} />
     {detail?.set.status === 'completed' && <div className="connection-summary"><CheckCircle2 size={21} /><div><h3>本组已全部判分</h3><p>{detail.set.score === null || detail.set.maxScore === null ? '提示模式：不公布总分；各题反馈可在下方查看。' : `总分 ${detail.set.score} / ${detail.set.maxScore}；各题反馈可在下方查看。`}</p></div></div>}
     {detail && detail.questions.some(item => ['choice', 'fill'].includes(item.kind)) && <Button variant="ghost" onClick={onShowObjective}>本组还包含客观题，去针对练习作答<ArrowRight size={16} /></Button>}
     {body}
-  </section><aside className="practice-side"><section className="surface"><SectionHeader title="主观题历史" description="点击恢复保存的作答与评分" /><div className="practice-history-list">{!subjectiveHistory.length && <EmptyState title="还没有主观题记录" description="生成并作答简答或论述题后，保存的作答与评分会显示在这里。" />}{subjectiveHistory.map(item => <button key={item.id} disabled={busy || selecting} onClick={() => void selectSet(item.id)}><span>{plans.find(plan => plan.id === item.planId)?.goal ?? item.planId}<small>第 {item.attempt} 次尝试 · {statusName(item.status)}</small></span><strong>{item.status === 'completed' && item.score !== null && item.maxScore !== null ? `${item.score} / ${item.maxScore}` : `${item.answeredQuestions} / ${item.totalQuestions}`}</strong></button>)}</div></section><section className="surface"><SectionHeader title="评分原则" /><p className="side-copy">每题 1 分，按保存的评分要点加权。针对练习默认 80% 为掌握阈值，模拟考试按所配通过线判定；低于阈值的作答进入真实错题记录。有资料时模型必须返回可核对的原文引用，无资料时不得伪造来源；无效评分不会被保存为成绩。</p></section></aside>
+  </section><aside className="practice-side"><section className="surface"><SectionHeader title="主观题历史" description="点击恢复保存的作答与评分" /><div className="practice-history-list">{!subjectiveHistory.length && <EmptyState title="还没有主观题记录" description="生成并作答简答或论述题后，保存的作答与评分会显示在这里。" />}{subjectiveHistory.map(item => <button key={item.id} disabled={busy || selecting} onClick={() => void selectSet(item.id)}><span>{setLabel(item, plans)}<small>第 {item.attempt} 次尝试 · {statusName(item.status)}</small></span><strong>{item.status === 'completed' && item.score !== null && item.maxScore !== null ? `${item.score} / ${item.maxScore}` : `${item.answeredQuestions} / ${item.totalQuestions}`}</strong></button>)}</div></section><section className="surface"><SectionHeader title="评分原则" /><p className="side-copy">每题 1 分，按保存的评分要点加权。针对练习默认 80% 为掌握阈值，模拟考试按所配通过线判定；低于阈值的作答进入真实错题记录。有资料时模型必须返回可核对的原文引用，无资料时不得伪造来源；无效评分不会被保存为成绩。</p></section></aside>
 
     <Modal open={setupOpen} onClose={() => setSetupOpen(false)} title="生成简答与论述题"><div className="form-stack"><label>学习方案<select value={input.planId} onChange={event => setInput({ ...input, planId: event.target.value, stageId: null })}><option value="" disabled>选择已采用的方案</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.goal}</option>)}</select></label><label>练习范围<select value={input.stageId ?? ''} onChange={event => setInput({ ...input, stageId: event.target.value || null })}><option value="">整个学习方案</option>{selectedPlan?.result?.stages.map(stage => <option key={stage.id} value={stage.id}>{stage.title}</option>)}</select></label><label>难度<select value={input.difficulty} onChange={event => setInput({ ...input, difficulty: event.target.value as PracticeInput['difficulty'] })}><option value="adaptive">自适应</option><option value="basic">基础</option><option value="advanced">进阶</option><option value="comprehensive">综合</option></select></label><label>反馈方式<select value={input.feedbackMode} onChange={event => setInput({ ...input, feedbackMode: event.target.value as PracticeInput['feedbackMode'] })}><option value="immediate">每题判分后显示分项反馈</option><option value="deferred">全部判分后统一显示</option><option value="hints">只给提示，不显示标准答案</option></select></label><p className="form-help">默认生成简答与论述各 1 道，每题含 2 至 6 项评分要点。</p><Button onClick={() => void generate()} disabled={busy || !input.planId}>开始真实生成<ArrowRight size={17} /></Button></div></Modal>
     <ConfirmDialog open={abandonOpen} onClose={() => setAbandonOpen(false)} onConfirm={() => { setAbandonOpen(false); void abandon() }} title="放弃该题评分？" description="该题将按 0 分计入本组练习并标记为已放弃，不可撤销；原始作答保留，不会伪造模型评分。" confirmLabel="放弃本题，按 0 分计" busy={busy} />

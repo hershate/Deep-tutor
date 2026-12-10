@@ -403,6 +403,33 @@ fn finish_focus<R: Runtime>(
     if updated == 0 {
         return Err(BackendError::new("no_active_focus", "当前没有进行中的专注"));
     }
+    // D-12/G-10：vec 声明在外层 if 之外——emit 循环在事务外的尾部使用它
+    let mut reward_events = Vec::new();
+    // 激励层：仅「完成」的专注按实际秒每满 30 分钟发能量，当日上限收敛
+    if status == "completed" && actual > 0 {
+        let today = crate::backend::store::now_local().date().to_string();
+        let already: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE source_type = 'focus_reward' AND ref_id LIKE ?1",
+            params![format!("focus-reward-{today}-%")],
+            |row| row.get(0),
+        )?;
+        // G-20（S4）：速率回归配置 GRANT_FOCUS_PER30_VITALITY
+        let amount = crate::backend::game::focus_reward_vitality(
+            actual,
+            already,
+            crate::backend::game::config::FOCUS_DAILY_CAP_VITALITY,
+            crate::backend::game::config::GRANT_FOCUS_PER30_VITALITY,
+        );
+        if amount > 0 {
+            reward_events.extend(crate::backend::game::grant_relaxed(
+                &tx,
+                "vitality",
+                amount,
+                "focus_reward",
+                &format!("focus-reward-{today}-{id}"),
+            )?);
+        }
+    }
     let event = Store::event(
         &tx,
         &format!("focus.{status}"),
@@ -410,6 +437,9 @@ fn finish_focus<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    for event in reward_events {
+        emit(app, &event);
+    }
     focus_by_id(&store.conn, id)
 }
 
@@ -1205,6 +1235,16 @@ pub fn save_checkin<R: Runtime>(
     let store = state.store()?;
     let tx = store.conn.unchecked_transaction()?;
     tx.execute("INSERT INTO study_checkins (date, minutes, note, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(date) DO UPDATE SET minutes = excluded.minutes, note = excluded.note, updated_at = excluded.updated_at", params![input.date, input.minutes as i64, note, timestamp(now()?)?])?;
+    // 激励层：每日打卡发能量（G-01/S4：携带的打卡加成计入）；(source_type,
+    // ref_id) 按日期幂等，当天重存不重复发
+    let checkin_bonus = crate::backend::game::overview_carry_bonus(&tx)?;
+    let reward_events = crate::backend::game::grant_relaxed(
+        &tx,
+        "vitality",
+        crate::backend::game::config::GRANT_CHECKIN_VITALITY + checkin_bonus.checkin_vitality_bonus,
+        "checkin",
+        &format!("checkin-{}", input.date),
+    )?;
     let event = Store::event(
         &tx,
         "study.checkin_saved",
@@ -1212,6 +1252,9 @@ pub fn save_checkin<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    for event in reward_events {
+        emit(app, &event);
+    }
     get_calendar(state)
 }
 

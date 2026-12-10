@@ -4,7 +4,7 @@ mod backend;
 mod startup;
 
 use backend::{
-    agent, backup, commands, community, engagement, export, knowledge, learning, maintenance,
+    agent, backup, commands, community, engagement, export, game, knowledge, learning, maintenance,
     materials, notes, planning, plugins, practice, projects, providers, reports, review, security,
     sharing, sync, web, BackendState,
 };
@@ -418,6 +418,9 @@ fn main() {
             practice::commands::cancel_practice_answer,
             practice::commands::resume_practice_answer,
             practice::commands::abandon_practice_answer,
+            practice::commands::get_practice_answer_draft,
+            practice::commands::set_practice_answer_draft,
+            practice::commands::clear_practice_answer_draft,
             knowledge::commands::search_knowledge,
             knowledge::commands::ask_knowledge,
             knowledge::commands::list_knowledge_sessions,
@@ -456,6 +459,29 @@ fn main() {
             agent::commands::delete_agent_session,
             agent::commands::approve_agent_request,
             agent::commands::cancel_agent_approval,
+            game::commands::get_game_overview,
+            game::commands::activate_pet,
+            game::commands::level_up,
+            game::commands::care_for_pet,
+            game::commands::start_dungeon,
+            game::commands::get_dungeon_state,
+            game::commands::settle_dungeon_layer,
+            game::commands::ensure_dungeon_layer,
+            game::commands::revive_dungeon,
+            game::commands::abandon_dungeon,
+            game::commands::gacha_pull,
+            game::commands::list_gacha_history,
+            game::commands::list_game_ledger,
+            game::commands::export_gacha_history_file,
+            game::commands::list_inventory,
+            game::commands::get_shop,
+            game::commands::buy_equipment,
+            game::commands::toggle_carry_item,
+            game::commands::list_pet_skills,
+            game::commands::set_carried_skills,
+            game::commands::list_careers,
+            game::commands::promote_career,
+            game::commands::set_appearance,
         ]));
     if verify_native {
         context.config_mut().app.windows.clear();

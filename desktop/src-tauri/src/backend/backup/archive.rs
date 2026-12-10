@@ -60,6 +60,10 @@ pub(crate) const TABLES: &[&str] = &[
     "practice_answers",
     "practice_mistakes",
     "practice_bookmarks",
+    // v12（B-s10/S2）：主观题草稿入备份——AGENTS.md 备份红线（新表必须登记）
+    "practice_answer_drafts",
+    // v13（S5/G-07）：难度带状态入备份
+    "practice_difficulty_state",
     "review_cards",
     "review_history",
     "knowledge_sessions",
@@ -94,6 +98,13 @@ pub(crate) const TABLES: &[&str] = &[
     "focus_sessions",
     "study_checkins",
     "notifications",
+    "game_pets",
+    "game_currency_ledger",
+    "game_dungeon_runs",
+    "game_inventory",
+    "game_gacha_state",
+    "game_gacha_history",
+    "game_skills",
 ];
 
 pub(crate) const EXCLUDED_AUTH_TABLES: &[&str] = &["auth_sessions", "access_tokens", "share_index"];

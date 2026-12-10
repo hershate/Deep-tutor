@@ -153,7 +153,16 @@ fn cleanup_preserves_valid_data_and_vacuum_reports_actual_results() {
     assert_eq!(report["database"]["integrity"], "ok");
     assert_eq!(report["database"]["journalMode"], "wal");
     // P-113：SCHEMA_VERSION 递增至 5（resources 快照补 status 字段的迁移补登记）
-    assert_eq!(report["database"]["schemaVersion"], 5);
+    // v6：游戏化激励层（game_pets + game_currency_ledger，Phase 1）
+    // v7：practice_sets.plan_id 放宽为可空（随机/秘境出题，Phase 3）
+    // v8：秘境闯关（game_dungeon_runs，Phase 3 切片 C）
+    // v9：祈愿与装备（库存/祈愿状态/祈愿历史，Phase 4）
+    // v10：技能与转职（game_skills；game_pets 增列，Phase 5/6）
+    // v11：边界加固（CHECK 约束重建、单活跃秘境索引、库存聚合，S1）
+    // v12：主观题草稿（practice_answer_drafts，B-s10/S2）
+    // v13：难度带状态（practice_difficulty_state，S5/G-07）
+    // v14：降难重试标记（reward_halved，S8）+ level CHECK 放宽到 100（S6/⑭）
+    assert_eq!(report["database"]["schemaVersion"], 14);
     assert_eq!(report["orphans"]["originals"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["scratch"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["plugins"].as_array().unwrap().len(), 2);

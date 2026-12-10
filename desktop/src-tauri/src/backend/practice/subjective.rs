@@ -86,6 +86,159 @@ pub fn validate_rubric(rubric: &[RubricCriterion]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum EssayRubricProfile {
+    Composition,
+    Process,
+}
+
+fn essay_profile(
+    subject_line: Option<&str>,
+    prompt: &str,
+    context: &str,
+) -> Option<EssayRubricProfile> {
+    if let Some(line) = subject_line {
+        return match line {
+            "chinese" | "english" => Some(EssayRubricProfile::Composition),
+            "math" | "physics" | "chemistry" | "biology" => Some(EssayRubricProfile::Process),
+            _ => None,
+        };
+    }
+    let matches = |text: &str, terms: &[&str]| terms.iter().any(|term| text.contains(term));
+    let composition = [
+        "作文",
+        "写作",
+        "议论文",
+        "记叙文",
+        "说明文",
+        "散文",
+        "语言表达",
+    ];
+    let process = [
+        "数学",
+        "物理",
+        "化学",
+        "生物",
+        "概率",
+        "贝叶斯",
+        "函数",
+        "方程",
+        "几何",
+        "微积分",
+        "力学",
+        "电路",
+        "实验",
+        "计算",
+        "推导",
+        "证明",
+        "解题",
+        "遗传",
+        "生态",
+    ];
+    if matches(prompt, &composition) || matches(context, &composition) {
+        Some(EssayRubricProfile::Composition)
+    } else if matches(prompt, &process) || matches(context, &process) {
+        Some(EssayRubricProfile::Process)
+    } else {
+        None
+    }
+}
+
+/// S10：essay 沿用现有题型与持久化结构，按学科使用固定的分析式／过程性量规。
+pub(crate) fn specialized_rubric(
+    kind: &str,
+    subject_line: Option<&str>,
+    prompt: &str,
+    context: &str,
+) -> Option<Vec<RubricCriterion>> {
+    if kind != "essay" {
+        return None;
+    }
+    let definitions: [(&str, &str, f64); 4] = match essay_profile(subject_line, prompt, context)? {
+        EssayRubricProfile::Composition => [
+            (
+                "composition_content",
+                "内容：紧扣题意，中心明确，材料真实具体，能够支撑主题。",
+                0.30,
+            ),
+            (
+                "composition_structure",
+                "结构：层次与段落安排合理，开头、展开与结尾衔接自然。",
+                0.25,
+            ),
+            (
+                "composition_language",
+                "语言：表达准确连贯，词句与修辞服务于表达，风格符合文体。",
+                0.25,
+            ),
+            (
+                "composition_conventions",
+                "规范：符合文体、格式与题目限制，标点、用字和书面表达规范。",
+                0.20,
+            ),
+        ],
+        EssayRubricProfile::Process => [
+            (
+                "process_analysis",
+                "题意分析：识别已知条件、求解目标与约束，选择相关概念或定律。",
+                0.20,
+            ),
+            (
+                "process_method",
+                "方法选择：建立正确的关系、模型或实验思路，并说明选用依据。",
+                0.25,
+            ),
+            (
+                "process_steps",
+                "步骤与推导：关键公式、代入、变换或实验步骤完整且逻辑正确，单位与符号一致。",
+                0.35,
+            ),
+            (
+                "process_verification",
+                "结果与检验：给出明确结论，检查计算、单位、数量级或边界条件，并解释结果意义。",
+                0.20,
+            ),
+        ],
+    };
+    Some(
+        definitions
+            .into_iter()
+            .map(|(id, description, points)| RubricCriterion {
+                id: id.into(),
+                description: description.into(),
+                points,
+            })
+            .collect(),
+    )
+}
+
+pub(crate) fn rubric_generation_instruction(
+    subject_line: Option<&str>,
+    context: &str,
+) -> Result<Option<String>> {
+    let Some(rubric) = specialized_rubric("essay", subject_line, "", context) else {
+        return Ok(None);
+    };
+    Ok(Some(format!(
+        "本次 essay 必须使用以下学科专用量规，逐项原样返回 id、description 与 points，不得改成只有最终答案的总体评价：{}",
+        serde_json::to_string(&rubric)?
+    )))
+}
+
+fn grading_guidance(rubric: &[RubricCriterion]) -> &'static str {
+    match rubric.first().map(|criterion| criterion.id.as_str()) {
+        Some("composition_content") => {
+            "这是作文分析式量规。内容、结构、语言、规范必须分别依据学生原文评分，不因篇幅长或辞藻华丽直接给高分。各维度完成比例使用锚点：0=未回应，0.25=少量相关，0.5=部分达成且有明显缺漏，0.75=基本达成但有局部问题，1=充分达成。例如内容项仅复述题目约为 0.25，中心明确但材料单薄约为 0.5，中心与材料均充分才可为 1。每项写出对应的原文证据与改进建议。"
+        }
+        Some("process_analysis") => {
+            "这是理科过程性量规。分别评估题意分析、方法选择、步骤推导和结果检验；只有最终答案而没有可验证过程时，不得推定学生完成了中间步骤，也不得仅凭答案正确给高总分。各维度完成比例使用锚点：0=未呈现，0.25=仅有零散相关内容，0.5=部分正确且缺少关键环节，0.75=过程基本完整但有局部错误，1=过程完整且正确。每项指出具体步骤证据。"
+        }
+        _ => {
+            "逐项按学生实际作答评分。完成比例锚点：0=未回应，0.25=少量相关，0.5=部分达成且有明显缺漏，0.75=基本达成但有局部问题，1=充分达成；不得根据印象补写学生未呈现的证据。"
+        }
+    }
+}
+
 pub fn pending_answers(conn: &Connection, set_id: i64) -> Result<Vec<AnswerView>> {
     let mut statement = conn.prepare(
         "SELECT id, question_id, response_json, status, grader_request_id, error_code, error_message FROM practice_answers WHERE set_id = ?1 AND status != 'done' ORDER BY id",
@@ -150,6 +303,7 @@ pub fn submit<R: Runtime>(
             "练习尚未生成完成或已提交",
         ));
     }
+    super::ensure_set_answerable(&tx, set_id)?;
     super::exams::ensure_accepting(&set)?;
     let rubric: String = tx.query_row(
         "SELECT rubric_json FROM practice_questions WHERE id = ?1 AND set_id = ?2 AND kind IN ('short', 'essay')",
@@ -195,6 +349,12 @@ pub fn submit<R: Runtime>(
         &tx,
         "practice.answer_submitted",
         json!({"setId": set_id, "questionId": question_id, "answerId": answer_id, "status": "grading"}),
+    )?;
+    // B-s10：草稿随提交清空——在外层事务内直接删（clear_answer_draft 会新开
+    // 连接，IMMEDIATE 写锁未释放时立刻 database_busy）
+    tx.execute(
+        "DELETE FROM practice_answer_drafts WHERE question_id = ?1",
+        params![question_id],
     )?;
     // 141#1：登记收窄为锁内瞬时插入（agent send 同款）——原先
     // grading_active.lock() 覆盖整个 IMMEDIATE 事务，BEGIN 在 busy_timeout
@@ -335,7 +495,7 @@ struct GradingTask {
     citations: String,
     node_ids: String,
     provider_id: String,
-    plan_id: i64,
+    plan_id: Option<i64>,
     feedback_mode: String,
     mode: String,
 }
@@ -446,7 +606,10 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
         .request_id
         .clone()
         .ok_or_else(|| BackendError::new("grading_request_missing", "作答缺少评分请求标识"))?;
-    let (_, source_list, _) = sources(state, &format!("plan-{}", task.plan_id))?;
+    let source_list = match task.plan_id {
+        Some(plan_id) => sources(state, &format!("plan-{plan_id}"))?.1,
+        None => Vec::new(),
+    };
     let citations: Vec<Citation> = serde_json::from_str(&task.citations)?;
     validate_citations(&citations, &source_list)?;
     let rubric: Vec<RubricCriterion> = serde_json::from_str(&task.rubric)?;
@@ -456,6 +619,7 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
     let prompt = serde_json::to_string(&json!({
         "questionKind": task.kind, "question": task.prompt,
         "referenceAnswer": expected, "rubric": rubric,
+        "rubricGuidance": grading_guidance(&rubric),
         "studentAnswer": response, "citations": citations,
         "requiredOutput": {
             "criteria": [{"id": "评分项标识", "score": "0到1的完成比例", "evidence": "评分依据", "feedback": "具体反馈"}],
@@ -525,6 +689,49 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
             "主观评分已取消，未写入模型评分",
         ));
     }
+    // 激励层：主观评分完成发能量，论述/作文高于简答；携带技能按主宠线加成
+    let question_kind: String = tx.query_row(
+        "SELECT kind FROM practice_questions WHERE id = ?1",
+        params![task.question_id],
+        |row| row.get(0),
+    )?;
+    let active_line: Option<String> = tx
+        .query_row("SELECT line FROM game_pets WHERE active = 1", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let bonus_pct = match active_line.as_deref() {
+        Some(line) => crate::backend::game::carry_effects(&tx, line)?.subjective_vitality_bonus_pct,
+        None => 0,
+    };
+    let base = if question_kind == "essay" {
+        crate::backend::game::config::GRANT_SUBJECTIVE_ESSAY_VITALITY
+    } else {
+        crate::backend::game::config::GRANT_SUBJECTIVE_SHORT_VITALITY
+    };
+    let mut reward_events = crate::backend::game::grant_relaxed(
+        &tx,
+        "vitality",
+        base * (100 + bonus_pct) / 100,
+        "subjective_graded",
+        &format!("subjective-answer-{}", task.answer_id),
+    )?;
+    // S5/⑮（S4）：随机模式主观题得分 ≥60% 记为正确，回写难度带
+    if set.mode == "random" {
+        if let Some(stage) = set
+            .stage_id
+            .as_deref()
+            .and_then(|s| s.strip_prefix("random:"))
+        {
+            let (line, stage) = match stage.split_once(':') {
+                Some((line, stage)) => (line, stage),
+                None => ("", "senior"),
+            };
+            if !line.is_empty() {
+                super::record_difficulty_outcome(&tx, line, stage, score >= 0.6)?;
+            }
+        }
+    }
     // B-11（23#2）：hints 模式承诺「只给提示不显示答案」——主观题的总体反馈
     // 文本即答案信号，写错题本会经错题本 UI 与错题变式提示词（variants JOIN
     // practice_mistakes）两个旁路泄露；与客观题路径（practice/mod.rs）同守卫
@@ -540,13 +747,15 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
     // 150#8：deferred 非考试集合同口径——统一反馈前不写掌握度证据
     if task.feedback_mode == "immediate" {
         let nodes: Vec<String> = serde_json::from_str(&task.node_ids)?;
-        for node in nodes {
-            tx.execute(
-                "INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at, evidence_key) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7) ON CONFLICT(plan_id, node_id, evidence_key) DO UPDATE SET score = excluded.score, max_score = excluded.max_score, details_json = excluded.details_json, created_at = excluded.created_at",
-                params![task.plan_id, node, "practice", score,
-                    serde_json::to_string(&json!({"setId": task.set_id, "questionId": task.question_id, "answerId": answer_id, "requestId": request_id}))?,
-                    timestamp, format!("practice-answer-{answer_id}")],
-            )?;
+        if let Some(plan_id) = task.plan_id {
+            for node in nodes {
+                tx.execute(
+                    "INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at, evidence_key) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7) ON CONFLICT(plan_id, node_id, evidence_key) DO UPDATE SET score = excluded.score, max_score = excluded.max_score, details_json = excluded.details_json, created_at = excluded.created_at",
+                    params![plan_id, node, "practice", score,
+                        serde_json::to_string(&json!({"setId": task.set_id, "questionId": task.question_id, "answerId": answer_id, "requestId": request_id}))?,
+                        timestamp, format!("practice-answer-{answer_id}")],
+                )?;
+            }
         }
     }
     let answered: u32 = tx.query_row(
@@ -577,6 +786,8 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
             "answered": answered, "correct": reveal.then_some(correct), "requestId": request_id,
         }),
     )?];
+    // G-10（S2）：奖励事件与状态事件同批 commit 后 emit
+    events.append(&mut reward_events);
     // 23#2：hints 模式不下发掌握事件——事件本身即"答对"信号，与遮蔽口径一致
     // 150#8：deferred 集合同样延迟到统一反馈公开（集合完成）时才标掌握；
     // 考试路径保持原状（不在本次改动范围）
@@ -737,17 +948,19 @@ pub fn abandon<R: Runtime>(
     //（finalize 的 done 行回填会把本题按 0 分计入）
     if task.feedback_mode != "hints" && task.mode != "exam" {
         let nodes: Vec<String> = serde_json::from_str(&task.node_ids)?;
-        for node in nodes {
-            tx.execute(
-                "INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at, evidence_key) VALUES (?1, ?2, 'practice', 0, 1, ?3, ?4, ?5) ON CONFLICT(plan_id, node_id, evidence_key) DO UPDATE SET score = excluded.score, max_score = excluded.max_score, details_json = excluded.details_json, created_at = excluded.created_at",
-                params![
-                    task.plan_id,
-                    node,
-                    serde_json::to_string(&json!({"setId": task.set_id, "questionId": task.question_id, "answerId": answer_id, "abandoned": true}))?,
-                    timestamp,
-                    format!("practice-answer-{answer_id}")
-                ],
-            )?;
+        if let Some(plan_id) = task.plan_id {
+            for node in nodes {
+                tx.execute(
+                    "INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at, evidence_key) VALUES (?1, ?2, 'practice', 0, 1, ?3, ?4, ?5) ON CONFLICT(plan_id, node_id, evidence_key) DO UPDATE SET score = excluded.score, max_score = excluded.max_score, details_json = excluded.details_json, created_at = excluded.created_at",
+                    params![
+                        plan_id,
+                        node,
+                        serde_json::to_string(&json!({"setId": task.set_id, "questionId": task.question_id, "answerId": answer_id, "abandoned": true}))?,
+                        timestamp,
+                        format!("practice-answer-{answer_id}")
+                    ],
+                )?;
+            }
         }
     }
     let answered: u32 = tx.query_row(
@@ -768,6 +981,7 @@ pub fn abandon<R: Runtime>(
         json!({"setId": task.set_id, "questionId": task.question_id, "answerId": answer_id, "answered": answered}),
     )?;
     tx.commit()?;
+    super::clear_answer_draft(state, task.question_id)?;
     emit(app, &event);
     super::detail(state, task.set_id)
 }

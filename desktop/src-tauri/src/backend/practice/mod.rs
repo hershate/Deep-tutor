@@ -195,7 +195,8 @@ pub struct Mistake {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateInput {
-    pub plan_id: String,
+    /// 随机/秘境模式可空（v7：无方案锚定，plan_id NULL）
+    pub plan_id: Option<String>,
     pub stage_id: Option<String>,
     pub node_id: Option<String>,
     pub count: Option<u32>,
@@ -206,7 +207,30 @@ pub struct GenerateInput {
     pub variant_of: Option<i64>,
     pub time_limit_minutes: Option<u32>,
     pub pass_score_percent: Option<u8>,
+    /// 随机模式：9 大学习领域 id（chinese…geography）与学段标签
+    pub subject_line: Option<String>,
+    pub subject_stage: Option<String>,
+    /// S1（D-14）：秘境代出题时的所属运行——普通/随机练习为 None。
+    /// 带归属的题组不出现在练习页历史，也只在所属运行进行中时可作答
+    pub dungeon_run_id: Option<i64>,
 }
+
+/// 随机模式的学科领域白名单（B-s14/S0-②）：与 game/config.rs 的
+/// ATTRIBUTE_LINES 同源同序；practice 不反向依赖 game 域，此处按值平铺，
+/// 两表一致性由 game/tests.rs 的领域播种测试与前端下拉共同兜底
+const RANDOM_SUBJECT_LINES: &[&str] = &[
+    "chinese",
+    "math",
+    "english",
+    "physics",
+    "chemistry",
+    "biology",
+    "politics",
+    "history",
+    "geography",
+];
+/// 随机模式的学段白名单（B-s14/S0-②）
+const RANDOM_STAGES: &[&str] = &["junior", "senior"];
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -237,12 +261,68 @@ fn now() -> Result<String> {
 }
 
 pub fn migrate(conn: &Connection) -> Result<()> {
+    // v7：plan_id 放宽为可空（随机/秘境题组无方案锚定）。SQLite 不能直接改
+    // 列约束，按官方流程关 FK 重建父表；旧库 plan_id 恒非空，数据原样迁回。
+    // notnull 标记为 0 时（新库或已重建）跳过
+    let plan_notnull: i64 = conn
+        .query_row(
+            "SELECT notnull FROM pragma_table_info('practice_sets') WHERE name = 'plan_id'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if plan_notnull != 0 {
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE practice_sets_v7 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                mode TEXT NOT NULL,
+                status TEXT NOT NULL,
+                plan_id INTEGER REFERENCES learning_plans(id) ON DELETE CASCADE,
+                stage_id TEXT,
+                provider_id TEXT NOT NULL,
+                difficulty TEXT NOT NULL,
+                feedback_mode TEXT NOT NULL,
+                kinds_json TEXT NOT NULL DEFAULT '[\"choice\", \"fill\"]',
+                total_questions INTEGER NOT NULL,
+                score REAL NOT NULL DEFAULT 0,
+                max_score REAL NOT NULL DEFAULT 0,
+                attempt INTEGER NOT NULL DEFAULT 1,
+                request_id TEXT,
+                error_code TEXT,
+                error_message TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT,
+                node_id TEXT,
+                exam_time_limit_minutes INTEGER,
+                exam_started_at TEXT,
+                exam_deadline TEXT,
+                pass_score_percent INTEGER
+             );
+             INSERT INTO practice_sets_v7
+                (id, mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, score, max_score, attempt, request_id, error_code, error_message, created_at, updated_at, completed_at, node_id, exam_time_limit_minutes, exam_started_at, exam_deadline, pass_score_percent)
+             SELECT
+                id, mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, score, max_score, attempt, request_id, error_code, error_message, created_at, updated_at, completed_at, node_id, exam_time_limit_minutes, exam_started_at, exam_deadline, pass_score_percent
+             FROM practice_sets;
+             DROP TABLE practice_sets;
+             ALTER TABLE practice_sets_v7 RENAME TO practice_sets;
+             PRAGMA foreign_keys = ON;",
+        )?;
+    }
+    // v11（S1-c）：题组归属——秘境代出题时记录所属运行，供练习页隔离与
+    // 「秘境题组只接受所属运行正在进行时的作答」校验使用（D-14 隔离部分）。
+    // 必须在基础建表与 v7 重建都结束之后执行：空库上表尚不存在，重建按
+    // 显式列拷贝会连带删掉先补的列
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS practice_sets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             mode TEXT NOT NULL,
             status TEXT NOT NULL,
-            plan_id INTEGER NOT NULL REFERENCES learning_plans(id) ON DELETE CASCADE,
+            -- v7：随机/秘境模式无方案锚定，plan_id 放宽为可空（NULL=随机题组）
+            plan_id INTEGER REFERENCES learning_plans(id) ON DELETE CASCADE,
+            -- v11（S1-c）：秘境代出题时的所属运行，普通/随机练习为 NULL
+            dungeon_run_id INTEGER,
             stage_id TEXT,
             provider_id TEXT NOT NULL,
             difficulty TEXT NOT NULL,
@@ -321,6 +401,128 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     subjective::migrate(conn)?;
     variants::migrate(conn)?;
     exams::migrate(conn)?;
+    // v11（S1-c）：题组归属——秘境代出题时记录所属运行，供练习页隔离与
+    // 「秘境题组只接受所属运行正在进行时的作答」校验使用（D-14 隔离部分）。
+    // 必须在基础建表与 v7 重建都结束之后执行：空库上表尚不存在，重建按
+    // 显式列拷贝会连带删掉先补的列；新库由基础 CREATE 直接带此列
+    crate::backend::store::ensure_column(
+        conn,
+        "practice_sets",
+        "dungeon_run_id",
+        "dungeon_run_id INTEGER",
+    )?;
+    // v12（B-s10/S2）：主观题草稿落库——应用被意外关闭后回到原题原文
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS practice_answer_drafts (
+            question_id INTEGER PRIMARY KEY REFERENCES practice_questions(id) ON DELETE CASCADE,
+            text TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );",
+    )?;
+    // v13（S5/G-07）：难度带状态——按「领域 × 学段」维护首答正确率 EMA
+    // 与当前难度档（§8.3，目标正确率约 85%）
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS practice_difficulty_state (
+            line TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            ema_correct REAL NOT NULL DEFAULT 0.85,
+            samples INTEGER NOT NULL DEFAULT 0,
+            current_difficulty REAL NOT NULL DEFAULT 3,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (line, stage)
+        );",
+    )?;
+    Ok(())
+}
+
+/// S5/G-07：读取难度带（无状态行返回默认：EMA 0.85、档位 3）
+fn difficulty_band(conn: &Connection, line: &str, stage: &str) -> Result<(f64, f64)> {
+    let row = conn
+        .query_row(
+            "SELECT ema_correct, current_difficulty FROM practice_difficulty_state WHERE line = ?1 AND stage = ?2",
+            params![line, stage],
+            |row| Ok((row.get::<_, f64>(0)?, row.get::<_, f64>(1)?)),
+        )
+        .optional()?;
+    Ok(row.unwrap_or((0.85, 3.0)))
+}
+
+/// S5/G-07：首答结果回写难度带——EMA 半衰期 10 题；正确率 <80% 档位下调
+/// 半档、>90% 上调半档，钳到 1..=5。返回（ema, difficulty）供测试与日志
+fn record_difficulty_outcome(
+    conn: &Connection,
+    line: &str,
+    stage: &str,
+    correct: bool,
+) -> Result<(f64, f64)> {
+    let now = now()?;
+    conn.execute(
+        "INSERT INTO practice_difficulty_state (line, stage, ema_correct, samples, current_difficulty, updated_at) VALUES (?1, ?2, ?3, 1, ?4, ?5)
+         ON CONFLICT(line, stage) DO NOTHING",
+        params![line, stage, 0.85, 3.0, now],
+    )?;
+    conn.execute(
+        "UPDATE practice_difficulty_state SET
+            samples = samples + 1,
+            ema_correct = (ema_correct * 9.0 + ?3) / 10.0,
+            current_difficulty = MAX(1.0, MIN(5.0, current_difficulty
+                + CASE WHEN (ema_correct * 9.0 + ?3) / 10.0 < 0.80 THEN -0.5
+                       WHEN (ema_correct * 9.0 + ?3) / 10.0 > 0.90 THEN 0.5
+                       ELSE 0.0 END)),
+            updated_at = ?4
+         WHERE line = ?1 AND stage = ?2",
+        params![line, stage, if correct { 1.0 } else { 0.0 }, now],
+    )?;
+    let (ema, difficulty) = difficulty_band(conn, line, stage)?;
+    Ok((ema, difficulty))
+}
+
+/// B-s10（S2）：读取某题的草稿（无草稿返回空串）
+pub fn get_answer_draft(state: &PracticeState, question_id: i64) -> Result<String> {
+    let store = state.store()?;
+    Ok(store
+        .conn
+        .query_row(
+            "SELECT text FROM practice_answer_drafts WHERE question_id = ?1",
+            params![question_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
+/// B-s10（S2）：保存草稿（800ms 防抖由前端负责；文本上限与作答一致 30000 字节）
+pub fn set_answer_draft(state: &PracticeState, question_id: i64, text: &str) -> Result<()> {
+    if text.len() > 30_000 {
+        return Err(BackendError::new(
+            "draft_too_long",
+            "草稿不能超过 30000 字节",
+        ));
+    }
+    let store = state.store()?;
+    let question_exists: bool = store.conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM practice_questions WHERE id = ?1)",
+        params![question_id],
+        |row| row.get(0),
+    )?;
+    if !question_exists {
+        return Err(BackendError::new("not_found", "题目不存在"));
+    }
+    store.conn.execute(
+        "INSERT INTO practice_answer_drafts (question_id, text, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(question_id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at",
+        params![question_id, text, now()?],
+    )?;
+    Ok(())
+}
+
+/// B-s10（S2）：清除草稿——提交、取消、放弃时调用（幂等，无草稿也 Ok）
+pub fn clear_answer_draft(state: &PracticeState, question_id: i64) -> Result<()> {
+    let store = state.store()?;
+    store.conn.execute(
+        "DELETE FROM practice_answer_drafts WHERE question_id = ?1",
+        params![question_id],
+    )?;
     Ok(())
 }
 
@@ -463,6 +665,21 @@ fn generation_prompt(
         serde_json::to_string(&nodes)?,
         serde_json::to_string(&source_data)?,
     );
+    let mut prompt = prompt;
+    if input
+        .kinds
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .any(|kind| kind == "essay")
+    {
+        let context = format!("{}\n{}", plan.goal, serde_json::to_string(&nodes)?);
+        if let Some(instruction) =
+            subjective::rubric_generation_instruction(input.subject_line.as_deref(), &context)?
+        {
+            prompt = format!("{prompt}\n{instruction}");
+        }
+    }
     // 98#2：跨集合负约束——去重原先只做集合内 trim 完全相等比对，同一
     // plan 反复生成的提示词几乎相同，模型高度复现历史题干；把已有题干
     // 注入「不得重复」约束（截前 80 字防提示词膨胀）
@@ -486,6 +703,74 @@ fn generation_prompt(
     } else {
         Ok(prompt)
     }
+}
+
+/// v7 随机模式提示词：无方案无资料，按 9 领域与学段出通用题。响应 schema
+/// 与 generation_prompt 完全一致（同一 QuestionDraft 解析器消费），citations
+/// 与 nodeIds 必空
+fn random_generation_prompt(
+    conn: &Connection,
+    input: &GenerateInput,
+    existing: &[String],
+) -> Result<String> {
+    let subject = input.subject_line.as_deref().unwrap_or("general");
+    let stage = input.subject_stage.as_deref().unwrap_or("senior");
+    // S5/G-07：难度带——「自适应」在随机模式下按 EMA 档位出题（每题在
+    // [d−1, d+1] 内随机并逐题标注难度），固定档仍按用户所选直出
+    let difficulty_instruction = if input.difficulty.as_deref() == Some("adaptive") {
+        if let (Some(line), Some(stage)) = (
+            input.subject_line.as_deref(),
+            input.subject_stage.as_deref(),
+        ) {
+            let (ema, band) = difficulty_band(conn, line, stage)?;
+            let low = (band - 1.0).max(1.0);
+            let high = (band + 1.0).min(5.0);
+            format!(
+                "按难度带出题：当前学习档位 {band:.1}（近期首答正确率 {ema:.2}），每题难度在 {low} 到 {high} 之间取整数，且必须逐题在 difficulty 字段标注难度值。目标首答正确率约 85%——略高于学习者当前水平。"
+            )
+        } else {
+            "难度：整体中等（3 上下），逐题标注难度。".to_string()
+        }
+    } else {
+        format!(
+            "难度：{}",
+            input.difficulty.as_deref().unwrap_or("adaptive")
+        )
+    };
+    let kinds = input.kinds.clone().unwrap_or_else(|| {
+        vec![
+            "choice".into(),
+            "fill".into(),
+            "short".into(),
+            "essay".into(),
+        ]
+    });
+    let mut prompt = format!(
+        "生成 {} 道{}学段「{}」学科随机练习题，题型：{}（请求了多种类别时，每种类别至少 1 道，除非题目总数少于类别数）。只返回 {{\"questions\":[{{\"kind\":\"choice|fill|short|essay\",\"prompt\":\"...\",\"options\":[\"...\"],\"answer\":正确选项下标或参考答案,\"hint\":\"...\",\"explanation\":\"...\",\"citations\":[],\"nodeIds\":[],\"difficulty\":1到5,\"rubric\":[{{\"id\":\"评分项标识\",\"description\":\"评分要点\",\"points\":分值}}]}}]}}。choice 必须给 2 到 6 个不同选项，answer 是从 0 开始的下标；fill 的 answer 必须是准确、简洁、可用于文字核对的术语；short 与 essay 必须给参考答案和 2 到 6 项 rubric，points 总和为 1。citations 与 nodeIds 必须为空数组：本次出题不依赖任何方案、资料或知识节点，不得伪造原文。难度：{}。",
+        input.count.unwrap_or(5),
+        stage,
+        subject,
+        serde_json::to_string(&kinds)?,
+        difficulty_instruction,
+    );
+    if kinds.iter().any(|kind| kind == "essay") {
+        if let Some(instruction) =
+            subjective::rubric_generation_instruction(input.subject_line.as_deref(), "")?
+        {
+            prompt = format!("{prompt}\n{instruction}");
+        }
+    }
+    let mut prompt = if existing.is_empty() {
+        prompt
+    } else {
+        format!(
+            "{prompt}\n以下题干已出过，禁止出相同或近似的题：{}",
+            serde_json::to_string(existing)?
+        )
+    };
+    let nonce = &super::random::token("")?[..8];
+    prompt = format!("{prompt}\n生成批次标识：{nonce}");
+    Ok(prompt)
 }
 
 fn launch<R: Runtime>(app: AppHandle<R>, state: &PracticeState, id: i64) -> Result<()> {
@@ -573,7 +858,11 @@ pub fn generate<R: Runtime>(
         .clone()
         .unwrap_or_else(|| "immediate".into());
     if let Some(source_id) = input.variant_of {
-        let source = variants::source(state, source_id, &input.plan_id)?;
+        let source = variants::source(
+            state,
+            source_id,
+            input.plan_id.as_deref().unwrap_or_default(),
+        )?;
         // 123#6：同一错题的变式生成频次闸——生成任务在飞（generating）期间
         // 重复点击各自触发一次 8192 tokens 模型请求；活跃守卫按错题拒重，
         // 不限制完成后的再次巩固（对齐域内其他 active guard 口径）
@@ -619,8 +908,38 @@ pub fn generate<R: Runtime>(
         return Err(BackendError::new("invalid_feedback_mode", "反馈方式无效"));
     }
     let mode = input.mode.as_deref().unwrap_or("targeted");
-    if !["targeted", "exam"].contains(&mode) {
+    if !["targeted", "exam", "random"].contains(&mode) {
         return Err(BackendError::new("invalid_practice_mode", "练习模式无效"));
+    }
+    // 随机模式约束：不依赖方案——禁用变式与知识节点定向；题型缺省为四类随机；
+    // 领域与学段必须落在白名单内（B-s14：此前只查非空，取值原样进提示词与 stage_id）
+    if mode == "random" {
+        if input.variant_of.is_some() {
+            return Err(BackendError::new(
+                "variant_needs_plan",
+                "错题变式依赖原题所在方案，随机模式不支持",
+            ));
+        }
+        if input.node_id.is_some() {
+            return Err(BackendError::new(
+                "node_needs_plan",
+                "知识节点定向依赖方案，随机模式不支持",
+            ));
+        }
+        let subject_line = input.subject_line.as_deref().unwrap_or_default();
+        if !RANDOM_SUBJECT_LINES.contains(&subject_line) {
+            return Err(BackendError::new(
+                "invalid_subject",
+                "随机练习必须指定 9 大学习领域之一",
+            ));
+        }
+        let subject_stage = input.subject_stage.as_deref().unwrap_or("senior");
+        if !RANDOM_STAGES.contains(&subject_stage) {
+            return Err(BackendError::new(
+                "invalid_stage",
+                "随机练习的学段只能是 junior（初中）或 senior（高中）",
+            ));
+        }
     }
     let time_limit = input.time_limit_minutes.unwrap_or(45);
     let pass_score = input.pass_score_percent.unwrap_or(80);
@@ -650,8 +969,25 @@ pub fn generate<R: Runtime>(
         ));
     }
     let exam_config = (mode == "exam").then_some((time_limit, pass_score));
-    let (plan, _, _) = sources(state, &input.plan_id)?;
-    if let Some(stage_id) = &stage_id {
+    // 随机模式把领域/学段编进 stage_id（random:{line}:{stage}），供生成任务解析
+    if mode == "random" {
+        stage_id = Some(format!(
+            "random:{}:{}",
+            input.subject_line.as_deref().unwrap_or("general"),
+            input.subject_stage.as_deref().unwrap_or("senior")
+        ));
+    }
+    let plan = if mode == "random" {
+        None
+    } else {
+        let plan_id = input
+            .plan_id
+            .as_deref()
+            .ok_or_else(|| BackendError::new("invalid_practice_plan", "请先选择学习方案"))?;
+        let (plan, _, _) = sources(state, plan_id)?;
+        Some(plan)
+    };
+    if let (Some(plan), Some(stage_id)) = (&plan, &stage_id.clone()) {
         if !plan.result.as_ref().is_some_and(|result| {
             result
                 .stages
@@ -664,7 +1000,7 @@ pub fn generate<R: Runtime>(
             ));
         }
     }
-    if let Some(node_id) = input.node_id.as_deref() {
+    if let (Some(plan), Some(node_id)) = (&plan, input.node_id.as_deref()) {
         let valid = !node_id.trim().is_empty()
             && plan.result.as_ref().is_some_and(|result| {
                 result.graph.nodes.iter().any(|node| node.id == node_id)
@@ -675,10 +1011,14 @@ pub fn generate<R: Runtime>(
                     })
             })
             && match input.variant_of {
-                Some(source_id) => variants::source(state, source_id, &input.plan_id)?
-                    .node_ids
-                    .iter()
-                    .any(|id| id == node_id),
+                Some(source_id) => variants::source(
+                    state,
+                    source_id,
+                    input.plan_id.as_deref().unwrap_or_default(),
+                )?
+                .node_ids
+                .iter()
+                .any(|id| id == node_id),
                 None => true,
             };
         if !valid {
@@ -709,9 +1049,17 @@ pub fn generate<R: Runtime>(
             ));
         }
     }
+    // v7：随机题组 plan_id 为 NULL（无方案锚定），定向/考试仍锚定所选方案
+    let plan_fk = if mode == "random" {
+        None
+    } else {
+        Some(learning::plan_id(input.plan_id.as_deref().ok_or_else(
+            || BackendError::new("invalid_practice_plan", "请先选择学习方案"),
+        )?)?)
+    };
     tx.execute(
-        "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, variant_of, exam_time_limit_minutes, pass_score_percent, total_questions, node_id, created_at, updated_at) VALUES (?1, 'generating', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
-        params![mode, learning::plan_id(&input.plan_id)?, stage_id, provider_id, input.difficulty.as_deref().unwrap_or("adaptive"), feedback_mode, serde_json::to_string(&kinds)?, input.variant_of, exam_config.map(|config| config.0), exam_config.map(|config| config.1), count, input.node_id, timestamp],
+        "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, variant_of, exam_time_limit_minutes, pass_score_percent, total_questions, node_id, dungeon_run_id, created_at, updated_at) VALUES (?1, 'generating', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
+        params![mode, plan_fk, stage_id, provider_id, input.difficulty.as_deref().unwrap_or("adaptive"), feedback_mode, serde_json::to_string(&kinds)?, input.variant_of, exam_config.map(|config| config.0), exam_config.map(|config| config.1), count, input.node_id, input.dungeon_run_id, timestamp],
     )?;
     let id = tx.last_insert_rowid();
     let event = Store::event(
@@ -783,27 +1131,52 @@ fn generate_questions<R: Runtime>(
     id: i64,
 ) -> Result<()> {
     let store = state.store()?;
-    let (plan_id, stage_id, provider_id, difficulty, feedback, kinds, count, attempt, mode, variant_of, node_id): (i64, Option<String>, String, String, String, String, u32, u32, String, Option<i64>, Option<String>) = store.conn.query_row(
+    let (plan_id, stage_id, provider_id, difficulty, feedback, kinds, count, attempt, mode, variant_of, node_id): (Option<i64>, Option<String>, String, String, String, String, u32, u32, String, Option<i64>, Option<String>) = store.conn.query_row(
         "SELECT plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, attempt, mode, variant_of, node_id FROM practice_sets WHERE id = ?1",
         params![id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?)),
     )?;
-    // 98#2：拉取本方案已有题干（截前 80 字）作负约束与硬查重输入
+    // 98#2：拉取已有题干（截前 80 字）作负约束与硬查重输入——定向/考试按
+    // 方案口径，随机模式（v7 plan_id NULL）按全部随机集口径
     let historical: Vec<String> = {
-        let mut statement = store.conn.prepare(
-            "SELECT q.prompt FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 ORDER BY q.id DESC LIMIT 200",
-        )?;
-        let rows = statement
-            .query_map(params![plan_id], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let sql = if plan_id.is_some() {
+            "SELECT q.prompt FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 ORDER BY q.id DESC LIMIT 200"
+        } else {
+            "SELECT q.prompt FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.mode = 'random' ORDER BY q.id DESC LIMIT 200"
+        };
+        let mut statement = store.conn.prepare(sql)?;
+        let read_prompt = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
+        let rows = if plan_id.is_some() {
+            statement.query_map(params![plan_id.unwrap_or(0)], read_prompt)?
+        } else {
+            statement.query_map([], read_prompt)?
+        }
+        .collect::<std::result::Result<Vec<_>, _>>()?;
         rows.iter()
             .map(|prompt| prompt.chars().take(80).collect())
             .collect()
     };
     // 101#7：写入事务内查重用数字 plan id（下方 plan_id 被改写为 plan-N 形态）
     let numeric_plan_id = plan_id;
-    let plan_id = format!("plan-{plan_id}");
-    let (plan, sources, nodes) = sources(state, &plan_id)?;
+    let plan_id = plan_id.map(|numeric| format!("plan-{numeric}"));
+    let (plan, sources, nodes) = match &plan_id {
+        Some(id) => {
+            let (plan, sources, nodes) = sources(state, id)?;
+            (Some(plan), sources, nodes)
+        }
+        // v7：随机模式无方案无资料，citations 必空
+        None => (None, Vec::<Source>::new(), HashSet::<String>::new()),
+    };
+    // 随机模式把领域/学段编码在 stage_id（random:{line}:{stage}），此处还原
+    let (subject_line, subject_stage) = if mode == "random" {
+        let parts: Vec<&str> = stage_id.as_deref().unwrap_or("").split(':').collect();
+        (
+            parts.get(1).map(|part| part.to_string()),
+            parts.get(2).map(|part| part.to_string()),
+        )
+    } else {
+        (None, None)
+    };
     let input = GenerateInput {
         plan_id: plan_id.clone(),
         stage_id,
@@ -816,17 +1189,28 @@ fn generate_questions<R: Runtime>(
         variant_of,
         time_limit_minutes: None,
         pass_score_percent: None,
+        subject_line,
+        subject_stage,
+        dungeon_run_id: None,
     };
     let variant = variant_of
-        .map(|source_id| variants::source(state, source_id, &plan_id))
+        .map(|source_id| {
+            variants::source(
+                state,
+                source_id,
+                input.plan_id.as_deref().unwrap_or_default(),
+            )
+        })
         .transpose()?;
-    let nodes = if let Some(source) = &variant {
+    let nodes = if input.mode.as_deref() == Some("random") {
+        HashSet::new()
+    } else if let Some(source) = &variant {
         source.node_ids.iter().cloned().collect::<HashSet<_>>()
     } else if let Some(node_id) = input.node_id.as_deref() {
         HashSet::from([node_id.to_string()])
     } else if let Some(stage_id) = input.stage_id.as_deref() {
-        plan.result
-            .as_ref()
+        plan.as_ref()
+            .and_then(|plan| plan.result.as_ref())
             .and_then(|result| result.stages.iter().find(|stage| stage.id == stage_id))
             .ok_or_else(|| BackendError::new("invalid_persisted_plan", "练习引用的学习阶段不存在"))?
             .node_ids
@@ -850,14 +1234,18 @@ fn generate_questions<R: Runtime>(
     {
         return Err(BackendError::new("cancelled", "练习生成已取消"));
     }
-    let prompt = generation_prompt(
-        &plan,
-        &sources,
-        &input,
-        &nodes,
-        variant.as_ref(),
-        &historical,
-    )?;
+    let prompt = match &plan {
+        Some(plan) => generation_prompt(
+            plan,
+            &sources,
+            &input,
+            &nodes,
+            variant.as_ref(),
+            &historical,
+        )?,
+        // v7：随机模式无方案锚定，走独立提示词（无资料无节点，citations 必空）
+        None => random_generation_prompt(&store.conn, &input, &historical)?,
+    };
     let messages = vec![
         ChatMessage {
             role: "system".into(),
@@ -931,6 +1319,26 @@ fn generate_questions<R: Runtime>(
         .into_iter()
         .filter(|prefix| !variant_source_prefixes.contains(prefix))
         .collect();
+    let rubric_context = plan
+        .as_ref()
+        .map(|plan| {
+            let selected = plan
+                .result
+                .as_ref()
+                .map(|result| {
+                    result
+                        .graph
+                        .nodes
+                        .iter()
+                        .filter(|node| nodes.contains(&node.id))
+                        .map(|node| format!("{}：{}", node.title, node.summary))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            format!("{}\n{}", plan.goal, selected)
+        })
+        .unwrap_or_default();
     let tx = store.conn.unchecked_transaction()?;
     // 123#3：「每类至少 1 道」只是提示词约束，模型可全返回单一类别——
     // 按请求记录的 kinds_json 会虚标，侧栏「题型」与实际不符；按实际
@@ -942,11 +1350,19 @@ fn generate_questions<R: Runtime>(
         // 预填窗口只取最近 200 题，且并发生成时两个 worker 在对方写入前
         // 读 historical 互相盲区；事务串行化后的复核关掉长尾与并发两个缺口
         let trimmed_prompt = question.prompt.trim();
-        let duplicate_in_plan: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 AND s.id != ?2 AND substr(q.prompt, 1, 160) = substr(?3, 1, 160))",
-            params![numeric_plan_id, id, trimmed_prompt],
-            |row| row.get(0),
-        )?;
+        let duplicate_in_plan: bool = match numeric_plan_id {
+            Some(numeric) => tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 AND s.id != ?2 AND substr(q.prompt, 1, 160) = substr(?3, 1, 160))",
+                params![numeric, id, trimmed_prompt],
+                |row| row.get(0),
+            )?,
+            // 随机题组查重口径：全部随机集内不重复
+            None => tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.mode = 'random' AND s.id != ?1 AND substr(q.prompt, 1, 160) = substr(?2, 1, 160))",
+                params![id, trimmed_prompt],
+                |row| row.get(0),
+            )?,
+        };
         if !input
             .kinds
             .as_deref()
@@ -959,7 +1375,8 @@ fn generate_questions<R: Runtime>(
             || question.prompt.len() > 6000
             || question.hint.len() > 2000
             || question.explanation.len() > 6000
-            || question.node_ids.is_empty()
+            || (input.mode.as_deref() != Some("random") && question.node_ids.is_empty())
+            || (input.mode.as_deref() == Some("random") && !question.node_ids.is_empty())
             || !question.node_ids.iter().all(|node| nodes.contains(node))
             || question
                 .difficulty
@@ -978,6 +1395,13 @@ fn generate_questions<R: Runtime>(
                 "模型返回的题目与本方案已有题目重复，请重试生成",
             ));
         }
+        let rubric = subjective::specialized_rubric(
+            &question.kind,
+            input.subject_line.as_deref(),
+            &question.prompt,
+            &rubric_context,
+        )
+        .unwrap_or_else(|| question.rubric.clone());
         match question.kind.as_str() {
             "choice" => {
                 let index = question.answer.as_u64().ok_or_else(|| {
@@ -1032,7 +1456,7 @@ fn generate_questions<R: Runtime>(
                         "主观题参考答案、提示或解析无效",
                     ));
                 }
-                subjective::validate_rubric(&question.rubric)?;
+                subjective::validate_rubric(&rubric)?;
             }
             _ => {
                 return Err(BackendError::new(
@@ -1047,7 +1471,7 @@ fn generate_questions<R: Runtime>(
         }
         tx.execute(
             "INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty, rubric_json, variant_of) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![id, index as i64, question.kind, question.prompt, serde_json::to_string(&question.options)?, serde_json::to_string(&question.answer)?, question.hint, question.explanation, serde_json::to_string(&question.citations)?, serde_json::to_string(&question.node_ids)?, question.difficulty.unwrap_or(3), serde_json::to_string(&question.rubric)?, input.variant_of],
+            params![id, index as i64, question.kind, question.prompt, serde_json::to_string(&question.options)?, serde_json::to_string(&question.answer)?, question.hint, question.explanation, serde_json::to_string(&question.citations)?, serde_json::to_string(&question.node_ids)?, question.difficulty.unwrap_or(3), serde_json::to_string(&rubric)?, input.variant_of],
         )?;
     }
     let ordered_kinds: Vec<String> = requested_kinds
@@ -1089,7 +1513,8 @@ fn set_row(conn: &Connection, id: i64) -> Result<PracticeSet> {
         "SELECT mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, kinds_json, total_questions, score, max_score, attempt, request_id, error_code, error_message, created_at, updated_at, completed_at, variant_of, exam_time_limit_minutes, exam_started_at, exam_deadline, pass_score_percent, node_id FROM practice_sets WHERE id = ?1",
         params![id],
         |row| {
-            let plan_id: i64 = row.get(2)?;
+            // v7：随机题组 plan_id 为 NULL，视图层以空串表达
+            let plan_fk: Option<i64> = row.get(2)?;
             let feedback_mode: String = row.get(6)?;
             let code: Option<String> = row.get(13)?;
             let message: Option<String> = row.get(14)?;
@@ -1112,7 +1537,9 @@ fn set_row(conn: &Connection, id: i64) -> Result<PracticeSet> {
                 id,
                 mode,
                 status,
-                plan_id: format!("plan-{plan_id}"),
+                plan_id: plan_fk
+                    .map(|numeric| format!("plan-{numeric}"))
+                    .unwrap_or_default(),
                 stage_id: row.get(3)?,
                 node_id: row.get(23)?,
                 provider_id: row.get(4)?,
@@ -1415,7 +1842,13 @@ pub(crate) fn finalize_deferred_set(
     timestamp: &str,
 ) -> Result<Vec<BackendEvent>> {
     let mut events = Vec::new();
-    let plan_id = learning::plan_id(&set.plan_id)?;
+    // v7：随机题组（plan_id 空）无方案锚定，跳过方案侧掌握度证据；
+    // 变式掌握标记录不受影响。plan_id 列为整型外键，保持数字绑定
+    let plan_id: Option<i64> = if set.plan_id.is_empty() {
+        None
+    } else {
+        Some(learning::plan_id(&set.plan_id)?)
+    };
     let mut statement = tx.prepare(
         "SELECT a.id, a.question_id, a.score, a.correct, a.grader_request_id, q.node_ids_json FROM practice_answers a JOIN practice_questions q ON q.id = a.question_id WHERE a.set_id = ?1 AND a.status = 'done'",
     )?;
@@ -1434,6 +1867,10 @@ pub(crate) fn finalize_deferred_set(
     drop(statement);
     for (answer_id, question_id, score, correct, grader_request_id, nodes) in answers {
         let nodes: Vec<String> = serde_json::from_str(&nodes).unwrap_or_default();
+        if plan_id.is_none() {
+            continue;
+        }
+        let plan_id = plan_id.unwrap();
         for node in nodes {
             tx.execute(
                 "INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at, evidence_key) VALUES (?1, ?2, 'practice', ?3, 1, ?4, ?5, ?6) ON CONFLICT(plan_id, node_id, evidence_key) DO UPDATE SET score = excluded.score, max_score = excluded.max_score, details_json = excluded.details_json, created_at = excluded.created_at",
@@ -1447,6 +1884,14 @@ pub(crate) fn finalize_deferred_set(
                     tx,
                     "practice.mistake_mastered_by_variant",
                     json!({"setId": set.id, "sourceQuestionId": source_question_id, "variantQuestionId": question_id, "answerId": answer_id, "requestId": grader_request_id}),
+                )?);
+                // 激励层：错题经变式巩固（消灭错题）发能量
+                events.extend(crate::backend::game::grant_relaxed(
+                    tx,
+                    "vitality",
+                    crate::backend::game::config::GRANT_MISTAKE_MASTERED_VITALITY,
+                    "mistake_mastered",
+                    &format!("mistake-mastered-{}-{question_id}", set.id),
                 )?);
             }
         }
@@ -1472,7 +1917,10 @@ pub fn submit<R: Runtime>(
             "练习尚未生成完成或已提交",
         ));
     }
+    ensure_set_answerable(&tx, set_id)?;
     exams::ensure_accepting(&set)?;
+    // 题组完成的奖励事件（可能先于下方 events 列表建立而出现）暂存于此
+    let mut set_complete_rewards: Option<Vec<crate::backend::store::BackendEvent>> = None;
     let (kind, expected, explanation, nodes, options): (String, String, String, String, String) = tx.query_row(
         "SELECT kind, answer_json, explanation, node_ids_json, options_json FROM practice_questions WHERE id = ?1 AND set_id = ?2",
         params![question_id, set_id],
@@ -1528,6 +1976,22 @@ pub fn submit<R: Runtime>(
         }
     };
     let timestamp = now()?;
+    // S5/G-07：随机模式首答回写难度带（objective 看对错）
+    if set.mode == "random" {
+        if let Some(stage) = set
+            .stage_id
+            .as_deref()
+            .and_then(|s| s.strip_prefix("random:"))
+        {
+            let (line, stage) = match stage.split_once(':') {
+                Some((line, stage)) => (line, stage),
+                None => ("", "senior"),
+            };
+            if !line.is_empty() {
+                record_difficulty_outcome(&tx, line, stage, correct)?;
+            }
+        }
+    }
     tx.execute(
         "INSERT INTO practice_answers (question_id, set_id, response_json, score, max_score, correct, feedback_json, status, created_at) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, 'done', ?7)",
         params![question_id, set_id, serde_json::to_string(&answer)?, if correct { 1.0 } else { 0.0 }, correct, serde_json::to_string(&json!({"answer": expected, "explanation": explanation}))?, timestamp],
@@ -1550,7 +2014,7 @@ pub fn submit<R: Runtime>(
     // 150#8：deferred 非考试集合同口径——「全部完成后反馈」承诺进行期
     // 分数、对错与解析置空，掌握度证据同样不得逐题落库（否则知识图谱
     // 「N 项测评记录 · 0/1」实时反推对错）；统一延迟到集合完成补写
-    if set.feedback_mode == "immediate" {
+    if set.feedback_mode == "immediate" && !set.plan_id.is_empty() {
         let nodes: Vec<String> = serde_json::from_str(&nodes)?;
         for node in nodes {
             tx.execute(
@@ -1571,6 +2035,43 @@ pub fn submit<R: Runtime>(
         tx.execute("UPDATE practice_sets SET score = (SELECT COALESCE(SUM(score), 0) FROM practice_answers WHERE set_id = practice_sets.id AND status = 'done'), updated_at = ?1 WHERE id = ?2", params![timestamp, set_id])?;
     }
     let reveal = set.feedback_mode == "immediate" || (set.feedback_mode != "hints" && completed);
+    // 激励层：非考试的题组完成发能量（考试走 exam_completed 口径）；
+    // (source_type, ref_id) 幂等，deferred/immediate 双路径只发一次
+    if completed && set.mode != "exam" {
+        // D-14 顺序说明：奖励事件在下方 events 列表建立后并入（本处先暂存）。
+        // ②（S4）：当日刷题能量递减——满 200 减半、满 400 停止；G-01：客观题
+        // 加成按出战宠物携带与装备聚合
+        // ② 当日口径与 §7.5 一致：本地零点的 UTC 时点
+        let local = crate::backend::store::now_local();
+        let today_threshold = local
+            .replace_time(time::Time::MIDNIGHT)
+            .to_offset(time::UtcOffset::UTC)
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|_| BackendError::new("internal_error", "时间格式化失败"))?;
+        let already_today: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM game_currency_ledger WHERE source_type IN ('practice_set_completed', 'exam_completed') AND amount > 0 AND created_at >= ?1",
+            params![today_threshold],
+            |row| row.get(0),
+        )?;
+        let bonus = crate::backend::game::active_carry_effects(&tx)?.objective_vitality_bonus_pct;
+        let base = crate::backend::game::config::GRANT_PRACTICE_SET_VITALITY * (100 + bonus) / 100;
+        let scaled = if already_today >= 400 {
+            0
+        } else if already_today >= 200 {
+            base / 2
+        } else {
+            base
+        };
+        if scaled > 0 {
+            set_complete_rewards = Some(crate::backend::game::grant_relaxed(
+                &tx,
+                "vitality",
+                scaled,
+                "practice_set_completed",
+                &format!("practice-set-{set_id}"),
+            )?);
+        }
+    }
     let kind = if completed {
         "practice.set_completed"
     } else if reveal {
@@ -1586,6 +2087,10 @@ pub fn submit<R: Runtime>(
         //（客观题即时判分无模型请求，恒为 null）
         json!({"setId": set_id, "questionId": question_id, "answerId": answer_id, "answered": answered, "correct": reveal.then_some(correct), "requestId": null}),
     )?];
+    // G-10（S2）：题组完成的奖励事件并入同一批，commit 后统一 emit
+    if let Some(mut rewards) = set_complete_rewards.take() {
+        events.append(&mut rewards);
+    }
     // 150#8：deferred 集合的变式掌握事件同样延迟到统一反馈公开时——
     // 变式答对即标「已巩固」与「变式 #N 通过」是答对信号，进行期不得出现。
     // 考试路径保持原状（考试强制 deferred，其变式掌握沿用既有即时口径，
@@ -1597,12 +2102,22 @@ pub fn submit<R: Runtime>(
                 "practice.mistake_mastered_by_variant",
                 json!({"setId": set_id, "sourceQuestionId": source_question_id, "variantQuestionId": question_id, "answerId": answer_id}),
             )?);
+            // 激励层：错题经变式巩固（消灭错题）发能量
+            events.extend(crate::backend::game::grant_relaxed(
+                &tx,
+                "vitality",
+                crate::backend::game::config::GRANT_MISTAKE_MASTERED_VITALITY,
+                "mistake_mastered",
+                &format!("mistake-mastered-{set_id}-{question_id}"),
+            )?);
         }
     } else if completed && set.feedback_mode == "deferred" {
         // 集合完成（统一反馈公开）时补写掌握度证据与变式掌握事件
         events.extend(finalize_deferred_set(&tx, &set, &timestamp)?);
     }
     tx.commit()?;
+    // B-s10（S2）：提交成功即清草稿（草稿与作答分离存储，清理幂等）
+    clear_answer_draft(state, question_id)?;
     for event in events {
         emit(app, &event);
     }
@@ -1635,11 +2150,39 @@ pub fn submit<R: Runtime>(
     })
 }
 
+/// D-14（S1）：秘境题组只接受「所属运行正在进行且本题组是当前层」时的作答；
+/// 普通练习与用户随机练习（无归属）不受限。这封住两条越线路径：
+/// 练习页绕过秘境页直接作答秘境题组、对已结束运行的旧题组继续刷题
+pub(crate) fn ensure_set_answerable(conn: &Connection, set_id: i64) -> Result<()> {
+    let dungeon_run_id: Option<i64> = conn.query_row(
+        "SELECT dungeon_run_id FROM practice_sets WHERE id = ?1",
+        params![set_id],
+        |row| row.get(0),
+    )?;
+    let Some(run_id) = dungeon_run_id else {
+        return Ok(());
+    };
+    let (status, layer_set_id): (String, Option<i64>) = conn.query_row(
+        "SELECT status, layer_set_id FROM game_dungeon_runs WHERE id = ?1",
+        params![run_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if status == "active" && layer_set_id == Some(set_id) {
+        return Ok(());
+    }
+    Err(BackendError::new(
+        "dungeon_set_closed",
+        "这道题属于已结束的秘境层，不能再作答",
+    ))
+}
+
 pub fn history(state: &PracticeState) -> Result<Vec<PracticeSet>> {
     let store = state.store()?;
-    let mut statement = store
-        .conn
-        .prepare("SELECT id FROM practice_sets ORDER BY id DESC LIMIT 50")?;
+    // D-14（S1）：秘境代出题的题组（dungeon_run_id 非空）不出现在练习页
+    // 历史——秘境层的入口只有秘境页，练习页的「恢复作答」不该触达它们
+    let mut statement = store.conn.prepare(
+        "SELECT id FROM practice_sets WHERE dungeon_run_id IS NULL ORDER BY id DESC LIMIT 50",
+    )?;
     let ids = statement
         .query_map([], |row| row.get::<_, i64>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1687,10 +2230,14 @@ pub fn mistakes<R: Runtime>(app: &AppHandle<R>, state: &PracticeState) -> Result
         let options: String = row.get(12)?;
         let answer: String = row.get(13)?;
         let citations: String = row.get(14)?;
+        // D-13（S0-②）：随机/秘境题组的 plan_id 是 NULL（v7），必须按可空读取；
+        // 按非空 i64 读会 InvalidType → storage_failed，整页错题本与导出报废。
+        // 视图层口径与 set_row 一致：NULL 以空串表达
+        let plan_fk: Option<i64> = row.get(2)?;
         Ok(Mistake {
             question_id: row.get(0)?,
             set_id: row.get(1)?,
-            plan_id: format!("plan-{}", row.get::<_, i64>(2)?),
+            plan_id: plan_fk.map(|id| format!("plan-{id}")).unwrap_or_default(),
             stage_id: row.get(3)?,
             kind: row.get(4)?,
             prompt: row.get(5)?,

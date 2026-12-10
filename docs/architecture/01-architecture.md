@@ -9,13 +9,13 @@
 ```mermaid
 graph TD
     subgraph WebView
-        P[React 16 个页面] --> CL[27 个后端客户端文件]
+        P[React 22 个页面] --> CL[30 个后端客户端文件]
         CL --> IP[invoke / listen]
     end
     subgraph Rust 进程
         IP --> GH[security::guard_handler]
-        GH --> CMD[189 个注册命令]
-        CMD --> DOM[21 个业务域]
+        GH --> CMD[215 个注册命令]
+        CMD --> DOM[22 个业务域]
         DOM --> ST[Store / SQLite / events outbox]
         DOM --> FS[工作区文件区]
         DOM --> NET[providers / web / sync HTTP]
@@ -32,7 +32,7 @@ graph TD
 
 ## 2. 应用装配与模块职责
 
-`main.rs` 注册 dialog、opener 和 189 个命令，所有命令经 `security::guard_handler` 包装。正常启动在后台初始化数据层，主窗口立即显示。`--verify-native` 使用独立绝对目录，清空窗口配置，不占用单实例互斥体，完成真实装配和快照检查后退出。
+`main.rs` 注册 dialog、opener 和 215 个命令，所有命令经 `security::guard_handler` 包装。正常启动在后台初始化数据层，主窗口立即显示。`--verify-native` 使用独立绝对目录，清空窗口配置，不占用单实例互斥体，完成真实装配和快照检查后退出。
 
 | 模块 | 职责 | 主要运行状态 |
 |---|---|---|
@@ -52,7 +52,7 @@ graph TD
 | agent | 通用/方案会话、工具循环、审批、记忆和产物 | `AgentState` |
 | engagement | 搜索、通知、学习档案和首页摘要 | 使用 `Store` / `LearningState` |
 | reports | 专注、打卡、报告、日历和 CSV | `ReportState` 由 `LearningState` 派生 |
-| community | 本机讨论、小组、房间、预约和提醒 | `CommunityState` |
+| community | 同舟会本机舟群、预约与提醒；知海论坛讨论、互评、资源与秘境见闻；远程社交不伪造 | `CommunityState` |
 | plugins | 声明式事件插件、投递记录和开发者资产 | `PluginState` |
 | backup | `.dtbackup` 导出、预演和追加导入 | 临时工作区与事务 |
 | sharing | 只读分享、撤销、过期和离线包 | `SharingState` |
@@ -82,7 +82,7 @@ graph TD
 | `revisions(namespace,value)` | 集合与草稿乐观锁版本 |
 | `events(id,kind,payload,created_at)` | 单调递增事件 outbox；`events_kind_request` 索引支持按请求读取模型增量 |
 
-打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=5` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync 共 15 个模块的幂等迁移。
+打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=14` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync 共 15 个模块的幂等迁移。
 
 `app_state()` 返回四个业务集合、preferences、六个命名空间的 revision、`workspaceId` 和 `lastEventId`。普通集合写入返回轻量回执，不重复下载全部集合。`resources` 不允许通过通用集合命令绕过材料命令。
 
@@ -174,7 +174,7 @@ sequenceDiagram
 
 - **providers**：`provider_profiles`、`provider_meta`、`provider_requests`、`provider_route_runs`、`provider_route_attempts`、`provider_circuits`、`usage_rates`。支持 OpenAI Chat、OpenAI Responses、Anthropic Messages、Gemini Native；凭据只保存在系统密钥库，档案只暴露 `hasKey`。实际任务路由为 agent、plan、lecture、practice、wiki；resources/embedding 仅兼容旧配置和日志。
 - **learning / planning / knowledge**：`learning_plans`、`learning_plan_steps`、`learning_plan_materials`、`learning_plan_adoptions`、`learning_plan_schedule_tasks`、`learning_plan_versions`、`learning_node_evidence`、`learning_reading_progress`、`learning_node_tasks`、`learning_lectures`、`learning_lecture_units`、`learning_lecture_versions`、`learning_annotations`、`knowledge_sessions`、`knowledge_session_materials`。方案包含图谱、阶段、排期、资源、五维校验和警告；资料为 0–8 份，空资料输出不得携带引用。
-- **practice / review / projects**：`practice_sets`、`practice_questions`、`practice_answers`、`practice_mistakes`、`practice_bookmarks`、`review_cards`、`review_history`、`project_versions`。主观答案保存评分请求；错题通过 `variant_of` 形成变式链；复习卡保存到期时间、间隔、ease、重复和遗忘次数；项目反馈保存概念应用、实现质量、验证与反思评分。
+- **practice / review / projects**：`practice_sets`、`practice_questions`、`practice_answers`、`practice_mistakes`、`practice_bookmarks`、`review_cards`、`review_history`、`project_versions`。主观答案保存评分请求；essay 按学科保存作文四维或理科过程量规，随机题组无方案也可评分；错题通过 `variant_of` 形成变式链；复习卡保存到期时间、间隔、ease、重复和遗忘次数；项目反馈保存概念应用、实现质量、验证与反思评分。
 
 ### 4.2 材料、笔记与导出
 
@@ -233,8 +233,8 @@ graph TD
 
 ## 6. 前端结构
 
-- `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 16 个页面。
-- StudyRoom、Library、PlanGenerator、AgentCenter、Integrations、ProviderHub 六个页面通过 `React.lazy` 按需加载。
+- `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 22 个页面。一级导航由 `navigation.ts` 统一登记，老师／学习／成长先展开左侧，细节入口再替换右侧。
+- StudyRoom、ArkTeacher、PlanGenerator、Forum 以及老师内部的 Library、AgentCenter、Integrations、ProviderHub 通过 `React.lazy` 按需加载。
 - 页面守卫顺序为只读分享、启动错误、重新登录、初始化加载、正常工作区。
 - `useBackendState` 保存快照、`lastEventId`、`workspaceId` 和工作区代际。事件经 120ms 去抖后读取全量快照；旧代际或较旧快照不得覆盖新状态。草稿保存事件不触发全量快照。
 - 集合写入接受值或更新函数，并按命名空间串行提交；写回执只携带 revision、事件游标和工作区标识。
@@ -251,10 +251,11 @@ graph TD
 | 供应商、路由与用量 | 20 | route_provider_chat、test_provider、export_usage_csv_file |
 | 材料、笔记与网页导入 | 16 | import_material_archive、read_material_media_chunk、import_webpage |
 | 学习、讲义、知识与排期 | 29 | start_learning_plan、generate_lecture、ask_knowledge |
-| 练习、复习与项目 | 29 | submit_practice_answer、grade_review_card、submit_project_version |
+| 练习、复习与项目 | 32 | submit_practice_answer、grade_review_card、submit_project_version |
+| 游戏（激励） | 23 | get_game_overview、care_for_pet、start_dungeon、settle_dungeon_layer、list_game_ledger、export_gacha_history_file |
 | Agent | 9 | send_agent_message、approve_agent_request |
 | 备份、分享、同步与运维 | 20 | import_full_backup、read_shared_plan、restore_sync_version |
 | 社区、插件、导出、报告与搜索 | 42 | install_plugin、export_content、get_learning_report、search_workspace |
-| **合计** | **189** | 前端直接调用 189 个 |
+| **合计** | **215** | 前端直接调用 215 个 |
 
 `events_since` 仅在 `cfg(test)` 构建中保留，用于 outbox 分页验证；`stream_provider_chat` 和 `get_agent_run` 已删除，分别由 `route_provider_chat` 和 `get_agent_session` 替代。`fetch_webpage` IPC 壳已删除，网页导入复用后端内部抓取链。模型中心手动测试由前端调用 `route_provider_chat`；全局导师通过 Agent 命令进入 Rust 工具循环。

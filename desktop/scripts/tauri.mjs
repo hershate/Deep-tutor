@@ -11,7 +11,23 @@ import {
 const desktop = fileURLToPath(new URL('..', import.meta.url))
 const repository = path.resolve(desktop, '..')
 const cli = path.join(desktop, 'node_modules', '@tauri-apps', 'cli', 'tauri.js')
-const args = process.argv.slice(2)
+
+export function withToolchainTarget(buildArgs, toolchain = process.env.RUSTUP_TOOLCHAIN, platform = process.platform, cargoTarget = process.env.CARGO_BUILD_TARGET) {
+  const args = [...buildArgs]
+  if (args[0] !== 'build' || platform !== 'win32' || args.some(argument => argument === '--target' || argument.startsWith('--target='))) return args
+  // Windows CLI 默认选 MSVC；显式 GNU 工具链必须同步给 cargo 与产物定位，
+  // 否则会把 MinGW 的 link 当成 MSVC link.exe；共享 CARGO_TARGET_DIR
+  // 由 artifacts.mjs 同步处理，编译与安装包定位不能各用一套目录。
+  const target = cargoTarget || /([a-z0-9_]+-pc-windows-gnu)$/.exec(toolchain ?? '')?.[1]
+  if (target) {
+    const separator = args.indexOf('--')
+    if (separator < 0) args.push('--target', target)
+    else args.splice(separator, 0, '--target', target)
+  }
+  return args
+}
+
+const args = withToolchainTarget(process.argv.slice(2))
 
 /**
  * 构建成功后发布安装包：定位当前版本的 NSIS 产物 → 复制到仓库根 `dist/` →
@@ -22,11 +38,11 @@ const args = process.argv.slice(2)
  * 「两个目录都被清理」三条接线口径——只测 artifacts.mjs 的函数覆盖不到
  * 本函数传入的目录来源。
  */
-export async function publishBuildArtifacts({ desktop: desktopRoot, repository: repositoryRoot, config, args: buildArgs = [] }) {
+export async function publishBuildArtifacts({ desktop: desktopRoot, repository: repositoryRoot, config, args: buildArgs = [], targetDirectory = '' }) {
   // 79#4：按 --target 参数推导 bundle 目录——原先硬编码 release 路径，
   // `--target <triple>`/`--debug` 构建时找不到安装包误报；同版本旧文件
   // 复制前清理，失败残留不再被误当新产物
-  const bundle = resolveBundleDirectory(desktopRoot, buildArgs)
+  const bundle = resolveBundleDirectory(desktopRoot, buildArgs, targetDirectory)
   const installers = (await readdir(bundle, { withFileTypes: true }))
     .filter(entry => entry.isFile() && entry.name.includes(`_${config.version}_`) && entry.name.toLowerCase().endsWith('-setup.exe'))
   if (installers.length !== 1) throw new Error(`应当且只能生成一个 ${config.version} NSIS 安装包`)
@@ -68,7 +84,7 @@ async function main() {
   if (args[0] !== 'build') return
 
   const config = JSON.parse(await readFile(path.join(desktop, 'src-tauri', 'tauri.conf.json'), 'utf8'))
-  const published = await publishBuildArtifacts({ desktop, repository, config, args })
+  const published = await publishBuildArtifacts({ desktop, repository, config, args, targetDirectory: process.env.CARGO_TARGET_DIR })
   if (published.removed.length > 0) console.log(`已清理旧版本安装包：${published.removed.join('、')}`)
   console.log(`安装包已输出：dist/${published.name}`)
   console.log(`SHA-256：${published.actual}`)

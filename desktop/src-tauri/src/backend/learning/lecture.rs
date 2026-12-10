@@ -588,8 +588,24 @@ fn complete_unit<R: Runtime>(
 ) -> Result<()> {
     let store = state.store()?;
     let tx = store.conn.unchecked_transaction()?;
+    let mut reward_events = Vec::new();
     tx.execute("UPDATE learning_lecture_units SET status = 'done', content_json = ?1, error_code = NULL, error_message = NULL, updated_at = ?2 WHERE plan_id = ?3 AND stage_id = ?4 AND version = ?5 AND unit_index = ?6", params![serde_json::to_string(content)?, now()?, id, stage_id, version, index as i64])?;
     tx.execute("UPDATE learning_lectures SET current_unit = ?1, updated_at = ?2 WHERE plan_id = ?3 AND stage_id = ?4", params![index as i64 + 1, now()?, id, stage_id])?;
+    // 激励层：讲义单元完成发源能（新知）并伴随少量能量
+    reward_events.extend(crate::backend::game::grant_relaxed(
+        &tx,
+        "essence",
+        crate::backend::game::config::GRANT_LECTURE_UNIT_ESSENCE,
+        "lecture_unit",
+        &format!("lecture-unit-{id}-{stage_id}-{version}-{index}"),
+    )?);
+    reward_events.extend(crate::backend::game::grant_relaxed(
+        &tx,
+        "vitality",
+        crate::backend::game::config::GRANT_LECTURE_UNIT_VITALITY,
+        "lecture_unit_vitality",
+        &format!("lecture-unit-{id}-{stage_id}-{version}-{index}"),
+    )?);
     let event = Store::event(
         &tx,
         "lecture.unit_completed",
@@ -597,6 +613,9 @@ fn complete_unit<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    for event in reward_events {
+        emit(app, &event);
+    }
     Ok(())
 }
 

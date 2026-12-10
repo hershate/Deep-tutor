@@ -90,6 +90,20 @@ fn posts_projects_replies_reactions_and_stats_are_real_and_persistent() {
     .unwrap();
     assert_eq!(review.project_title.as_deref(), Some("真实分类器项目"));
     assert_eq!(review.project_id, Some(1));
+    let dungeon = create_post(
+        app.handle(),
+        &state,
+        PostInput {
+            title: "秘境见闻".into(),
+            body: "记录一次真实挑战与复盘".into(),
+            kind: "dungeon".into(),
+            project_id: None,
+        },
+    )
+    .unwrap();
+    let dungeon_filtered = overview(&state, Some("dungeon"), Some("复盘")).unwrap();
+    assert_eq!(dungeon_filtered.posts.len(), 1);
+    assert_eq!(dungeon_filtered.posts[0].id, dungeon.id);
     assert_eq!(
         create_post(
             app.handle(),
@@ -156,7 +170,7 @@ fn posts_projects_replies_reactions_and_stats_are_real_and_persistent() {
         .posts
         .is_empty());
     let stats = overview(&state, None, None).unwrap().stats;
-    assert_eq!(stats.posts, 2);
+    assert_eq!(stats.posts, 3);
     assert_eq!(stats.replies, 2);
     assert_eq!(stats.reviews, 1);
     assert_eq!(stats.accepted_replies, 1);

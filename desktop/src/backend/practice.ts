@@ -3,7 +3,7 @@ import type { BackendError } from './client'
 
 export type PracticeSet = {
   id: number
-  mode: 'targeted' | 'exam'
+  mode: 'targeted' | 'exam' | 'random'
   status: 'generating' | 'cancelling' | 'ready' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
   planId: string
   stageId: string | null
@@ -31,6 +31,11 @@ export type PracticeSet = {
 }
 export type QuestionKind = 'choice' | 'fill' | 'short' | 'essay'
 export type RubricCriterion = { id: string; description: string; points: number }
+export function rubricName(rubric: RubricCriterion[]) {
+  if (rubric.some(criterion => criterion.id === 'composition_content')) return '作文分析量规'
+  if (rubric.some(criterion => criterion.id === 'process_analysis')) return '理科过程量规'
+  return '评分要点'
+}
 export type PracticeQuestion = {
   id: number
   position: number
@@ -76,8 +81,12 @@ export type PracticeDetail = {
   examExpired: boolean
   examRemainingSeconds: number | null
 }
+export type QuestionSubject =
+  | 'chinese' | 'math' | 'english' | 'physics' | 'chemistry'
+  | 'biology' | 'politics' | 'history' | 'geography'
 export type PracticeInput = {
-  planId: string
+  // v7：随机/秘境模式无方案锚定，planId 可省略
+  planId?: string
   stageId: string | null
   nodeId?: string | null
   count: number
@@ -85,9 +94,12 @@ export type PracticeInput = {
   feedbackMode: 'immediate' | 'deferred' | 'hints'
   kinds: QuestionKind[]
   variantOf?: number
-  mode?: 'targeted' | 'exam'
+  mode?: 'targeted' | 'exam' | 'random'
   timeLimitMinutes?: number
   passScorePercent?: number
+  // 随机模式：9 大学习领域与学段标签
+  subjectLine?: QuestionSubject
+  subjectStage?: 'junior' | 'senior'
 }
 export type PracticeMistake = {
   questionId: number
@@ -134,4 +146,9 @@ export const practiceBackend = {
   // 123#7：主观评分永久失败的终局出口——显式放弃该题按 0 分收尾
   abandonAnswer: (answerId: number) => invoke<PracticeDetail>('abandon_practice_answer', { answerId }),
   submitExam: (id: number) => invoke<PracticeDetail>('submit_exam', { id }),
+  // B-s10（S2）：主观题草稿三命令——写侧 800ms 防抖在前端
+  getAnswerDraft: (questionId: number) => invoke<string>('get_practice_answer_draft', { questionId }),
+  setAnswerDraft: (questionId: number, text: string) =>
+    invoke<void>('set_practice_answer_draft', { questionId, text }),
+  clearAnswerDraft: (questionId: number) => invoke<void>('clear_practice_answer_draft', { questionId }),
 }

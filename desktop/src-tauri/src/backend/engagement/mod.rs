@@ -112,6 +112,8 @@ pub struct DashboardOverview {
     pub retention_percent: Option<f64>,
     pub upcoming: Vec<DashboardItem>,
     pub recommendation: Option<super::reports::Recommendation>,
+    pub game_pets: Vec<super::game::GamePet>,
+    pub game_currencies: super::game::GameCurrencies,
 }
 
 pub struct EngagementState {
@@ -341,20 +343,26 @@ fn result(
 
 fn pages(query: &str) -> Vec<SearchResult> {
     let pages = [
+        ("agent", "方舟老师"),
         ("today", "今日"),
-        ("generator", "AI 方案生成"),
-        ("plan", "学习计划"),
         ("study", "学习空间"),
         ("map", "知识地图"),
-        ("agent", "Agent 助手"),
-        ("practice", "练习测评"),
+        ("practice", "练习与测评"),
         ("review", "记忆复习"),
-        ("library", "笔记与 Wiki"),
+        ("plan", "共育航线"),
         ("projects", "项目作品"),
         ("reports", "学习报告"),
-        ("community", "学习社区"),
-        ("providers", "模型供应商"),
-        ("integrations", "插件与事件"),
+        ("community", "同舟会"),
+        ("nursery", "方舟培育舱"),
+        ("collection", "图鉴与成就"),
+        ("dungeon", "秘境闯关"),
+        ("gacha", "祈愿与商店"),
+        ("forum", "知海论坛"),
+        ("library", "共学笔记"),
+        ("wiki", "资料与 Wiki"),
+        ("generator", "生成共育航线"),
+        ("providers", "方舟智核"),
+        ("integrations", "方舟工坊"),
         ("settings", "设置与偏好"),
     ];
     pages
@@ -1021,6 +1029,8 @@ pub fn dashboard<R: Runtime>(
     project_items.truncate(3);
     upcoming.extend(project_items);
     let recommendation = report.recommendations.into_iter().next();
+    // 73#13a：激励层快照复用同一连接，不另开 Store
+    let game = super::game::overview_with(&store.conn)?;
     Ok(DashboardOverview {
         name: profile.name,
         goal,
@@ -1036,5 +1046,7 @@ pub fn dashboard<R: Runtime>(
         retention_percent: report.metrics.retention_percent,
         upcoming,
         recommendation,
+        game_pets: game.pets,
+        game_currencies: game.currencies,
     })
 }

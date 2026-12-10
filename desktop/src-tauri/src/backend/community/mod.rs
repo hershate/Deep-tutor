@@ -377,7 +377,7 @@ fn post_row(conn: &Connection, id: i64) -> Result<PostView> {
 
 fn posts(conn: &Connection, kind: Option<&str>, query: Option<&str>) -> Result<Vec<PostView>> {
     if let Some(kind) = kind {
-        if !["discussion", "peer_review", "resource"].contains(&kind) {
+        if !["discussion", "peer_review", "resource", "dungeon"].contains(&kind) {
             return Err(BackendError::new("invalid_post_kind", "讨论类型无效"));
         }
     }
@@ -489,7 +489,7 @@ pub fn create_post<R: Runtime>(
             "标题须为 1 到 200 字节，正文须为 1 到 20000 字节",
         ));
     }
-    if !["discussion", "peer_review", "resource"].contains(&input.kind.as_str()) {
+    if !["discussion", "peer_review", "resource", "dungeon"].contains(&input.kind.as_str()) {
         return Err(BackendError::new("invalid_post_kind", "讨论类型无效"));
     }
     let store = state.store()?;

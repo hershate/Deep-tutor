@@ -42,6 +42,7 @@ pub(crate) const EVENT_NAMESPACES: &[&str] = &[
     "sync",
     "maintenance",
     "focus",
+    "game",
     "study",
     "lecture",
     "report",

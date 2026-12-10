@@ -28,6 +28,12 @@ import { EMPTY_RATE_VALUES, editRateDraft, hasSavedRate, rateDisplayValues, rate
 import { deliversTo, pluginSetShrunk, subscriptionTargetsInternalNamespace } from '../src/pluginEventScope.ts'
 import { guardAppSnapshot, SNAPSHOT_INCOMPATIBLE_MESSAGE } from '../src/backend/appSnapshot.ts'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES, TRANSIENT_RETRY_DELAY_MS } from '../src/backend/transientRetry.ts'
+import { isNavigationPage, primaryForPage, primaryNavigation, tutorSessionTitles } from '../src/navigation.ts'
+import { achievementSummary, buildAchievements } from '../src/game/achievements.ts'
+import { characterCatalog, characterLoreSource, characterSkillCounts, loreChapters, parseCharacterLore, realmRules } from '../src/game/characterCatalog.ts'
+import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
+import { qingqueModelScale, qingqueViewMetrics } from '../src/game/qingqueScene.ts'
+import { normalizeModelMetadata } from '../src/game/modelLoader.ts'
 
 /** 读取前端源文件（用于「行为只能靠源码断言」的场景） */
 function readSource(relative) {
@@ -1173,4 +1179,413 @@ test('P-163：隐藏文件输入退出 Tab 序并带可访问名', () => {
     integrations.includes('pluginFileRef.current?.click()'),
     '插件安装必须由真实按钮触发文件选择器',
   )
+})
+
+// S0-①（D-01/D-02 防复发，计划 §10.6）：game.ts 导出的每个命令封装必须被
+// backend 目录之外的页面或组件引用——「命令在、入口无」这类问题由测试挡住
+test('S0-①：game 客户端导出的每个封装都被页面或组件引用', () => {
+  const clientSource = stripLineComments(readSource('../src/backend/game.ts'))
+  const methods = [...clientSource.matchAll(/^  (\w+): \(/gm)].map(match => match[1])
+  assert.ok(
+    methods.length >= 20,
+    `game.ts 应导出全部命令封装，实际解析到 ${methods.length} 个`,
+  )
+  // 调用可能跨行（`gameBackend\n  .activatePet(...)`）：去掉全部空白后再匹配
+  const consumers = listSourceFiles()
+    .filter(url => !url.pathname.endsWith('backend/game.ts'))
+    .map(url => stripLineComments(readFileSync(url, 'utf8')).replace(/\s+/g, ''))
+  for (const name of methods) {
+    assert.ok(
+      consumers.some(text => text.includes(`Backend.${name}`)),
+      `game.ts 的 ${name} 没有任何页面或组件引用（D-01 类「命令在、入口无」）`,
+    )
+  }
+})
+
+test('1.2.0：一级导航顺序、功能归属与旧入口兼容使用同一映射', () => {
+  assert.deepEqual(
+    primaryNavigation.map(section => section.label),
+    ['方舟老师', '今日', '学习', '成长', '知海论坛'],
+  )
+  assert.equal(primaryForPage('agent'), 'mentor')
+  assert.equal(primaryForPage('library'), 'mentor')
+  assert.equal(primaryForPage('wiki'), 'mentor')
+  assert.equal(primaryForPage('providers'), 'mentor')
+  assert.equal(primaryForPage('integrations'), 'mentor')
+  assert.equal(primaryForPage('generator'), 'growth')
+  assert.equal(primaryForPage('community'), 'growth')
+  assert.equal(primaryForPage('settings'), null)
+  assert.ok(isNavigationPage('forum'))
+  assert.ok(isNavigationPage('wiki'))
+  assert.ok(!isNavigationPage('settings'))
+  const items = primaryNavigation.flatMap(section => section.groups.flatMap(group => group.items))
+  assert.equal(new Set(items.map(item => item.page)).size, items.length, '主导航不得重复挂载同一页面')
+  assert.deepEqual(tutorSessionTitles, ['方舟老师', '知舟导师'])
+})
+
+test('1.2.0：智核前置使用真实完整且启用的档案，消耗入口只迁移不复制', () => {
+  const profile = { id: 'p1', name: '本地', baseUrl: 'http://127.0.0.1:11434/v1', defaultModel: 'model', enabled: true }
+  assert.ok(isUsableProvider(profile))
+  assert.ok(hasUsableProvider([profile]))
+  assert.ok(!isUsableProvider({ ...profile, enabled: false }))
+  assert.ok(!isUsableProvider({ ...profile, defaultModel: '' }))
+  assert.ok(!isUsableProvider({ ...profile, baseUrl: ' ' }))
+  assert.ok(!hasUsableProvider([]))
+  const providers = readSource('../src/pages/ProviderHub.tsx')
+  const integrations = readSource('../src/pages/Integrations.tsx')
+  assert.ok(providers.includes('查看消耗'))
+  assert.ok(providers.includes("view === '智核消耗'"))
+  assert.ok(providers.includes('scopeProviderId={usageProviderId}'))
+  assert.ok(!integrations.includes('<UsagePanel'))
+  assert.ok(integrations.includes("'航务任务'"))
+  assert.ok(integrations.includes("'工坊图纸'"))
+})
+
+
+test('1.2.1：图鉴与成就页面进入成长导航和快捷搜索映射', () => {
+  assert.equal(primaryForPage('collection'), 'growth')
+  assert.ok(isNavigationPage('collection'))
+  assert.ok(primaryNavigation.some(section => section.groups.some(group => group.items.some(item => item.page === 'collection' && item.label === '图鉴与成就'))))
+})
+
+test('1.2.1：成就只按真实存档事实推导并限制进度上限', () => {
+  const pets = [
+    { line: 'chinese', active: true, level: 60, hunger: 80, cleanliness: 80, mood: 80, career: 'engineering', weakenedSince: null, appearance: {} },
+    { line: 'math', active: false, level: 12, hunger: 80, cleanliness: 80, mood: 80, career: null, weakenedSince: null, appearance: {} },
+    { line: 'english', active: false, level: 10, hunger: 80, cleanliness: 80, mood: 80, career: null, weakenedSince: null, appearance: {} },
+  ]
+  const achievements = buildAchievements({
+    pets,
+    inventory: [{ id: 1, count: 3 }],
+    evidence: { dungeonRuns: 8, completedDungeons: 3, fiveStarPulls: 2, essenceEarned: 35, vitalityEarned: 64 },
+    unlockedSkills: 4,
+  })
+  const byId = Object.fromEntries(achievements.map(item => [item.id, item]))
+  assert.equal(byId['first-essence'].unlocked, true)
+  assert.equal(byId['first-vitality'].proof, '学习相关记录已产出 64 能量')
+  assert.equal(byId['first-clear'].unlocked, true)
+  assert.equal(byId['first-dungeon'].proof, '已记录 8 次秘境')
+  assert.equal(byId['five-star'].unlocked, true)
+  assert.equal(byId['five-star'].proof, '祈愿记录中有 2 件 5★')
+  assert.equal(byId['polymath'].unlocked, true)
+  assert.equal(byId['level-sixty'].progress, 60)
+  assert.deepEqual(achievementSummary(achievements), { unlocked: 11, total: 11, percent: 100 })
+  const empty = buildAchievements({ pets: [], inventory: [], evidence: { dungeonRuns: 0, completedDungeons: 0, fiveStarPulls: 0, essenceEarned: 0, vitalityEarned: 0 }, unlockedSkills: 0 })
+  assert.equal(achievementSummary(empty).unlocked, 0)
+})
+
+
+test('1.2.1：人物卡完整覆盖三境 5／5／11 与信息技术和艺术', () => {
+  assert.equal(characterCatalog.length, 21)
+  assert.equal(new Set(characterCatalog.map(character => character.id)).size, 21)
+  for (const [realm, count] of [['蒙启境', 5], ['精进境', 5], ['通达境', 11]]) {
+    assert.equal(characterCatalog.filter(character => character.realm === realm).length, count)
+  }
+  assert.equal(characterCatalog.filter(character => character.realm === '通达境' && character.ultimate).length, 11)
+  assert.equal(characterCatalog.filter(character => character.playableLine).length, 9)
+  assert.ok(characterCatalog.every(character => character.skills.length >= 4 && character.lineage.length > 0 && character.lineage.every(row => row.stages.length === 3) && character.links.length && character.weakness))
+  const lightfox = characterCatalog.find(character => character.id === 'it-lightfox')
+  const peacock = characterCatalog.find(character => character.id === 'art-peacock')
+  assert.deepEqual(lightfox?.skills.filter(skill => skill.kind === '对战').map(skill => skill.name), ['代码编译', '防火墙', '数据流扫描', '智能推演'])
+  assert.equal(lightfox?.ultimate?.includes('递归回滚'), true)
+  assert.deepEqual(peacock?.skills.filter(skill => skill.kind === '对战').map(skill => skill.name), ['审美开屏', '声色共鸣', '造型构图', '即兴表现'])
+  assert.equal(peacock?.ultimate?.includes('万象艺境'), true)
+  assert.equal(lightfox?.playableLine, undefined)
+  assert.equal(peacock?.playableLine, undefined)
+  assert.deepEqual(realmRules.map(rule => rule.budget), ['5U', '12U', '28U'])
+})
+
+
+test('1.2.1：人物卡与唯一原文逐字同步，九章规则完整保留', () => {
+  const source = readFileSync(new URL('../../note/人物卡全集.md', import.meta.url), 'utf8')
+  assert.equal(characterLoreSource, source, '前端人物卡不得停留在手工摘录或旧版本')
+  assert.deepEqual(parseCharacterLore(source).cards.map(card => card.id), characterCatalog.map(card => card.id))
+  assert.equal(loreChapters.length, 9)
+  assert.ok(loreChapters.every(chapter => chapter.content.length > 0))
+  assert.ok(loreChapters[5].content.includes('信息技术光鳞狐 × 英语云鹦鹉'))
+  assert.ok(loreChapters[5].content.includes('艺术彩羽孔雀 × 化学晶蝶'))
+  assert.ok(loreChapters[6].content.includes('全部十一宠的终结技'))
+  assert.ok(`${loreChapters[7].title}${loreChapters[7].content}`.includes('本版冻结'))
+  assert.ok(loreChapters[8].content.includes('https://www.ictr.edu.cn/'))
+  for (const character of characterCatalog) {
+    assert.ok(character.content.includes('**谱系一览'), `${character.name}缺少完整谱系`)
+    for (const skill of character.skills) {
+      assert.ok(character.content.includes(skill.name), `${character.name}缺少技能${skill.name}`)
+      assert.ok(skill.effect, `${character.name}的${skill.name}缺少效能口径`)
+    }
+  }
+})
+
+test('1.2.1：三境全部对战技能保留三档且平均效能符合预算', () => {
+  const budgets = { 蒙启境: 5, 精进境: 12, 通达境: 28 }
+  for (const character of characterCatalog) {
+    const skills = character.skills.filter(skill => skill.kind === '对战')
+    const effects = skills.map(skill => {
+      const match = /E = ([\d.]+)U/.exec(skill.effect)
+      assert.ok(match, `${character.name}的${skill.name}缺少标准效能 E`)
+      const start = character.content.indexOf(`**${skill.name}【`)
+      const end = character.content.indexOf('\n**', start + 2)
+      const body = character.content.slice(start, end < 0 ? undefined : end)
+      for (const tier of ['Lv1–3 · 初悟', 'Lv4–6 · 熟稔', 'Lv7–9 · 通明']) {
+        assert.ok(body.includes(tier), `${character.name}的${skill.name}缺少${tier}`)
+      }
+      return Number(match[1])
+    })
+    const average = effects.reduce((sum, value) => sum + value, 0) / effects.length
+    const budget = budgets[character.realm]
+    assert.ok(Math.abs(average - budget) <= budget * 0.05 + 1e-9, `${character.name}平均效能${average}超出${budget}±5%`)
+    assert.ok(character.skills.some(skill => skill.kind === '生活'), `${character.name}缺少生活辅助`)
+  }
+})
+
+test('1.2.1：艺术寄宿、信息缺环、生活辅助与完整表格真实渲染', () => {
+  const chick = characterCatalog.find(character => character.id === 'qingque-chick')
+  assert.deepEqual(characterSkillCounts(chick), { battle: 5, life: 2 })
+  assert.deepEqual(chick.skills.filter(skill => skill.kind === '生活').map(skill => skill.name), ['童谣哼唱', '涂鸦小笺'])
+  const lightfox = characterCatalog.find(character => character.id === 'it-lightfox')
+  const peacock = characterCatalog.find(character => character.id === 'art-peacock')
+  assert.ok(lightfox.content.includes('缺环：蒙启境无对应课程'))
+  assert.ok(lightfox.content.includes('观察手账'))
+  assert.ok(peacock.content.includes('寄宿环：涂鸦小笺'))
+  assert.ok(peacock.content.includes('寄宿环：童谣跟唱'))
+  assert.deepEqual(characterSkillCounts(peacock), { battle: 4, life: 1 })
+  const html = renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, lightfox.content))
+  assert.ok(html.includes('<table>'))
+  assert.ok(html.includes('缺环：蒙启境无对应课程'))
+  assert.ok(html.includes('Lv7–9 · 通明'))
+  const sharedUi = readSource('../src/components/GameUI.tsx')
+  assert.ok(sharedUi.includes('components={loreMarkdownComponents}'))
+  assert.ok(sharedUi.includes('a: MarkdownLink'))
+})
+
+test('1.2.1：供应商档案支持复制与启停，复制不带密钥', () => {
+  const source = readSource('../src/pages/ProviderHub.tsx')
+  assert.match(source, /const openClone = \(profile: ProviderProfile\)/)
+  assert.match(source, /name: `\$\{profile\.name\} · 副本`/)
+  assert.match(source, /复制档案不会携带原密钥/)
+  assert.match(source, /const toggleProfileEnabled = async \(profile: ProviderProfile\)/)
+  assert.match(source, /enabled: !profile\.enabled/)
+  assert.match(source, /当前默认档案不能直接停用/)
+  assert.match(source, />复制档案</)
+})
+
+
+test('1.2.1：成就读取后端全量证据而非最近分页', () => {
+  const achievements = readSource('../src/game/achievements.ts')
+  const collection = readSource('../src/pages/Collection.tsx')
+  assert.ok(achievements.includes('evidence.completedDungeons'))
+  assert.ok(achievements.includes('evidence.dungeonRuns'))
+  assert.ok(achievements.includes('evidence.fiveStarPulls'))
+  assert.ok(!achievements.includes('dungeonHistory'))
+  assert.ok(!achievements.includes('gachaHistory'))
+  assert.ok(collection.includes('evidence: overview.achievementEvidence'))
+  assert.ok(!collection.includes('gameBackend.dungeonState()'))
+  assert.ok(!collection.includes('gameBackend.listGachaHistory('))
+})
+
+test('1.2.1：游戏写操作、刷新与轮询不被旧响应覆盖', () => {
+  const nursery = readSource('../src/pages/Nursery.tsx')
+  assert.ok(nursery.includes('careerLineRef.current = selectedLine'))
+  assert.ok(nursery.includes('nurseryBackend.promoteCareer(line, id, localId())'))
+  assert.ok(nursery.includes('ticket === skillSequence.current'))
+  assert.ok(nursery.includes('selectedLineRef.current = line'))
+  const dungeon = readSource('../src/pages/Dungeon.tsx')
+  assert.ok(dungeon.includes('disposed.current = false'))
+  assert.ok(dungeon.includes('ticket !== loadSequence.current'))
+  assert.ok(dungeon.includes('activeSetId.current !== setId'))
+  assert.ok(dungeon.includes('}, [detail?.set.id, hasGrading])'))
+  assert.ok(!dungeon.includes('  }, [detail])'))
+  assert.ok(dungeon.includes('attempts > 60'))
+  assert.ok(dungeon.includes('if (effectDisposed) stop()'))
+  assert.ok(!dungeon.includes('点击任意一条回到对应状态'))
+  for (const page of ['Collection', 'GachaShop']) {
+    const source = readSource(`../src/pages/${page}.tsx`)
+    assert.ok(source.includes('older.filter(entry => !current.some(existing => existing.id === entry.id))'))
+  }
+  const shop = readSource('../src/pages/GachaShop.tsx')
+  assert.ok(shop.includes('return loadAll()'))
+  assert.ok(!shop.includes('return gameBackend.getShop()'))
+})
+
+test('1.2.2：31 个 GLB 的稳定 ID、根节点、LOD 与面数均匹配接入清单', () => {
+  const manifestUrl = new URL('../src/assets/qingque/manifest.json', import.meta.url)
+  const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'))
+  assert.equal(manifest.schema_version, 1)
+  assert.deepEqual(manifest.coordinate_system, {
+    unit: 'meter', up_axis: '+Y', forward_axis: '+Z', pivot: 'bottom_center', format: 'glTF 2.0 Binary (GLB)',
+  })
+  assert.equal(manifest.pets.length, 3)
+  assert.equal(manifest.skills.length, 22)
+  const resources = [...manifest.pets.flatMap(pet => pet.lods.map(lod => ({ ...lod, resourceId: pet.resource_id, stageId: pet.stage_id }))), ...manifest.skills.map(skill => ({ ...skill, resourceId: skill.resource_id, stageId: skill.stage_id }))]
+  assert.equal(resources.length, 31)
+  assert.equal(new Set(manifest.pets.map(pet => pet.resource_id)).size, 3)
+  assert.equal(new Set(manifest.skills.map(skill => skill.resource_id)).size, 22)
+  assert.equal(new Set(resources.map(item => `${item.resourceId}:${item.path}`)).size, 31)
+  for (const pet of manifest.pets) {
+    assert.deepEqual(pet.lods.map(lod => lod.geometry_ratio), [1, 0.55, 0.25])
+    assert.equal(pet.rigged, false)
+    assert.deepEqual(pet.animations, [])
+  }
+  assert.deepEqual(manifest.pets.map(pet => pet.height_m), [0.18, 0.36, 0.6])
+
+  for (const resource of resources) {
+    const [directory, file] = resource.path.split('/')
+    const target = directory === '宠物' ? 'pets' : 'skills'
+    const bytes = readFileSync(new URL(`../src/assets/qingque/${target}/${file}`, import.meta.url))
+    assert.equal(bytes.readUInt32LE(0), 0x46546c67, `${resource.path} 必须是 GLB`)
+    assert.equal(bytes.readUInt32LE(4), 2, `${resource.path} 必须使用 glTF 2.0`)
+    assert.equal(bytes.readUInt32LE(8), bytes.length, `${resource.path} 声明长度必须等于文件长度`)
+    const jsonLength = bytes.readUInt32LE(12)
+    assert.equal(bytes.readUInt32LE(16), 0x4e4f534a, `${resource.path} 首块必须是 JSON`)
+    const json = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8'))
+    assert.ok(json.nodes.some(node => node.name === resource.root_node), `${resource.path} 缺少 ${resource.root_node}`)
+    assert.ok(!json.animations?.length, `${resource.path} 应保持静态模型边界`)
+    let triangles = 0
+    for (const mesh of json.meshes ?? []) {
+      for (const primitive of mesh.primitives ?? []) {
+        const accessor = json.accessors[primitive.indices ?? primitive.attributes.POSITION]
+        triangles += accessor.count / 3
+      }
+    }
+    assert.equal(triangles, resource.triangles, `${resource.path} 面数必须与接入清单一致`)
+    assert.ok(resource.bounds_gltf_m.min.every(Number.isFinite) && resource.bounds_gltf_m.max.every(Number.isFinite))
+  }
+  const component = readSource('../src/components/GLBModel.tsx')
+  assert.ok(component.includes('new THREE.LOD()'))
+  assert.ok(component.includes('lod.update(camera)'))
+  assert.ok(component.includes('lod.position.set'))
+  assert.ok(component.includes('lod.scale.setScalar'))
+})
+
+test('1.2.2：预览保留真实米制高度，并按模型尺寸适配取景和 LOD', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../src/assets/qingque/manifest.json', import.meta.url), 'utf8'))
+  for (const pet of manifest.pets) {
+    for (const lod of pet.lods) {
+      const sourceHeight = lod.bounds_gltf_m.max[1] - lod.bounds_gltf_m.min[1]
+      assert.ok(Math.abs(qingqueModelScale(pet.height_m, sourceHeight) - 1) < 1e-6, `${pet.display_name} 不得被统一放大`)
+    }
+  }
+  for (const height of [0.1, 0.18, 0.36, 0.6]) {
+    const view = qingqueViewMetrics(height)
+    for (const [index, expected] of [0, 4.4 * height / 1.35, 7.5 * height / 1.35].entries()) {
+      assert.ok(Math.abs(view.lodDistances[index] - expected) < 1e-12)
+    }
+    assert.ok(view.cameraPosition.every(Number.isFinite))
+    assert.ok(view.near < view.minDistance)
+    assert.ok(view.maxDistance > view.lodDistances[2])
+    assert.ok(Math.abs(view.gridSize - 4 * height / 1.35) < 1e-12)
+  }
+  assert.throws(() => qingqueViewMetrics(0), /模型接入高度必须是正数/)
+  const component = readSource('../src/components/GLBModel.tsx')
+  assert.ok(component.includes('qingqueModelScale(heightM, size.y)'))
+  assert.ok(component.includes('view.lodDistances[model.spec.lod]'))
+  assert.ok(!component.includes('1.35 / Math.max(size.y'))
+  const collection = readSource('../src/pages/Collection.tsx')
+  assert.ok(collection.includes('heightM={modelSkill.bounds_gltf_m.max[1] - modelSkill.bounds_gltf_m.min[1]}'))
+})
+
+test('1.2.3：数学银狐 29 个 GLB、稳定 ID、米制高度与页面映射完整接入', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../src/assets/yinhu/manifest.json', import.meta.url), 'utf8'))
+  assert.equal(manifest.schema_version, 1)
+  assert.deepEqual(manifest.coordinate_system, {
+    unit: 'meter', up_axis: '+Y', forward_axis: '+Z', pivot: 'bottom_center', format: 'glTF 2.0 Binary (GLB)',
+  })
+  assert.deepEqual(manifest.pets.map(pet => pet.resource_id), ['shuxue.yinhu.stage1', 'shuxue.yinhu.stage2', 'shuxue.yinhu.stage3'])
+  assert.deepEqual(manifest.pets.map(pet => pet.height_m), [0.22, 0.45, 0.75])
+  assert.equal(manifest.skills.length, 20)
+  assert.equal(manifest.skill_summary.total, 20)
+  const resources = [...manifest.pets.flatMap(pet => pet.lods.map(lod => ({ ...lod, resourceId: pet.resource_id, heightM: pet.height_m }))), ...manifest.skills.map(skill => ({ ...skill, resourceId: skill.resource_id }))]
+  assert.equal(resources.length, 29)
+  assert.equal(new Set(manifest.skills.map(skill => skill.resource_id)).size, 20)
+  for (const pet of manifest.pets) {
+    assert.deepEqual(pet.lods.map(lod => lod.geometry_ratio), [1, 0.55, 0.25])
+    assert.equal(pet.rigged, false)
+    assert.deepEqual(pet.animations, [])
+  }
+  for (const resource of resources) {
+    const [directory, file] = resource.path.split('/')
+    const target = directory === '宠物' ? 'pets' : directory === '技能' ? 'skills' : null
+    assert.ok(target && file, `${resource.path} 路径必须受清单约束`)
+    const bytes = readFileSync(new URL(`../src/assets/yinhu/${target}/${file}`, import.meta.url))
+    assert.equal(bytes.length, resource.bytes)
+    assert.equal(bytes.readUInt32LE(0), 0x46546c67)
+    assert.equal(bytes.readUInt32LE(4), 2)
+    assert.equal(bytes.readUInt32LE(8), bytes.length)
+    const jsonLength = bytes.readUInt32LE(12)
+    assert.equal(bytes.readUInt32LE(16), 0x4e4f534a)
+    const gltf = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8'))
+    const roots = gltf.nodes.filter(node => node.name === resource.root_node)
+    assert.equal(roots.length, 1, `${resource.path} 必须有唯一根节点`)
+    assert.equal(roots[0].extras?.resource_id, resource.resourceId, `${resource.path} 节点稳定 ID 必须匹配清单`)
+    assert.ok(!gltf.animations?.length, `${resource.path} 应保持静态模型边界`)
+    let triangles = 0
+    for (const mesh of gltf.meshes ?? []) {
+      for (const primitive of mesh.primitives ?? []) {
+        triangles += gltf.accessors[primitive.indices ?? primitive.attributes.POSITION].count / 3
+      }
+    }
+    assert.equal(triangles, resource.triangles)
+    assert.ok(resource.bounds_gltf_m.min.every(Number.isFinite) && resource.bounds_gltf_m.max.every(Number.isFinite))
+    assert.ok(Math.abs(resource.bounds_gltf_m.min[1]) < 1e-6, `${resource.path} 原点必须贴地`)
+    if (resource.heightM) {
+      const sourceHeight = resource.bounds_gltf_m.max[1] - resource.bounds_gltf_m.min[1]
+      assert.ok(Math.abs(qingqueModelScale(resource.heightM, sourceHeight) - 1) < 1e-6)
+    }
+  }
+  const qingque = JSON.parse(readFileSync(new URL('../src/assets/qingque/manifest.json', import.meta.url), 'utf8'))
+  const ids = [...qingque.pets, ...qingque.skills, ...manifest.pets, ...manifest.skills].map(item => item.resource_id)
+  assert.equal(new Set(ids).size, ids.length, '跨学科 resource_id 不得冲突')
+  const assets = readSource('../src/game/yinhuAssets.ts')
+  assert.ok(assets.includes("if (line !== 'math') return null"))
+  assert.ok(assets.includes("career ? 'tongda' : level >= 30 ? 'jingjin' : 'mengqi'"))
+  const presentation = readSource('../src/game/presentation.tsx')
+  assert.ok(presentation.includes('?? yinhuPetFor(props.line, props.level, props.career)'))
+  assert.ok(presentation.includes('props.interactiveModel && model'))
+  const collection = readSource('../src/pages/Collection.tsx')
+  assert.ok(collection.includes('const modelPets = [...qingquePets, ...yinhuPets]'))
+  assert.ok(collection.includes('const modelSkills = [...qingqueSkills, ...yinhuSkills]'))
+  assert.ok(collection.includes('label="数学 · 银狐"'))
+  assert.ok(collection.includes('不改变既有技能解锁、战斗判定或经济数值'))
+})
+
+test('1.2.3：字符串 pivot 不再污染三维坐标，48 张静态封面按稳定 ID 对应', () => {
+  const numericPivot = [1, 2, 3]
+  const metadata = { nodes: [{ extras: { pivot: 'bottom_center', resource_id: 'pet' } }, { extras: { pivot: numericPivot } }] }
+  normalizeModelMetadata(metadata)
+  assert.equal(metadata.nodes[0].extras.pivot, undefined)
+  assert.equal(metadata.nodes[0].extras.pivot_name, 'bottom_center')
+  assert.equal(metadata.nodes[0].extras.resource_id, 'pet')
+  assert.equal(metadata.nodes[1].extras.pivot, numericPivot, '真正的数组 pivot 不得被删除')
+  for (const family of ['qingque', 'yinhu']) {
+    const covers = JSON.parse(readFileSync(new URL(`../src/assets/${family}/covers.json`, import.meta.url), 'utf8'))
+    const manifest = JSON.parse(readFileSync(new URL(`../src/assets/${family}/manifest.json`, import.meta.url), 'utf8'))
+    assert.deepEqual(Object.keys(covers.pets).sort(), manifest.pets.map(pet => pet.resource_id).sort())
+    assert.deepEqual(Object.keys(covers.skills).sort(), manifest.skills.map(skill => skill.resource_id).sort())
+    for (const relative of [...Object.values(covers.pets), ...Object.values(covers.skills)]) {
+      assert.match(relative, /^(pets|skills)\/[^/]+\.png$/)
+      const png = readFileSync(new URL(`../src/assets/${family}/previews/${relative}`, import.meta.url))
+      assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+      assert.ok(png.length > 1000)
+    }
+  }
+  const component = readSource('../src/components/GLBModel.tsx')
+  assert.ok(component.includes('createModelLoader()'))
+  assert.ok(component.includes('renderer.render(scene, camera)\n      setLoading(false)'))
+  assert.ok(component.includes('lods.length > 1 &&'), '单文件技能不得提供不存在的 LOD1/2')
+  assert.ok(component.includes('{fallback}<span className="model-loading-note">'))
+  assert.ok(component.includes('{fallback}<span>{error}</span>'))
+})
+
+test('1.2.3：伙伴卡片默认静态封面，选中详情不显示 LOD 工具栏', () => {
+  const presentation = readSource('../src/game/presentation.tsx')
+  assert.ok(presentation.includes('const staticStage = cover ? <img'))
+  assert.ok(presentation.includes('if (props.interactiveModel && model)'))
+  assert.ok(presentation.includes('lods={model.lods} compact className'))
+  assert.ok(presentation.includes('return fallback'))
+  const nursery = readSource('../src/pages/Nursery.tsx')
+  assert.ok(nursery.includes('size="lg" interactiveModel'))
+  const collection = readSource('../src/pages/Collection.tsx')
+  assert.ok(collection.includes('modelCoverFor(modelPet.resource_id)'))
+  assert.ok(collection.includes('modelCoverFor(modelSkill.resource_id)'))
+  assert.ok(!collection.includes('enableModel='))
 })

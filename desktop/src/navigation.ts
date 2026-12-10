@@ -1,0 +1,93 @@
+import type { PageId } from './data'
+
+export type PrimaryNavigationId = 'mentor' | 'today' | 'learning' | 'growth' | 'forum'
+export type NavigationItem = { page: PageId; label: string }
+export type NavigationGroup = { label: string; items: NavigationItem[] }
+export type PrimaryNavigation = {
+  id: PrimaryNavigationId
+  label: string
+  page?: PageId
+  groups: NavigationGroup[]
+}
+
+export const primaryNavigation: PrimaryNavigation[] = [
+  {
+    id: 'mentor',
+    label: '方舟老师',
+    groups: [{
+      label: '问学与共学',
+      items: [
+        { page: 'agent', label: '问学对话' },
+        { page: 'library', label: '共学笔记' },
+        { page: 'wiki', label: '资料与 Wiki' },
+      ],
+    }],
+  },
+  { id: 'today', label: '今日', page: 'today', groups: [] },
+  {
+    id: 'learning',
+    label: '学习',
+    groups: [
+      {
+        label: '新知探索',
+        items: [
+          { page: 'study', label: '学习空间' },
+          { page: 'map', label: '知识地图' },
+        ],
+      },
+      {
+        label: '温故知新',
+        items: [
+          { page: 'practice', label: '练习与测评' },
+          { page: 'review', label: '记忆复习' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'growth',
+    label: '成长',
+    groups: [
+      {
+        label: '我的修行',
+        items: [
+          { page: 'plan', label: '共育航线' },
+          { page: 'projects', label: '项目作品' },
+          { page: 'reports', label: '学习报告' },
+          { page: 'community', label: '同舟会' },
+        ],
+      },
+      {
+        label: '同行伙伴',
+        items: [
+          { page: 'nursery', label: '方舟培育舱' },
+          { page: 'collection', label: '图鉴与成就' },
+          { page: 'dungeon', label: '秘境闯关' },
+          { page: 'gacha', label: '祈愿与商店' },
+        ],
+      },
+    ],
+  },
+  { id: 'forum', label: '知海论坛', page: 'forum', groups: [] },
+]
+
+const parentAliases: Partial<Record<PageId, PrimaryNavigationId>> = {
+  providers: 'mentor',
+  integrations: 'mentor',
+  generator: 'growth',
+}
+
+export function primaryForPage(page: PageId): PrimaryNavigationId | null {
+  const direct = primaryNavigation.find(section =>
+    section.page === page || section.groups.some(group => group.items.some(item => item.page === page)),
+  )
+  return direct?.id ?? parentAliases[page] ?? null
+}
+
+export function isNavigationPage(value: string): value is PageId {
+  return primaryNavigation.some(section =>
+    section.page === value || section.groups.some(group => group.items.some(item => item.page === value)),
+  ) || value === 'providers' || value === 'integrations' || value === 'generator'
+}
+
+export const tutorSessionTitles = ['方舟老师', '知舟导师'] as const

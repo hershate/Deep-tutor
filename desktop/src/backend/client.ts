@@ -526,6 +526,17 @@ export function backendErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** D-11 基础版（S0-①）：预期未达成不是错误——「余额不足」类结果不走红色错误
+ * 通道，由调用方把返回的引导文案当普通提示展示。完整引导态（差额卡片、去赚
+ * 能量入口）按计划 §6.0 分流表在 S2 落地；此处只收敛提示口径。 */
+export function expectedOutcomeHint(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return null
+  const code = String((error as Partial<BackendError>).code)
+  if (code === 'insufficient_vitality') return '能量不足：刷题、打卡、专注计时都能赚取能量'
+  if (code === 'insufficient_essence') return '源能不足：学习新知识（讲义单元、阶段完成）可获得源能'
+  return null
+}
+
 /** 任务已终态后取消返回的竞态码：界面刷新滞后所致，任务实际已正常结束，
  * 不应作为错误弹出（覆盖方案/讲义/练习/主观题/问答/Agent/项目评价/同步/模型请求各域）。 */
 export function isCancelRace(error: unknown) {
@@ -574,6 +585,12 @@ export function isCancelRace(error: unknown) {
     // 与 job_active/request_active 同场景同反馈
     'test_active',
     'variant_generation_active',
+    // S0-③（D-18 等）：秘境域的竞态码——结算后误调生成（后端已改为对终态
+    // 返回现状，这里是第二道防线）、放弃与复活在窄窗口内的状态翻转、
+    // 双开防护（dungeon_active，与 focus_active 同型）
+    'dungeon_not_active',
+    'dungeon_not_failed',
+    'dungeon_active',
   ].includes(code)
 }
 

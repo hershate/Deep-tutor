@@ -12,7 +12,10 @@ fn generate_subjectives(
         app.handle(),
         state,
         GenerateInput {
-            plan_id: plan_id.into(),
+            plan_id: Some(plan_id.into()),
+            subject_line: None,
+            subject_stage: None,
+            dungeon_run_id: None,
             stage_id: None,
             node_id: None,
             count: Some(2),
@@ -59,6 +62,19 @@ fn wait_answer(state: &PracticeState, set_id: i64, question_id: i64) -> AnswerVi
 fn subjective_rubrics_scores_citations_and_evidence_are_real() {
     let (app, state, _server, plan_id) = prepare();
     let generated = generate_subjectives(&app, &state, &plan_id, "immediate");
+    assert_eq!(
+        generated.questions[1]
+            .rubric
+            .iter()
+            .map(|criterion| criterion.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "process_analysis",
+            "process_method",
+            "process_steps",
+            "process_verification"
+        ]
+    );
     let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
@@ -570,4 +586,183 @@ fn abandoning_a_failed_grading_closes_the_answer_at_zero() {
             .code,
         "answer_already_graded"
     );
+}
+
+#[test]
+fn s10_specialized_rubrics_have_stable_dimensions_and_weights() {
+    let composition =
+        subjective::specialized_rubric("essay", Some("chinese"), "围绕坚持写一篇议论文", "")
+            .unwrap();
+    assert_eq!(
+        composition
+            .iter()
+            .map(|criterion| criterion.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "composition_content",
+            "composition_structure",
+            "composition_language",
+            "composition_conventions",
+        ]
+    );
+    assert!(composition[0].description.contains("内容"));
+    assert!(composition[1].description.contains("结构"));
+    assert!(composition[2].description.contains("语言"));
+    assert!(composition[3].description.contains("规范"));
+    subjective::validate_rubric(&composition).unwrap();
+    let instruction = subjective::rubric_generation_instruction(Some("chinese"), "")
+        .unwrap()
+        .unwrap();
+    assert!(instruction.contains("composition_content"));
+    assert!(instruction.contains("composition_conventions"));
+    assert!(instruction.contains("0.3"));
+
+    let process =
+        subjective::specialized_rubric("essay", Some("math"), "论述解题过程", "").unwrap();
+    assert_eq!(
+        process
+            .iter()
+            .map(|criterion| criterion.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "process_analysis",
+            "process_method",
+            "process_steps",
+            "process_verification",
+        ]
+    );
+    assert!(process[2].description.contains("步骤"));
+    assert!(process[3].description.contains("检验"));
+    subjective::validate_rubric(&process).unwrap();
+    assert_eq!(
+        process
+            .iter()
+            .map(|criterion| criterion.points)
+            .sum::<f64>(),
+        1.0
+    );
+    assert!(subjective::specialized_rubric("short", Some("math"), "", "").is_none());
+    assert!(subjective::specialized_rubric("essay", Some("history"), "", "").is_none());
+}
+
+#[test]
+fn s10_composition_rubric_is_persisted_and_used_in_real_grading() {
+    let (app, state, _server, plan_id) = prepare();
+    {
+        let store = state.store().unwrap();
+        let input: String = store
+            .conn
+            .query_row(
+                "SELECT input_json FROM learning_plans WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut input: Value = serde_json::from_str(&input).unwrap();
+        input["goal"] = json!("语文写作：完成一篇中心明确、结构完整的议论文");
+        store
+            .conn
+            .execute(
+                "UPDATE learning_plans SET input_json = ?1 WHERE id = 1",
+                params![serde_json::to_string(&input).unwrap()],
+            )
+            .unwrap();
+    }
+    let generated = generate_subjectives(&app, &state, &plan_id, "immediate");
+    let essay = &generated.questions[1];
+    assert_eq!(
+        essay
+            .rubric
+            .iter()
+            .map(|criterion| criterion.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "composition_content",
+            "composition_structure",
+            "composition_language",
+            "composition_conventions",
+        ]
+    );
+    subjective::submit(
+        app.handle(),
+        &state,
+        generated.set.id,
+        essay.id,
+        json!("不知道"),
+    )
+    .unwrap();
+    let answer = wait_answer(&state, generated.set.id, essay.id);
+    assert_eq!(answer.status, "done", "{:?}", answer.error);
+    assert_eq!(answer.score, Some(0.2));
+    assert_eq!(answer.feedback["criteria"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        answer.feedback["criteria"][3]["id"],
+        "composition_conventions"
+    );
+}
+
+#[test]
+fn s10_random_science_essay_scores_without_a_plan() {
+    let (app, state, _server, _plan_id) = prepare();
+    let started = generate(
+        app.handle(),
+        &state,
+        GenerateInput {
+            plan_id: None,
+            subject_line: Some("physics".into()),
+            subject_stage: Some("senior".into()),
+            dungeon_run_id: None,
+            stage_id: None,
+            node_id: None,
+            count: Some(1),
+            difficulty: Some("adaptive".into()),
+            feedback_mode: Some("immediate".into()),
+            kinds: Some(vec!["essay".into()]),
+            mode: Some("random".into()),
+            variant_of: None,
+            time_limit_minutes: None,
+            pass_score_percent: None,
+        },
+    )
+    .unwrap();
+    let generated = wait_set(&state, started.set.id);
+    assert_eq!(generated.set.status, "ready", "{:?}", generated.set.error);
+    let question = &generated.questions[0];
+    assert_eq!(
+        question
+            .rubric
+            .iter()
+            .map(|criterion| criterion.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "process_analysis",
+            "process_method",
+            "process_steps",
+            "process_verification",
+        ]
+    );
+    subjective::submit(
+        app.handle(),
+        &state,
+        generated.set.id,
+        question.id,
+        json!("不知道"),
+    )
+    .unwrap();
+    let answer = wait_answer(&state, generated.set.id, question.id);
+    assert_eq!(answer.status, "done", "{:?}", answer.error);
+    assert_eq!(answer.score, Some(0.2));
+    assert_eq!(answer.feedback["criteria"].as_array().unwrap().len(), 4);
+    assert_eq!(answer.feedback["citations"], json!([]));
+    let evidence: i64 = state
+        .store()
+        .unwrap()
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM learning_node_evidence WHERE kind = 'practice'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(evidence, 0, "随机题组不得伪造方案掌握度证据");
 }

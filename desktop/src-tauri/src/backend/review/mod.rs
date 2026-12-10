@@ -508,6 +508,17 @@ pub fn grade<R: Runtime>(
         params![id, grade, previous_interval, next_interval, ease, now()?],
     )?;
     let history_id = tx.last_insert_rowid();
+    // 激励层：复习判卡 good/easy 发少量能量（巩固非新知，不发源能）
+    let mut reward_events = Vec::new();
+    if grade == "good" || grade == "easy" {
+        reward_events.extend(crate::backend::game::grant_relaxed(
+            &tx,
+            "vitality",
+            crate::backend::game::config::GRANT_REVIEW_REWARD_VITALITY,
+            "review_reward",
+            &format!("review-history-{history_id}"),
+        )?);
+    }
     if let (Some(plan_id), Some(node_id)) = (&card.plan_id, &card.node_id) {
         let score = match grade {
             "again" => 0.0,
@@ -528,6 +539,9 @@ pub fn grade<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    for event in reward_events {
+        emit(app, &event);
+    }
     Ok(GradeResult {
         card: get_card(&store.conn, id)?,
         history_id,

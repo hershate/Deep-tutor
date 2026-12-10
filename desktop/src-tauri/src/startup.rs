@@ -877,19 +877,23 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn generated_install_names_are_ascii_without_changing_workspace_identity() {
+    fn generated_install_names_use_chinese_brand_without_changing_workspace_identity() {
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert!(config["productName"].as_str().unwrap().is_ascii());
-        assert!(config["bundle"]["windows"]["nsis"]["startMenuFolder"]
-            .as_str()
-            .unwrap()
-            .is_ascii());
+        assert_eq!(config["productName"], "知舟");
+        assert_eq!(
+            config["bundle"]["windows"]["nsis"]["startMenuFolder"],
+            "知舟"
+        );
+        assert_eq!(
+            config["bundle"]["windows"]["nsis"]["languages"],
+            serde_json::json!(["SimpChinese"])
+        );
         assert_eq!(config["identifier"], "com.deeptutor.workspace");
-        assert!(config["app"]["windows"][0]["title"]
-            .as_str()
-            .unwrap()
-            .contains("知舟"));
+        assert_eq!(
+            config["app"]["windows"][0]["title"],
+            "知舟 · 个人学习操作系统"
+        );
     }
 
     #[test]

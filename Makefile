@@ -23,10 +23,11 @@ NPM ?= npm
 # check 直接产出安装包；测试不前置：全量 release 测试耗时过长，
 # 发布前以 make check（lint test dev-smoke）兜底
 build: lint
-	# 许可收集挂在 tauri beforeBuildCommand（npm run build:bundle，49#1），
-	# npm run tauri build 直连路径与 make/CI 路径同一口径
-	# npm 吞掉第一个 --，脚本收到 build -- --locked，--locked 才能转发给 cargo
-	cd desktop && $(NPM) run tauri build -- -- --locked
+	# 许可收集挂在 tauri beforeBuildCommand（npm run build:bundle，49#1）。
+	# npm run 包装层会丢失 make 传入的 Rust 环境，make/CI 直接调用同一脚本，
+	# 保留 RUSTUP_TOOLCHAIN/CARGO_BUILD_TARGET、缓存与临时目录设置。
+	# make 的 CARGO 是格式化命令串而非 CLI 可执行路径，打包前归一为 cargo。
+	cd desktop && CARGO=cargo node scripts/tauri.mjs build -- --locked
 
 lint:
 	cd desktop/src-tauri && $(CARGO) fmt --all -- --check
