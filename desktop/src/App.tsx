@@ -98,7 +98,7 @@ export default function App() {
   const setProjects = (value: Project[] | ((current: Project[]) => Project[])) => replaceCollection('projects', value)
   const setPreferences = (value: AppSnapshot['preferences'] | ((current: AppSnapshot['preferences']) => AppSnapshot['preferences'])) => replaceCollection('preferences', value)
   const [mobileNav, setMobileNav] = useState(false)
-  const [studyTarget, setStudyTarget] = useState<{ planId: string; stageId: string; nonce: number } | null>(null)
+  const [studyTarget, setStudyTarget] = useState<{ planId: string; stageId: string; nonce: number; autoStart?: boolean } | null>(null)
   const [practiceTarget, setPracticeTarget] = useState<PracticeTarget | null>(null)
   const [mapPlanId, setMapPlanId] = useState<string | null>(null)
   // P-138：学习报告按方案打开时的查看目标——计划页据此显示所点方案，
@@ -611,9 +611,9 @@ export default function App() {
     if (next.action === 'free') return
     const { target } = next
     if (target.page === 'study' && target.planId && target.stageId) {
-      setStudyTarget({ planId: target.planId, stageId: target.stageId, nonce: Date.now() })
+      setStudyTarget({ planId: target.planId, stageId: target.stageId, nonce: Date.now(), autoStart: true })
     } else if (target.page === 'practice' && target.planId && target.stageId) {
-      setPracticeTarget({ planId: target.planId, stageId: target.stageId, nodeId: target.nodeId ?? '', nonce: Date.now() })
+      setPracticeTarget({ planId: target.planId, stageId: target.stageId, nodeId: target.nodeId ?? '', nonce: Date.now(), setId: target.setId, questionId: target.questionId, questionKind: target.questionKind, autoStart: true })
     } else if (target.page === 'reports' && target.planId && target.stageId) {
       setReportTarget({ planId: target.planId, stageId: target.stageId })
     }

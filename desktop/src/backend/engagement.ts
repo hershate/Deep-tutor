@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { Recommendation, TimeSlice } from './reports'
 import type { PageId } from '../data'
 import type { GameCurrencies, GamePet } from './game'
+import type { QuestionKind } from './practice'
 
 /** 空查询时的页面快捷入口：与后端 pages() 保持一致，避免每次打开搜索都走一次 IPC。 */
 export const quickPages: SearchResult[] = [
@@ -45,7 +46,7 @@ export type LearningProfile = {
   diagnosticStartedAt: string | null
 }
 export type DashboardTask = { title: string; detail: string; minutes: number; kind: string }
-export type NextActionTarget = { page: PageId; planId: string | null; stageId: string | null; nodeId: string | null; setId: number | null }
+export type NextActionTarget = { page: PageId; planId: string | null; stageId: string | null; nodeId: string | null; setId: number | null; questionId: number | null; questionKind: QuestionKind | null }
 export type NextAction = {
   state: 'provider_missing' | 'plan_missing' | 'review_due' | 'scheduled_study' | 'practice_pending' | 'mistake_pending' | 'report_unread' | 'free'
   action: 'configure_provider' | 'create_plan' | 'review' | 'study' | 'practice' | 'variant' | 'report' | 'free'

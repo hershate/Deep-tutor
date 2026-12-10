@@ -13,6 +13,8 @@ pub struct NextActionTarget {
     pub stage_id: Option<String>,
     pub node_id: Option<String>,
     pub set_id: Option<i64>,
+    pub question_id: Option<i64>,
+    pub question_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,6 +33,8 @@ fn target(page: &str) -> NextActionTarget {
         stage_id: None,
         node_id: None,
         set_id: None,
+        question_id: None,
+        question_kind: None,
     }
 }
 
@@ -173,20 +177,22 @@ fn resolve(conn: &Connection, today: &str, now: &str) -> Result<NextAction> {
     }
 
     let mistake = conn.query_row(
-        "SELECT sets.id, sets.stage_id, questions.node_ids_json FROM practice_mistakes AS mistakes
+        "SELECT sets.id, sets.stage_id, questions.node_ids_json, questions.id, questions.kind FROM practice_mistakes AS mistakes
          JOIN practice_questions AS questions ON questions.id = mistakes.question_id
          JOIN practice_sets AS sets ON sets.id = questions.set_id
          WHERE sets.plan_id = ?1 AND mistakes.mastered = 0
          ORDER BY mistakes.last_wrong_at DESC, mistakes.question_id DESC LIMIT 1",
         params![plan_id],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, String>(2)?)),
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?, row.get::<_, String>(4)?)),
     ).optional()?;
-    if let Some((set_id, stage_id, nodes)) = mistake {
+    if let Some((set_id, stage_id, nodes, question_id, question_kind)) = mistake {
         let mut target = target("practice");
         target.plan_id = Some(format!("plan-{plan_id}"));
         target.stage_id = stage_id;
         target.node_id = node_ids(&nodes)?.first().cloned();
         target.set_id = Some(set_id);
+        target.question_id = Some(question_id);
+        target.question_kind = Some(question_kind);
         return Ok(action(
             "mistake_pending",
             "variant",

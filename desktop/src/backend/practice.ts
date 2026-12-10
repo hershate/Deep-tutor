@@ -122,7 +122,7 @@ export type PracticeMistake = {
   citations: unknown
 }
 
-export type PracticeTarget = { planId: string; stageId: string; nodeId: string; nonce: number }
+export type PracticeTarget = { planId: string; stageId: string; nodeId: string; nonce: number; setId?: number | null; questionId?: number | null; questionKind?: QuestionKind | null; autoStart?: boolean }
 
 export const practiceBackend = {
   generate: (input: PracticeInput) => invoke<PracticeDetail>('generate_practice', { input }),

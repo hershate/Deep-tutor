@@ -58,6 +58,7 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
   const [loadError, setLoadError] = useState('')
   const currentId = useRef<number | null>(null)
   const requestId = useRef<string | null>(null)
+  const autoStartedTarget = useRef<number | null>(null)
 
   // 51#1：刷新序号守卫（照抄 Reports 28#4 的 refreshSequence 模式）——评分
   // 活跃期间事件密集刷新与用户切换练习集交错时，后到的旧响应不得回写，
@@ -151,7 +152,7 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
   }, [refresh])
 
   useEffect(() => {
-    if (!target) return
+    if (!target || target.autoStart) return
     setTab('practice')
     setSetupSource('plan')
     setInput(previous => ({ ...previous, planId: target.planId, stageId: target.stageId, nodeId: target.nodeId }))
@@ -172,23 +173,24 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
     setSelected(null); setTextAnswer(''); setHint(false)
     setTab(next.set.mode === 'exam' ? 'exam' : next.set.kinds.some(kind => ['short', 'essay'].includes(kind)) ? 'subjective' : 'practice')
   }
-  const generate = async () => {
-    const random = setupSource === 'random'
-    if (busy || !input.kinds.length) return
-    if (random ? !input.subjectLine : !input.planId) return
+  const generate = async (requestedInput?: PracticeInput) => {
+    const generationInput = requestedInput ?? input
+    const random = requestedInput ? false : setupSource === 'random'
+    if (busy || !generationInput.kinds.length) return
+    if (random ? !generationInput.subjectLine : !generationInput.planId) return
     setBusy(true)
     try {
       chooseSet(await practiceBackend.generate(random ? {
-        ...input,
+        ...generationInput,
         mode: 'random',
         planId: undefined,
         stageId: null,
         nodeId: null,
         variantOf: undefined,
-        subjectLine: input.subjectLine,
-        subjectStage: input.subjectStage ?? 'senior',
+        subjectLine: generationInput.subjectLine,
+        subjectStage: generationInput.subjectStage ?? 'senior',
       } : {
-        ...input,
+        ...generationInput,
         mode: undefined,
         subjectLine: undefined,
         subjectStage: undefined,
@@ -198,6 +200,26 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
       notify('练习生成任务已保存，正在等待真实模型输出')
     } catch (error) { reportBackendError(error) } finally { setBusy(false) }
   }
+  useEffect(() => {
+    if (!target?.autoStart || autoStartedTarget.current === target.nonce || busy) return
+    if (target.questionId && !target.questionKind) { setSetupOpen(true); return }
+    autoStartedTarget.current = target.nonce
+    const automaticInput: PracticeInput = {
+      planId: target.planId,
+      stageId: target.stageId,
+      nodeId: target.nodeId || null,
+      count: target.questionId ? 3 : 5,
+      difficulty: 'adaptive',
+      feedbackMode: 'immediate',
+      kinds: target.questionId && target.questionKind ? [target.questionKind] : ['choice', 'fill', 'short', 'essay'],
+      variantOf: target.questionId ?? undefined,
+    }
+    setSetupSource('plan')
+    setInput(automaticInput)
+    setSetupOpen(false)
+    onTargetConsumed?.()
+    void generate(automaticInput)
+  }, [target, onTargetConsumed, busy])
   const cancel = async () => {
     // 134#9：busy 守卫对齐同页 20#7/32#10 范式——原先快速双击发出第二个
     // cancel IPC，后端返回 no_active_generation 后靠 isCancelRace 静默兜底

@@ -178,6 +178,8 @@ fn next_action_covers_every_state_and_priority() {
     let mistake = next();
     assert_eq!(mistake["state"], "mistake_pending");
     assert_eq!(mistake["target"]["setId"], 1);
+    assert_eq!(mistake["target"]["questionId"], 1);
+    assert_eq!(mistake["target"]["questionKind"], "choice");
     assert_eq!(mistake["target"]["nodeId"], "node-1");
     store
         .conn
