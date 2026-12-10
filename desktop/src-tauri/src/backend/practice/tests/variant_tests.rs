@@ -134,6 +134,193 @@ fn objective_variants_preserve_lineage_and_update_the_original_mistake_atomicall
     assert_eq!(original_mistake.mastered_question_id, None);
 }
 
+#[test]
+fn repeated_objective_mistake_creates_one_due_review_card() {
+    let (app, state, _server, plan_id) = prepare();
+    let (_original, source) = seed_choice_mistake(&app, &state, &plan_id);
+    let store = state.store().unwrap();
+    let count = || {
+        store
+            .conn
+            .query_row("SELECT COUNT(*) FROM review_cards", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(count(), 0, "首次错误不自动建卡");
+    let started = generate(
+        app.handle(),
+        &state,
+        variant_input(&plan_id, source, "choice", 3),
+    )
+    .unwrap();
+    let generated = wait_set(&state, started.set.id);
+    let question = &generated.questions[0];
+    submit(
+        app.handle(),
+        &state,
+        generated.set.id,
+        question.id,
+        json!(1),
+    )
+    .unwrap();
+    assert_eq!(count(), 1);
+    let (front, back, tag, card_plan, node, due, created): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    ) = store
+        .conn
+        .query_row(
+            "SELECT front, back, tag, plan_id, node_id, due_at, created_at FROM review_cards",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(front, question.prompt);
+    assert!(back.contains("答案：") && back.contains("解析："), "{back}");
+    assert_eq!(tag, "概率");
+    assert_eq!(card_plan, plan_id);
+    assert_eq!(node, "prob");
+    assert_eq!(due, created, "自动卡片应立即进入到期队列");
+    let duplicate =
+        crate::backend::review::create_from_mistake(&store.conn, question.id, &created).unwrap();
+    assert!(duplicate.is_none(), "重复建卡不得产生新卡片或事件");
+    assert_eq!(count(), 1);
+}
+
+#[test]
+fn deferred_variant_creates_review_card_only_when_feedback_is_public() {
+    let (app, state, _server, plan_id) = prepare();
+    let (_original, source) = seed_choice_mistake(&app, &state, &plan_id);
+    let started = generate(
+        app.handle(),
+        &state,
+        GenerateInput {
+            feedback_mode: Some("deferred".into()),
+            ..variant_input(&plan_id, source, "choice", 3)
+        },
+    )
+    .unwrap();
+    let generated = wait_set(&state, started.set.id);
+    let store = state.store().unwrap();
+    let count = || {
+        store
+            .conn
+            .query_row("SELECT COUNT(*) FROM review_cards", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    submit(
+        app.handle(),
+        &state,
+        generated.set.id,
+        generated.questions[0].id,
+        json!(1),
+    )
+    .unwrap();
+    assert_eq!(count(), 0, "deferred 未完成前不得泄露答案卡片");
+    submit(
+        app.handle(),
+        &state,
+        generated.set.id,
+        generated.questions[1].id,
+        json!(0),
+    )
+    .unwrap();
+    submit(
+        app.handle(),
+        &state,
+        generated.set.id,
+        generated.questions[2].id,
+        json!(0),
+    )
+    .unwrap();
+    assert_eq!(count(), 1, "整组完成后补建重复错误卡片");
+}
+
+#[test]
+fn repeated_subjective_mistake_creates_review_card_after_grading() {
+    let (app, state, _server, plan_id) = prepare();
+    let started = generate(
+        app.handle(),
+        &state,
+        GenerateInput {
+            plan_id: Some(plan_id.clone()),
+            subject_line: None,
+            subject_stage: None,
+            dungeon_run_id: None,
+            stage_id: None,
+            node_id: None,
+            count: Some(2),
+            difficulty: Some("adaptive".into()),
+            feedback_mode: Some("immediate".into()),
+            kinds: Some(vec!["short".into(), "essay".into()]),
+            mode: None,
+            variant_of: None,
+            time_limit_minutes: None,
+            pass_score_percent: None,
+        },
+    )
+    .unwrap();
+    let original = wait_set(&state, started.set.id);
+    let source = original.questions[0].id;
+    subjective::submit(
+        app.handle(),
+        &state,
+        original.set.id,
+        source,
+        json!("不知道"),
+    )
+    .unwrap();
+    assert_eq!(
+        wait_subjective(&state, original.set.id, source).correct,
+        Some(false)
+    );
+    let started = generate(
+        app.handle(),
+        &state,
+        variant_input(&plan_id, source, "short", 1),
+    )
+    .unwrap();
+    let variant = wait_set(&state, started.set.id);
+    let question = variant.questions[0].id;
+    subjective::submit(
+        app.handle(),
+        &state,
+        variant.set.id,
+        question,
+        json!("不知道"),
+    )
+    .unwrap();
+    assert_eq!(
+        wait_subjective(&state, variant.set.id, question).correct,
+        Some(false)
+    );
+    let store = state.store().unwrap();
+    let (count, back): (i64, String) = store.conn.query_row("SELECT COUNT(*), COALESCE((SELECT back FROM review_cards LIMIT 1), '') FROM review_cards", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(count, 1);
+    assert!(
+        back.contains("答案：先验概率决定判断起点") && back.contains("解析："),
+        "{back}"
+    );
+}
+
 fn wait_subjective(state: &PracticeState, set_id: i64, question_id: i64) -> AnswerView {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

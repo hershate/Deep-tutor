@@ -3,7 +3,7 @@ pub mod commands;
 use super::commands::emit;
 use super::error::{BackendError, Result};
 use super::learning::{self, LearningState};
-use super::store::Store;
+use super::store::{BackendEvent, Store};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -278,6 +278,102 @@ fn get_card(conn: &Connection, id: i64) -> Result<ReviewCard> {
 
 fn event(conn: &Connection, kind: &str, card_id: i64) -> Result<super::store::BackendEvent> {
     Store::event(conn, kind, json!({"cardId": card_id}))
+}
+
+pub(in crate::backend) fn create_from_mistake(
+    conn: &Connection,
+    question_id: i64,
+    timestamp: &str,
+) -> Result<Option<BackendEvent>> {
+    let source = conn.query_row(
+        "SELECT questions.prompt, questions.kind, questions.options_json, questions.answer_json, questions.explanation, questions.node_ids_json, sets.plan_id, sets.variant_of, mistakes.wrong_count
+         FROM practice_questions AS questions
+         JOIN practice_sets AS sets ON sets.id = questions.set_id
+         JOIN practice_mistakes AS mistakes ON mistakes.question_id = questions.id
+         WHERE questions.id = ?1",
+        params![question_id],
+        |row| Ok((
+            row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?,
+            row.get::<_, Option<i64>>(6)?, row.get::<_, Option<i64>>(7)?, row.get::<_, i64>(8)?,
+        )),
+    ).optional()?;
+    let Some((front, kind, options, answer, explanation, nodes, plan_id, variant_of, wrong_count)) =
+        source
+    else {
+        return Ok(None);
+    };
+    if variant_of.is_none() && wrong_count < 2 {
+        return Ok(None);
+    }
+    let answer: serde_json::Value = serde_json::from_str(&answer)?;
+    let options: Vec<String> = serde_json::from_str(&options)?;
+    let answer = if kind == "choice" {
+        answer
+            .as_u64()
+            .and_then(|index| options.get(index as usize))
+            .cloned()
+            .unwrap_or_else(|| answer.to_string())
+    } else {
+        answer
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| answer.to_string())
+    };
+    let back = if explanation.trim().is_empty() {
+        format!("答案：{answer}")
+    } else {
+        format!("答案：{answer}\n\n解析：{explanation}")
+    };
+    if front.trim().is_empty() || front.len() > 8000 || back.len() > 20_000 {
+        eprintln!("automatic review card skipped for question {question_id}: content exceeds review limits");
+        return Ok(None);
+    }
+    let nodes: Vec<String> = serde_json::from_str(&nodes)?;
+    let node_id = nodes.first().cloned();
+    let plan_id = plan_id.map(|id| format!("plan-{id}"));
+    let mut tag = if plan_id.is_some() {
+        "错题复习".to_string()
+    } else {
+        "随机错题".to_string()
+    };
+    if let (Some(plan), Some(node)) = (&plan_id, &node_id) {
+        let result_json: Option<String> = conn
+            .query_row(
+                "SELECT result_json FROM learning_plans WHERE id = ?1",
+                params![plan.trim_start_matches("plan-")],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(result_json) = result_json {
+            let result: learning::PlanResult = serde_json::from_str(&result_json)?;
+            if let Some(title) = result
+                .graph
+                .nodes
+                .iter()
+                .find(|item| item.id == *node)
+                .map(|item| item.title.clone())
+            {
+                tag = title;
+            }
+        }
+    }
+    tag = tag.chars().take(100).collect();
+    let existing: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM review_cards WHERE plan_id IS ?1 AND node_id IS ?2 AND front = ?3 AND back = ?4 AND tag = ?5 AND deleted = 0)",
+        params![plan_id, node_id, front, back, tag],
+        |row| row.get(0),
+    )?;
+    if existing {
+        return Ok(None);
+    }
+    conn.execute(
+        "INSERT INTO review_cards (plan_id, node_id, front, back, tag, due_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
+        params![plan_id, node_id, front, back, tag, timestamp],
+    )?;
+    let id = conn.last_insert_rowid();
+    Ok(Some(event(conn, "review.card_created", id)?))
 }
 
 pub fn create<R: Runtime>(

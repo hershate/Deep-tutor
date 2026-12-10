@@ -741,6 +741,11 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
             params![task.question_id, overall_feedback, timestamp],
         )?;
     }
+    let review_event = if !correct && task.feedback_mode == "immediate" {
+        crate::backend::review::create_from_mistake(&tx, task.question_id, &timestamp)?
+    } else {
+        None
+    };
     // 31#12：hints 遮蔽旁路——evidence 照写真实得分会让知识图谱页
     //「N 项测评记录 · 0/1」反推对错；与错题本同口径跳过。
     // 101#4：进行中的考试延迟到交卷补写（与客观题路径同守卫）
@@ -786,6 +791,9 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
             "answered": answered, "correct": reveal.then_some(correct), "requestId": request_id,
         }),
     )?];
+    if let Some(event) = review_event {
+        events.push(event);
+    }
     // G-10（S2）：奖励事件与状态事件同批 commit 后 emit
     events.append(&mut reward_events);
     // 23#2：hints 模式不下发掌握事件——事件本身即"答对"信号，与遮蔽口径一致

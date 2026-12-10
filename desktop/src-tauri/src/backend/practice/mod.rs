@@ -1866,6 +1866,13 @@ pub(crate) fn finalize_deferred_set(
         .collect::<std::result::Result<Vec<_>, _>>()?;
     drop(statement);
     for (answer_id, question_id, score, correct, grader_request_id, nodes) in answers {
+        if !correct {
+            if let Some(event) =
+                crate::backend::review::create_from_mistake(tx, question_id, timestamp)?
+            {
+                events.push(event);
+            }
+        }
         let nodes: Vec<String> = serde_json::from_str(&nodes).unwrap_or_default();
         if plan_id.is_none() {
             continue;
@@ -2006,6 +2013,11 @@ pub fn submit<R: Runtime>(
             params![question_id, explanation, timestamp],
         )?;
     }
+    let review_event = if !correct && set.feedback_mode == "immediate" {
+        crate::backend::review::create_from_mistake(&tx, question_id, &timestamp)?
+    } else {
+        None
+    };
     // 31#12：hints 遮蔽旁路——evidence 照写真实得分会让知识图谱页
     //「N 项测评记录 · 0/1」反推对错；与错题本同口径跳过。
     // 101#4：考试承诺「交卷后统一反馈」，逐题提交即写 evidence 会经
@@ -2087,6 +2099,9 @@ pub fn submit<R: Runtime>(
         //（客观题即时判分无模型请求，恒为 null）
         json!({"setId": set_id, "questionId": question_id, "answerId": answer_id, "answered": answered, "correct": reveal.then_some(correct), "requestId": null}),
     )?];
+    if let Some(event) = review_event {
+        events.push(event);
+    }
     // G-10（S2）：题组完成的奖励事件并入同一批，commit 后统一 emit
     if let Some(mut rewards) = set_complete_rewards.take() {
         events.append(&mut rewards);
