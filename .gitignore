@@ -21,6 +21,7 @@ desktop/src-tauri/licenses/*
 
 # Local tools and historical runtime state
 .claude/
+.zcode/
 .idea/
 .vscode/
 .codegraph/
