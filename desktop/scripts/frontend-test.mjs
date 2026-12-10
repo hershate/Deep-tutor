@@ -1711,3 +1711,17 @@ test('学习主线 M6：逐题显示与指标替代原始模型流', () => {
   assert.ok(exam.includes('已校验 {exam.questions.length} / {exam.set.totalQuestions} 题'))
   assert.ok(client.includes('PracticeGenerationMetrics'))
 })
+
+test('学习主线 M6：提前生成由事件与偏好驱动并在设置页显示真实用量', () => {
+  const app = stripLineComments(readSource('../src/App.tsx'))
+  const settings = stripLineComments(readSource('../src/pages/Settings.tsx'))
+  const client = readSource('../src/backend/engagement.ts')
+  assert.ok(client.includes("invoke<ProactiveOverview>('get_proactive_generation_overview')"))
+  assert.ok(client.includes("invoke<ProactiveOverview>('run_proactive_generation')"))
+  assert.ok(app.includes('engagementBackend.runProactiveGeneration()'))
+  assert.ok(app.includes('preferences.proactiveGeneration'))
+  assert.ok(app.includes("'plan.', 'study.progress_changed', 'lecture.', 'practice.'"))
+  assert.ok(settings.includes("update('proactiveGeneration', value)"))
+  assert.ok(settings.includes('proactiveOverview.usedLectureUnits'))
+  assert.ok(settings.includes('proactiveOverview.usedPracticeQuestions'))
+})

@@ -47,7 +47,7 @@ CI 不部署应用，也不创建 GitHub Release。构建脚本在复制安装�
 
 ### 2.1 测试组织
 
-- 当前有 433 个 Rust `#[test]`，使用 release、锁定依赖和 `--test-threads=1` 串行执行。共享进程状态包括检索端点、迁移计数和同步测试开关。
+- 当前有 437 个 Rust `#[test]`，使用 release、锁定依赖和 `--test-threads=1` 串行执行。共享进程状态包括检索端点、迁移计数和同步测试开关。
 - Node 测试通道两条：`scripts/frontend-test.mjs`（前端 Markdown 与主题缓存等）与 `scripts/build-test.mjs`（构建脚本：安装包发布顺序与旧版本清理），均用 Node 自带 test runner，不新增依赖，`make test` 与 CI 各执行一次。
 - 每域测试与实现同目录；providers、security、practice、sync 等按协议、守卫、考试、主观题、变式或版本拆分。
 - `tauri::test::MockRuntime` 驱动真实命令 IPC；SQLite 使用真实临时数据库；系统密钥库在测试中使用内存实现。
@@ -119,6 +119,7 @@ flowchart TD
 - 变式答对沿链更新中间错题和原错题的掌握状态；未作答考试题不进入错题或变式链。
 - 同一变式链第二次答错或同一题重复答错时自动生成到期记忆卡；deferred 只在整组完成后补建，hints 与考试进行中不创建。
 - 复习按 due_at 选择最旧到期卡片，评分公式、并发守卫和挂起语义见运行原理。
+- 提前生成由偏好和事件驱动，复用现有讲义与练习任务；唯一任务避免重复执行，每日限 6 个讲义单元和 10 道练习题，设置页显示实际用量与恢复状态。
 
 ### 3.4 项目成果
 
@@ -251,7 +252,7 @@ JWT 使用 HS256 和 7 天有效期；单活动会话在签发时撤销旧会话
 
 ## 8. 命令与事件一致性
 
-- `main.rs` 注册 216 个命令，前端直接调用 216 个（32 个后端客户端文件中 23 个含直接 `invoke(` 调用点，其余 9 个经 `client.ts` 封装）；命令名和 camelCase 参数由 IPC 测试与 TypeScript 类型共同约束。
+- `main.rs` 注册 218 个命令，前端直接调用 218 个（32 个后端客户端文件中 23 个含直接 `invoke(` 调用点，其余 9 个经 `client.ts` 封装）；命令名和 camelCase 参数由 IPC 测试与 TypeScript 类型共同约束。
 - `read_shared_plan_package`（按分享包字符串读取）只有客户端封装 `sharingBackend.readPackage`，没有页面调用方；SharedPlan 页实际只调用 `read_shared_plan`（令牌）与 `read_shared_plan_file`（文件路径）。
 - `events_since` 仅在 `cfg(test)` 构建中保留；`stream_provider_chat` 和 `get_agent_run` 已删除，当前读取与执行分别使用 `route_provider_chat` 和 `get_agent_session`。`fetch_webpage` IPC 壳已删除。
 - 所有后端事件使用 `{id,kind,payload,createdAt}` 和唯一 `backend://event` 通道。

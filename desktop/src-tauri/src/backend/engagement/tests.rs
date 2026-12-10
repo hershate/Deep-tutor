@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::providers::test_support::{response, server};
 use crate::backend::{security::SecurityState, BackendState};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -41,6 +42,8 @@ fn setup() -> (tauri::App<tauri::test::MockRuntime>, LearningState) {
             commands::restart_learning_diagnostic,
             commands::get_dashboard,
             commands::get_next_action,
+            commands::get_proactive_generation_overview,
+            commands::run_proactive_generation,
             crate::backend::review::commands::create_review_card,
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -120,6 +123,215 @@ fn insert_today_schedule(store: &Store) {
         "INSERT INTO learning_plan_schedule_tasks (plan_id, task_id, date, stage_id, node_ids_json, minutes) VALUES (1, 1, ?1, 'stage-1', '[\"node-1\"]', 20)",
         params![crate::backend::store::now_local().date().to_string()],
     ).unwrap();
+}
+
+fn configure_proactive_provider(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    learning: &LearningState,
+) -> crate::backend::providers::test_support::TestServer {
+    let server = server(|request, stream| {
+        let nonce = request
+            .split("生成批次标识：")
+            .nth(1)
+            .and_then(|rest| rest.split('\n').next())
+            .unwrap_or("0");
+        let body = if request.contains("自学讲义") {
+            json!({
+                "title": "提前生成讲义", "overview": "真实概述",
+                "sections": [{"heading": "真实概念", "content": "真实正文"}],
+                "examples": [{"title": "真实例题", "content": "例题与解答"}],
+                "checkpoints": [{"question": "检查问题", "answer": "检查答案"}],
+                "citations": [],
+            })
+        } else {
+            let (kind, options, answer, rubric) = if request.contains("Some([\\\"fill\\\"])") {
+                ("fill", json!([]), json!("后验概率"), json!([]))
+            } else if request.contains("Some([\\\"short\\\"])")
+                || request.contains("Some([\\\"essay\\\"])")
+            {
+                let kind = if request.contains("Some([\\\"essay\\\"])") {
+                    "essay"
+                } else {
+                    "short"
+                };
+                (
+                    kind,
+                    json!([]),
+                    json!("参考答案"),
+                    json!([
+                        {"id": "concept", "description": "概念", "points": 0.5},
+                        {"id": "evidence", "description": "依据", "points": 0.5},
+                    ]),
+                )
+            } else {
+                (
+                    "choice",
+                    json!(["先验概率", "条件概率"]),
+                    json!(0),
+                    json!([]),
+                )
+            };
+            json!({"questions": [{
+                "kind": kind, "prompt": format!("提前生成概率题 {nonce}"),
+                "options": options, "answer": answer, "hint": "判断起点",
+                "explanation": "真实解析", "citations": [], "nodeIds": ["node-1"], "difficulty": 2,
+                "rubric": rubric,
+            }]})
+        };
+        let event =
+            serde_json::to_string(&json!({"choices": [{"delta": {"content": body.to_string()}}]}))
+                .unwrap();
+        response(stream, "200 OK", &format!("data: {event}\n\ndata: {{\"usage\":{{\"prompt_tokens\":12,\"completion_tokens\":33}},\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"));
+    });
+    let providers = learning.provider_state();
+    let profile = crate::backend::providers::upsert(
+        app.handle(),
+        &providers,
+        crate::backend::providers::ProfileInput {
+            id: None,
+            name: "提前生成测试".into(),
+            preset: Some("custom".into()),
+            kind: "本地模型".into(),
+            protocol: "OpenAI Chat".into(),
+            base_url: server.url(),
+            default_model: "test-model".into(),
+            models: vec!["test-model".into()],
+            enabled: Some(true),
+            note: None,
+            api_key: Some("proactive-test-token".into()),
+        },
+    )
+    .unwrap();
+    crate::backend::providers::set_active(app.handle(), &providers, &profile.id).unwrap();
+    server
+}
+
+fn enable_proactive(store: &Store) {
+    let mut preferences = store.collection("preferences").unwrap().value;
+    preferences["proactiveGeneration"] = json!(true);
+    store
+        .replace_collection("preferences", 0, &preferences)
+        .unwrap();
+}
+
+#[test]
+fn proactive_generation_is_opt_in_by_default() {
+    let (app, learning) = setup();
+    let overview = ipc(&app, "run_proactive_generation", json!({})).unwrap();
+    assert_eq!(overview["enabled"], false);
+    assert_eq!(overview["jobs"].as_array().unwrap().len(), 0);
+    let count: i64 = learning
+        .store()
+        .unwrap()
+        .conn
+        .query_row("SELECT COUNT(*) FROM proactive_jobs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn proactive_generation_completes_real_jobs_once_and_tracks_usage() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    insert_plan(&store);
+    store
+        .conn
+        .execute(
+            "UPDATE learning_plans SET artifacts_json = '{\"step0\":{\"snapshot\":[]}}'",
+            [],
+        )
+        .unwrap();
+    insert_today_schedule(&store);
+    let server = configure_proactive_provider(&app, &learning);
+    enable_proactive(&store);
+    let started = ipc(&app, "run_proactive_generation", json!({})).unwrap();
+    assert_eq!(started["enabled"], true);
+    assert_eq!(started["jobs"].as_array().unwrap().len(), 2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let overview = loop {
+        let current = ipc(&app, "get_proactive_generation_overview", json!({})).unwrap();
+        if current["usedLectureUnits"] == 1 && current["usedPracticeQuestions"] == 5 {
+            break current;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "提前生成未在限时内完成：{current}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert_eq!(overview["jobs"].as_array().unwrap().len(), 0);
+    assert_eq!(server.request_count(), 6);
+    let repeated = ipc(&app, "run_proactive_generation", json!({})).unwrap();
+    assert_eq!(repeated["usedLectureUnits"], 1);
+    assert_eq!(repeated["usedPracticeQuestions"], 5);
+    assert_eq!(server.request_count(), 6, "重复调度不得重复生成或计费");
+}
+
+#[test]
+fn proactive_generation_enforces_daily_limits_before_new_work() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    insert_plan(&store);
+    store
+        .conn
+        .execute(
+            "UPDATE learning_plans SET artifacts_json = '{\"step0\":{\"snapshot\":[]}}'",
+            [],
+        )
+        .unwrap();
+    insert_today_schedule(&store);
+    let server = configure_proactive_provider(&app, &learning);
+    enable_proactive(&store);
+    let now = timestamp(now().unwrap()).unwrap();
+    store.conn.execute("INSERT INTO learning_lectures (plan_id, stage_id, version, status, current_unit, updated_at) VALUES (1, 'other', 1, 'done', 6, ?1)", params![now]).unwrap();
+    for index in 0..6 {
+        store.conn.execute("INSERT INTO learning_lecture_units (plan_id, stage_id, version, unit_index, node_id, status, updated_at) VALUES (1, 'other', 1, ?1, 'node-1', 'done', ?2)", params![index, now]).unwrap();
+    }
+    store.conn.execute("INSERT INTO proactive_jobs (id, kind, plan_id, stage_id, status, created_at, updated_at) VALUES ('lecture:1:other', 'lecture', 1, 'other', 'done', ?1, ?1)", params![now]).unwrap();
+    store.conn.execute("INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, total_questions, created_at, updated_at, completed_at) VALUES ('targeted', 'completed', 1, 'other', 'p1', 'adaptive', 'immediate', 10, ?1, ?1, ?1)", params![now]).unwrap();
+    store.conn.execute("INSERT INTO practice_generation_metrics (set_id, started_at, created_at, updated_at) VALUES (1, ?1, ?1, ?1)", params![now]).unwrap();
+    for index in 0..10 {
+        store.conn.execute("INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty) VALUES (1, ?1, 'choice', ?2, '[\"甲\",\"乙\"]', '0', '', '解析', '[]', '[\"node-1\"]', 1)", params![index, format!("既有题 {index}")]).unwrap();
+    }
+    store.conn.execute("INSERT INTO proactive_jobs (id, kind, plan_id, stage_id, status, created_at, updated_at) VALUES ('practice:1:other', 'practice', 1, 'other', 'done', ?1, ?1)", params![now]).unwrap();
+    let overview = ipc(&app, "run_proactive_generation", json!({})).unwrap();
+    assert_eq!(overview["usedLectureUnits"], 6);
+    assert_eq!(overview["usedPracticeQuestions"], 10);
+    assert_eq!(overview["limitations"].as_array().unwrap().len(), 2);
+    let new_jobs: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM proactive_jobs WHERE stage_id = 'stage-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(new_jobs, 0);
+    assert_eq!(server.request_count(), 0, "达到上限后不得发起新模型请求");
+}
+
+#[test]
+fn proactive_recovery_marks_active_jobs_interrupted_without_rerunning() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let now = timestamp(now().unwrap()).unwrap();
+    store.conn.execute("INSERT INTO proactive_jobs (id, kind, plan_id, stage_id, status, created_at, updated_at) VALUES ('practice:1:stage-1', 'practice', 1, 'stage-1', 'running', ?1, ?1)", params![now]).unwrap();
+    recover_proactive(app.handle(), &EngagementState::new(&learning)).unwrap();
+    let status: String = store
+        .conn
+        .query_row(
+            "SELECT status FROM proactive_jobs WHERE id = 'practice:1:stage-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "interrupted");
+    assert!(store
+        .events_since(0)
+        .unwrap()
+        .events
+        .iter()
+        .any(|event| event.kind == "plan.proactive_updated"));
 }
 
 #[test]

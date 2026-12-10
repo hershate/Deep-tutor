@@ -313,6 +313,8 @@ fn main() {
             engagement::commands::restart_learning_diagnostic,
             engagement::commands::get_dashboard,
             engagement::commands::get_next_action,
+            engagement::commands::get_proactive_generation_overview,
+            engagement::commands::run_proactive_generation,
             planning::commands::get_plan_overview,
             planning::commands::get_plan_alternatives,
             planning::commands::apply_plan_intensity,

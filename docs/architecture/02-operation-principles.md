@@ -48,7 +48,7 @@ sequenceDiagram
 1. 解析根库或 `users/{user_id}/` 工作区库路径。
 2. 首次打开路径时持有全局打开锁；同路径后续打开通过进程内登记跳过该锁。首位用户旧库迁移仍在首开临界区内完成。
 3. 启用 WAL、`foreign_keys=ON`、`busy_timeout=10000`、`synchronous=NORMAL`。
-4. 读取 `PRAGMA user_version` 和 `meta.schema_version`，两者最大值高于 `SCHEMA_VERSION=15` 时返回 `unsupported_schema`。
+4. 读取 `PRAGMA user_version` 和 `meta.schema_version`，两者最大值高于 `SCHEMA_VERSION=16` 时返回 `unsupported_schema`。
 5. 建立 `kv`、`meta`、`revisions`、`events` 及事件表达式索引。
 6. 对 `sqlite_master` 计算完整 schema 指纹。指纹与记录不同，或记录版本低于代码版本时，执行 16 个模块的幂等 `migrate`，再写入新指纹和版本。
 7. `PRAGMA user_version` 按兼容惯例写 1；实际代码版本保存在 `meta.schema_version`。
@@ -263,6 +263,12 @@ ZIP 使用两阶段流式导入：第一阶段逐条读取、校验并释放，�
 | easy | 首轮 12 天，后续为原间隔 ×ease×1.3；ease +0.15 |
 
 ease 限制为 1.3–3.0，间隔封顶 36500 天。证据分依次为 0、0.6、0.8、1.0。评分在 IMMEDIATE 写事务内串行执行，读取阶段即以 `card_not_due` 拒绝未到期卡片；条件 UPDATE 要求 `due_at <= 当前时刻` 且未删除、未暂停，是并发重复评分的兜底而非与原 `due_at` 比对；挂起卡片返回 `card_suspended`。
+
+## 9.4 提前生成
+
+- `proactiveGeneration` 默认关闭。开启后按下一步解析结果复用现有讲义与练习工作线程，不新增常驻调度线程；前端在方案与学习事件后调用 `run_proactive_generation`。
+- `proactive_jobs`（v16）以类型、方案、阶段唯一约束任务，保存状态、错误和时间；`plan_id` 外键随方案级联与备份映射。恢复只将活动任务转为 `interrupted`，不自动重跑。
+- 每日上限为 6 个讲义单元和 10 道练习题，按实际生成记录计算；达到上限后不再创建新任务或请求。设置页展示真实用量、任务和限流原因。
 
 ## 10. 备份、分享、同步与运维
 

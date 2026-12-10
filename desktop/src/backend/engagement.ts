@@ -53,6 +53,16 @@ export type NextAction = {
   target: NextActionTarget
   reason: string
 }
+export type ProactiveJob = { kind: string; planId: string; stageId: string; status: string; error: string | null }
+export type ProactiveOverview = {
+  enabled: boolean
+  lectureUnitLimit: number
+  practiceQuestionLimit: number
+  usedLectureUnits: number
+  usedPracticeQuestions: number
+  jobs: ProactiveJob[]
+  limitations: string[]
+}
 export type DashboardItem = { kind: string; title: string; detail: string; date: string; page: PageId }
 export type DashboardOverview = {
   name: string
@@ -83,4 +93,6 @@ export const engagementBackend = {
   restartDiagnostic: () => invoke<LearningProfile>('restart_learning_diagnostic'),
   dashboard: () => invoke<DashboardOverview>('get_dashboard'),
   nextAction: () => invoke<NextAction>('get_next_action'),
+  proactiveOverview: () => invoke<ProactiveOverview>('get_proactive_generation_overview'),
+  runProactiveGeneration: () => invoke<ProactiveOverview>('run_proactive_generation'),
 }

@@ -1,7 +1,7 @@
 use super::super::{error::Result, BackendState};
 use super::{
     DashboardOverview, EngagementState, LearningProfile, NextAction, NotificationOverview,
-    ProfileInput, SearchResult,
+    ProactiveOverview, ProfileInput, SearchResult,
 };
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -142,4 +142,36 @@ pub async fn get_next_action<R: Runtime + 'static>(app: AppHandle<R>) -> Result<
     .map_err(|_| {
         super::super::error::BackendError::new("internal_error", "下一步解析任务执行异常终止")
     })?
+}
+
+#[tauri::command(async)]
+pub async fn get_proactive_generation_overview<R: Runtime + 'static>(
+    app: AppHandle<R>,
+) -> Result<ProactiveOverview> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let state = app.state::<BackendState>();
+            super::proactive_overview(&app, &state)
+        })
+    })
+    .await
+    .map_err(|_| {
+        super::super::error::BackendError::new("internal_error", "提前生成用量读取异常终止")
+    })?
+}
+
+#[tauri::command(async)]
+pub async fn run_proactive_generation<R: Runtime + 'static>(
+    app: AppHandle<R>,
+) -> Result<ProactiveOverview> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let state = app.state::<BackendState>();
+            super::run_proactive_generation(&app, &state)
+        })
+    })
+    .await
+    .map_err(|_| super::super::error::BackendError::new("internal_error", "提前生成调度异常终止"))?
 }

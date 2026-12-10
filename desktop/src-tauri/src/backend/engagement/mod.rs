@@ -1,9 +1,14 @@
 pub mod commands;
 mod next_action;
+mod proactive;
 #[cfg(test)]
 mod tests;
 
 pub use next_action::{next_action, next_action_with, NextAction};
+pub use proactive::{
+    overview as proactive_overview, recover_proactive, run as run_proactive_generation,
+    ProactiveOverview,
+};
 
 use super::commands::emit;
 use super::error::{BackendError, Result};
@@ -149,12 +154,27 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         -- 53#11：通知中心 30s 轮询按 created_at 倒序取 50 条，表只增不减——
         -- 无索引时轮询全表扫+排序随历史膨胀线性变慢
         CREATE INDEX IF NOT EXISTS notifications_created
-            ON notifications(created_at DESC);",
+            ON notifications(created_at DESC);
+        CREATE TABLE IF NOT EXISTS proactive_jobs (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            plan_id INTEGER NOT NULL REFERENCES learning_plans(id) ON DELETE CASCADE,
+            stage_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            error_code TEXT,
+            error_message TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(kind, plan_id, stage_id)
+        );
+        CREATE INDEX IF NOT EXISTS proactive_jobs_status_updated
+            ON proactive_jobs(status, updated_at DESC);",
     )?;
     Ok(())
 }
 
 pub fn clear_all(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM proactive_jobs", [])?;
     conn.execute("DELETE FROM notifications", [])?;
     Ok(())
 }

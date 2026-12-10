@@ -99,6 +99,7 @@ pub(crate) const TABLES: &[&str] = &[
     "focus_sessions",
     "study_checkins",
     "notifications",
+    "proactive_jobs",
     "game_pets",
     "game_currency_ledger",
     "game_dungeon_runs",

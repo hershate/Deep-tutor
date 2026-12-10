@@ -300,6 +300,25 @@ export default function App() {
     return () => { active = false; stop?.() }
   }, [ready, loginRequired, summaryReload])
   useEffect(() => {
+    if (!ready || loginRequired || !preferences.proactiveGeneration) return
+    let active = true
+    let timer: number | undefined
+    const schedule = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (active) void engagementBackend.runProactiveGeneration().catch(error => { if (active) reportBackendError(error, 'read') })
+      }, 400)
+    }
+    schedule()
+    let stop: (() => void) | undefined
+    void onBackendEvent(event => {
+      const relevant = ['plan.', 'study.progress_changed', 'lecture.', 'practice.'].some(prefix => event.kind.startsWith(prefix))
+        || ['provider.profile_saved', 'provider.active_changed', 'provider.deleted'].includes(event.kind)
+      if (active && relevant) schedule()
+    }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(reportBackendError)
+    return () => { active = false; window.clearTimeout(timer); stop?.() }
+  }, [ready, loginRequired, preferences.proactiveGeneration])
+  useEffect(() => {
     if (!ready || loginRequired) return
     let active = true
     let stop: (() => void) | undefined

@@ -27,7 +27,7 @@
 - 单进程：React WebView 只调用 Tauri commands/events；SQLite、文件、HTTP、系统密钥库和导出由 Rust 执行。
 - 数据层：根库保存账户与分享索引，每用户工作区库保存业务表、事件和文件引用；大文件放应用数据目录。
 - 数据库：SQLite WAL、`foreign_keys=ON`、`busy_timeout=10000`、`synchronous=NORMAL`；代码侧
-  `SCHEMA_VERSION=15`。打开时以「完整 schema 指纹 + 记录版本」双条件判断迁移；指纹不同或版本低于代码版本
+  `SCHEMA_VERSION=16`。打开时以「完整 schema 指纹 + 记录版本」双条件判断迁移；指纹不同或版本低于代码版本
   都执行 16 个模块的幂等迁移；`max(PRAGMA user_version, meta.schema_version) > SCHEMA_VERSION` 返回
   `unsupported_schema`，拒绝降级修改。
 - 事件：事务内写 `events` outbox，单调递增 id；唯一通道 `backend://event`。前端以「事件触发即全量快照

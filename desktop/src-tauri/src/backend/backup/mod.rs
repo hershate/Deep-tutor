@@ -141,6 +141,14 @@ pub fn import<R: Runtime>(
             .map(|_| ()),
         ),
         (
+            "proactive",
+            super::engagement::recover_proactive(
+                app,
+                &super::engagement::EngagementState::new(state),
+            )
+            .map(|_| ()),
+        ),
+        (
             "projects",
             super::projects::recover(app, &super::projects::ProjectState::new(state)).map(|_| ()),
         ),

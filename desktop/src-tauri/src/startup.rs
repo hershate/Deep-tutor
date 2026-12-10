@@ -1,5 +1,5 @@
 use crate::backend::{
-    agent, community,
+    agent, community, engagement,
     error::{BackendError, Result},
     knowledge, learning, materials, plugins, practice, projects, providers, reports, review,
     security, sharing,
@@ -673,6 +673,7 @@ fn assemble<R: Runtime>(app: &AppHandle<R>, root: &Path) -> Result<()> {
             knowledge::recover(app, &state.knowledge)?;
             sync::recover(app, &sync::SyncService::new(&state.learning))?;
             reports::recover(app, &reports::ReportState::new(&state.learning))?;
+            engagement::recover_proactive(app, &engagement::EngagementState::new(&state.learning))?;
             Ok(())
         })?;
         security::with_user(principal.id, || {
