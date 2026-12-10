@@ -73,7 +73,7 @@ fn resolve(conn: &Connection, today: &str, now: &str) -> Result<NextAction> {
             "provider_missing",
             "configure_provider",
             "尚未配置可用的模型档案".into(),
-            target("providers"),
+            target("agent"),
         ));
     }
     let Some(plan_id) = adopted_plan_id(conn) else {
@@ -81,7 +81,7 @@ fn resolve(conn: &Connection, today: &str, now: &str) -> Result<NextAction> {
             "plan_missing",
             "create_plan",
             "尚未采用学习方案".into(),
-            target("generator"),
+            target("agent"),
         ));
     };
     let due_card: Option<i64> = conn.query_row(

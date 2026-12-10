@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Ban, BookOpen, Bot, Brain, Check, ChevronDown, ChevronRight, Code2, FileCheck2, FileText, History, LoaderCircle, MessageSquareText, Plus, Search, ShieldCheck, Sparkles, Square, Trash2, Wrench, X } from '../components/icons'
 import { Badge, Button, ConfirmDialog, IconButton, ProgressBar, SectionHeader } from '../components/UI'
+import OnboardingPanel from '../components/OnboardingPanel'
 import { clampToBytes } from '../limits'
 
 // 66#2：scratch 产物状态中文映射——原先 committed/expired 原文入界面
@@ -47,7 +48,7 @@ function ApprovalCard({ approval, busy, onResolve }: { approval: AgentApproval; 
 
 export type TeacherRequest = { nonce: number; content: string }
 
-export default function AgentCenter({ notify, onNavigate, aiEnabled = true, draft, onDraftChange, request, onRequestConsumed, onSaveNote }: { notify: (message: string) => void; onNavigate?: (page: PageId) => void; aiEnabled?: boolean; draft?: string; onDraftChange?: (value: string) => void; request?: TeacherRequest | null; onRequestConsumed?: () => void; onSaveNote?: (content: string) => void }) {
+export default function AgentCenter({ notify, onNavigate, aiEnabled = true, draft, onDraftChange, request, onRequestConsumed, onSaveNote, onboarding = false, onProactiveGenerationChange }: { notify: (message: string) => void; onNavigate?: (page: PageId) => void; aiEnabled?: boolean; draft?: string; onDraftChange?: (value: string) => void; request?: TeacherRequest | null; onRequestConsumed?: () => void; onSaveNote?: (content: string) => void; onboarding?: boolean; onProactiveGenerationChange: (enabled: boolean) => Promise<unknown> }) {
   const { sessions, plans, activeSession, activeId, activeRun, selectSession, loading, error, actionError, busy, stream, createSession, send, cancel, resume, remove, resolveApproval, retry } = useAgent()
   const [localInput, setLocalInput] = useState('')
   const input = draft ?? localInput
@@ -141,6 +142,8 @@ export default function AgentCenter({ notify, onNavigate, aiEnabled = true, draf
   const resolve = async (approval: AgentApproval, approved: boolean) => {
     if (await resolveApproval(approval.id, approved)) notify(approved ? approval.kind === 'artifact.promote' ? '产物已提升为正式讲义的新版本' : '记忆操作已由原生后端执行' : '审批已取消，未执行对应操作')
   }
+
+  if (onboarding) return <OnboardingPanel providerReady={aiEnabled} agent={{ activeSession, activeRun, send }} onNavigate={page => onNavigate?.(page)} onStarted={() => onNavigate?.('generator')} onProactiveGenerationChange={onProactiveGenerationChange} />
 
   if (loading && !error) return <div className="page-loading" role="status"><LoaderCircle size={24} className="spin" />正在读取 问学会话与事件…</div>
   // 53#1：整页错误页只用于真正的会话列表读取失败——新建/发送失败原先写进

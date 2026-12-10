@@ -19,6 +19,7 @@ export type Preferences = {
   reducedMotion: boolean
   largeText: boolean
   gameUIEnabled: boolean
+  proactiveGeneration: boolean
   theme: 'light' | 'dark'
 }
 

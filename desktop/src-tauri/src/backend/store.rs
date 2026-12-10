@@ -561,6 +561,7 @@ impl Store {
             "reducedMotion": false,
             "largeText": false,
             "gameUIEnabled": false,
+            "proactiveGeneration": false,
             "theme": "light",
             "language": "zh-CN",
             "weeklyHours": 15,
@@ -1508,6 +1509,7 @@ pub(crate) fn validate_preferences(value: &Value) -> Result<()> {
             "reducedMotion",
             "largeText",
             "gameUIEnabled",
+            "proactiveGeneration",
             "theme",
             "language",
             "weeklyHours",
@@ -1539,6 +1541,9 @@ pub(crate) fn validate_preferences(value: &Value) -> Result<()> {
     }
     if object.contains_key("gameUIEnabled") {
         boolean(object, "gameUIEnabled")?;
+    }
+    if object.contains_key("proactiveGeneration") {
+        boolean(object, "proactiveGeneration")?;
     }
     if object.contains_key("weeklyHours")
         && !(1..=80).contains(&field(object, "weeklyHours")?.as_u64().unwrap_or_default())
@@ -1663,6 +1668,7 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("gameUIEnabled");
         assert!(validate_preferences(&legacy).is_ok());
         assert_eq!(Store::defaults()["gameUIEnabled"], json!(false));
+        assert_eq!(Store::defaults()["proactiveGeneration"], json!(false));
         legacy["gameUIEnabled"] = json!(true);
         assert!(validate_preferences(&legacy).is_ok());
         legacy["gameUIEnabled"] = json!("yes");

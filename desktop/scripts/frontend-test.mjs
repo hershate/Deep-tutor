@@ -34,6 +34,7 @@ import { characterCatalog, characterLoreSource, characterSkillCounts, loreChapte
 import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
 import { qingqueModelScale, qingqueViewMetrics } from '../src/game/qingqueScene.ts'
 import { normalizeModelMetadata } from '../src/game/modelLoader.ts'
+import { containsSecret, detectProviderPreset, parseOnboardingFields, redactSecrets, resolveOnboardingProvider } from '../src/backend/onboarding.ts'
 
 /** 读取前端源文件（用于「行为只能靠源码断言」的场景） */
 function readSource(relative) {
@@ -1664,4 +1665,34 @@ test('学习主线 M4：完成方案自动采用且不侵入输入或失败状�
   assert.ok(generator.includes('autoAdoptKey.current = key'))
   assert.ok(generator.includes('void adopt()'))
   assert.ok(generator.includes('await backend.adoptLearningPlan(plan.id)'))
+})
+
+test('学习主线 M5：首次配置剔除密钥并复用供应商预设与真实目标结构', () => {
+  const secret = 'sk-test-1234567890abcdef1234567890abcdef'
+  const redacted = redactSecrets(`DeepSeek ${secret}，我想掌握贝叶斯定理`)
+  assert.ok(!redacted.cleanText.includes(secret))
+  assert.ok(redacted.cleanText.includes('我想掌握贝叶斯定理'))
+  assert.ok(containsSecret(secret))
+  assert.ok(containsSecret('密钥：abc1234567890defghij'))
+  assert.ok(!containsSecret('我想学习 token 的概念'))
+  assert.equal(detectProviderPreset('使用 DeepSeek').preset, 'deepseek')
+  assert.equal(detectProviderPreset('https://api.anthropic.com').preset, 'anthropic')
+  assert.equal(detectProviderPreset('Ollama 本地运行').preset, 'ollama')
+  const resolved = resolveOnboardingProvider(`DeepSeek ${secret}，我想掌握贝叶斯定理`)
+  assert.equal(resolved.profile.preset, 'deepseek')
+  assert.equal(resolved.apiKey, secret)
+  assert.ok(!resolved.cleanText.includes(secret))
+  assert.equal(resolveOnboardingProvider('https://internal.example/v1 学习概率').profile.preset, 'compatible')
+  const parsed = parseOnboardingFields('```json\n{"goal":"掌握贝叶斯定理","level":"了解基础概率","dailyMinutes":45,"deadline":"2099-01-01"}\n```')
+  assert.equal(parsed.goal, '掌握贝叶斯定理')
+  assert.equal(parsed.dailyMinutes, 45)
+  assert.deepEqual(parsed.materialIds, [])
+  assert.throws(() => parseOnboardingFields('{"goal":"","dailyMinutes":45}'))
+  assert.throws(() => parseOnboardingFields('{"goal":"概率","dailyMinutes":5000}'))
+  assert.throws(() => parseOnboardingFields('{"goal":"概率","dailyMinutes":45,"deadline":"2026-02-31"}'))
+  const panel = readSource('../src/components/OnboardingPanel.tsx')
+  assert.ok(panel.includes('backend.upsertProviderProfile'))
+  assert.ok(panel.includes('backend.testProvider'))
+  assert.ok(panel.includes('backend.startLearningPlan'))
+  assert.ok(!panel.includes('localStorage'))
 })

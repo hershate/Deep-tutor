@@ -133,7 +133,7 @@ fn next_action_covers_every_state_and_priority() {
 
     enable_provider(&store);
     assert_eq!(next()["state"], "plan_missing");
-    assert_eq!(next()["target"]["page"], "generator");
+    assert_eq!(next()["target"]["page"], "agent");
 
     insert_plan(&store);
     assert_eq!(next()["state"], "free");

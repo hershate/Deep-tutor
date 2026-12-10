@@ -216,6 +216,32 @@ fn prepare() -> (
 }
 
 #[test]
+fn agent_rejects_secrets_before_persisting_or_calling_model() {
+    let (app, state, server, session) = prepare();
+    let requests_before = server.request_count();
+    for content in [
+        "sk-test-1234567890abcdef1234567890abcdef",
+        "密钥：abc1234567890defghij",
+    ] {
+        let error = send(
+            app.handle(),
+            &state,
+            &session.id.to_string(),
+            content.into(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "secret_in_message");
+    }
+    let store = state.store().unwrap();
+    let messages: i64 = store
+        .conn
+        .query_row("SELECT COUNT(*) FROM agent_messages", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(messages, 0);
+    assert_eq!(server.request_count(), requests_before);
+}
+
+#[test]
 fn agent_executes_tools_and_returns_real_model_output() {
     let (app, state, server, session) = prepare();
     let run = send(

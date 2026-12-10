@@ -619,7 +619,7 @@ export default function App() {
     }
     navigate(target.page)
   }
-  const renderTeacher = (target: PageId) => <ArkTeacher page={target} gate={providerGate} onNavigate={navigate} notify={notify} notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} />
+  const renderTeacher = (target: PageId) => <ArkTeacher page={target} gate={providerGate} onNavigate={navigate} notify={notify} notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} onboarding={homeNextAction?.state === 'provider_missing' || homeNextAction?.state === 'plan_missing'} onProactiveGenerationChange={enabled => setPreferences(current => ({ ...current, proactiveGeneration: enabled }))} />
   const renderPage = () => {
     if (!gameUIEnabled && gamePageIds.has(page)) return <div className="page"><EmptyState title="激励层已隐藏" description="当前只显示学习主线。开启激励层入口后，可继续使用既有宠物、图鉴、秘境与祈愿存档。" action={<Button onClick={() => navigate('settings')}>前往设置开启</Button>} /></div>
     switch (page) {

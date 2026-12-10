@@ -11,7 +11,7 @@ const authenticationErrors = new Set(['invalid_session', 'session_expired', 'ses
 
 const emptySnapshot: AppSnapshot = {
   tasks: [], notes: [], resources: [], projects: [],
-  preferences: { proactive: true, hintsOnly: true, notifications: true, weeklyReport: true, highContrast: false, reducedMotion: false, largeText: false, gameUIEnabled: false, theme: 'light' },
+  preferences: { proactive: true, hintsOnly: true, notifications: true, weeklyReport: true, highContrast: false, reducedMotion: false, largeText: false, gameUIEnabled: false, proactiveGeneration: false, theme: 'light' },
   versions: { tasks: 0, notes: 0, resources: 0, projects: 0, preferences: 0, drafts: 0 },
   lastEventId: 0,
   workspaceId: 0,

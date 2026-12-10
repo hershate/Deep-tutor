@@ -9,7 +9,7 @@
 ```mermaid
 graph TD
     subgraph WebView
-        P[React 22 个页面] --> CL[30 个后端客户端文件]
+        P[React 22 个页面] --> CL[32 个后端客户端文件]
         CL --> IP[invoke / listen]
     end
     subgraph Rust 进程

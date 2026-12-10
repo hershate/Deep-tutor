@@ -24,9 +24,11 @@ type Props = {
   setNotes: (notes: Note[] | ((current: Note[]) => Note[])) => Promise<WriteReceipt>
   resources: Resource[]
   onImportNotes: (path: string) => Promise<number>
+  onboarding: boolean
+  onProactiveGenerationChange: (enabled: boolean) => Promise<unknown>
 }
 
-export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setNotes, resources, onImportNotes }: Props) {
+export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setNotes, resources, onImportNotes, onboarding, onProactiveGenerationChange }: Props) {
   const [plugins, setPlugins] = useState<PluginOverview | null>(null)
   const [pluginError, setPluginError] = useState('')
   const [pluginBusy, setPluginBusy] = useState('')
@@ -100,7 +102,7 @@ export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setN
       ? <Integrations notify={notify} embedded />
       : page === 'library' || page === 'wiki'
         ? <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={onImportNotes} notify={notify} initialTab={page === 'wiki' ? 'Wiki 问答' : '笔记'} aiEnabled={aiReady} onAskTeacher={requestTeacher} />
-        : <AgentCenter notify={notify} onNavigate={onNavigate} aiEnabled={aiReady} draft={conversationDraft} onDraftChange={setConversationDraft} request={teacherRequest} onRequestConsumed={consumeTeacherRequest} onSaveNote={saveTeacherNote} />
+        : <AgentCenter notify={notify} onNavigate={onNavigate} aiEnabled={aiReady} draft={conversationDraft} onDraftChange={setConversationDraft} request={teacherRequest} onRequestConsumed={consumeTeacherRequest} onSaveNote={saveTeacherNote} onboarding={onboarding} onProactiveGenerationChange={onProactiveGenerationChange} />
 
   return <div className="teacher-page">
     <header className="teacher-header">

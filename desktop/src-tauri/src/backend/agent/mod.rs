@@ -612,6 +612,54 @@ fn launch<R: Runtime>(
     Ok(())
 }
 
+fn contains_secret(content: &str) -> bool {
+    fn prefixed(content: &str, prefix: &str, minimum: usize) -> bool {
+        content.match_indices(prefix).any(|(index, _)| {
+            let boundary = index == 0
+                || !content[..index]
+                    .chars()
+                    .last()
+                    .is_some_and(|character| character.is_ascii_alphanumeric());
+            let suffix = &content[index + prefix.len()..];
+            boundary
+                && suffix.chars().take(minimum).all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+                })
+                && suffix.chars().take(minimum).count() == minimum
+        })
+    }
+    if prefixed(content, "sk-", 16) || prefixed(content, "pk-", 16) || prefixed(content, "AIza", 20)
+    {
+        return true;
+    }
+    let lower = content.to_lowercase();
+    for label in [
+        "api key", "apikey", "api_key", "api-key", "token", "secret", "密钥", "令牌",
+    ] {
+        for (index, _) in lower.match_indices(label) {
+            let after = lower[index + label.len()..].trim_start();
+            let Some(after) = after
+                .strip_prefix(':')
+                .or_else(|| after.strip_prefix('='))
+                .or_else(|| after.strip_prefix('：'))
+            else {
+                continue;
+            };
+            let value = after
+                .trim_start()
+                .split(|character: char| {
+                    character.is_whitespace() || matches!(character, '，' | '。' | '；' | ',' | ';')
+                })
+                .next()
+                .unwrap_or("");
+            if value.chars().count() >= 8 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn send<R: Runtime>(
     app: &AppHandle<R>,
     state: &AgentState,
@@ -620,6 +668,12 @@ pub fn send<R: Runtime>(
 ) -> Result<AgentRun> {
     let session_id = numeric_id(session_id)?;
     let content = content.trim().to_string();
+    if contains_secret(&content) {
+        return Err(BackendError::new(
+            "secret_in_message",
+            "检测到疑似密钥，请改用方舟智核的一次性表单，不要发送到对话",
+        ));
+    }
     if content.is_empty() || content.len() > 32_000 {
         return Err(BackendError::new(
             "invalid_agent_message",
