@@ -108,7 +108,7 @@
   （gnu 工具链链接需要 dlltool）与 `CARGO_HOME=F:/DevCache/cargo`、`RUSTUP_HOME=F:/DevCache/rustup`
   （Git Bash 里用正斜杠）；rustfmt 已装于该工具链。
 - 后端：`cd desktop/src-tauri && cargo test --release --locked -- --test-threads=1`。
-- 门禁：`make check`（lint + 425 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
+- 门禁：`make check`（lint + 437 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
   `make build`。`make lint` 覆盖 fmt、版本、文档指标、前端构建与双口径审计；`make test` 覆盖 Node
   回归与 Rust 全量。不要并行启动多个重型测试套件。
 - 依赖审计：runtime 口径为裸 `npm audit --omit=dev`，严格零漏洞。dev 口径由

@@ -17,9 +17,9 @@
 
 `npm run tauri build -- -- --locked` 与 `make build` 使用相同的 `beforeBuildCommand` 和许可收集链。`--locked` 传递给 Cargo，锁文件不一致时构建失败。
 
-六处版本为 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、Cargo.lock 工作区包条目和根 README。当前版本为 1.1.22。
+六处版本为 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、Cargo.lock 工作区包条目和根 README。当前版本为 1.3.0。
 
-本地使用 Rust 1.99.1 GNU host、D:\msys64\ucrt64\bin 的 gcc/dlltool 和 D:\DevCache 的 Cargo/Rustup 缓存；中文仓库路径先镜像到 D:\DevCache\deeptutor-build。CI 使用同版本默认 MSVC host。两种 host ABI 的构建问题不能互相替代验证。
+本地使用 Rust 1.99.1 GNU host、`F:\DevCache\toolchains\winlibs-16.2.0-ucrt\mingw64\bin` 的 gcc/dlltool 和 `F:\DevCache` 的 Cargo/Rustup 缓存，编译产物写入 `F:\DevCache\deeptutor-target`。CI 使用同版本默认 MSVC host。两种 host ABI 的构建问题不能互相替代验证。
 
 ### 1.2 CI 顺序
 
