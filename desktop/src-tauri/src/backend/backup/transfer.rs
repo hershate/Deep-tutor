@@ -829,6 +829,7 @@ fn rewrite_json(value: &mut Value, table: &str, maps: &IdMap) -> Result<()> {
                     "shareId" => Some("shared_plans"),
                     "pluginId" => Some("plugins"),
                     "eventId" => Some("events"),
+                    "jobId" if table == "event:plan.proactive_updated" => Some("proactive_jobs"),
                     "jobId" => Some("material_jobs"),
                     _ => None,
                 };

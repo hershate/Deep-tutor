@@ -871,6 +871,14 @@ fn imported_events_continue_ids_and_remap_payload_references() {
     seed_source(&source_app, &source);
     // 一对带引用的事件：referencing.payload.eventId 指向 referenced
     let source_store = source.store().unwrap();
+    let timestamp = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    source_store.conn.execute("INSERT INTO proactive_jobs (id, kind, plan_id, stage_id, status, created_at, updated_at) VALUES ('practice:1:stage-1', 'practice', 1, 'stage-1', 'done', ?1, ?1)", params![timestamp]).unwrap();
+    crate::backend::store::Store::event(
+        &source_store.conn,
+        "plan.proactive_updated",
+        json!({"jobId": "practice:1:stage-1", "status": "done"}),
+    )
+    .unwrap();
     let referenced = crate::backend::store::Store::event(
         &source_store.conn,
         "plugin.ping",
@@ -954,6 +962,33 @@ fn imported_events_continue_ids_and_remap_payload_references() {
         remapped.1["eventId"].as_i64(),
         Some(referenced.id),
         "不得残留源库字面 id"
+    );
+    let imported_job: (String, i64) = target
+        .store()
+        .unwrap()
+        .conn
+        .query_row("SELECT id, plan_id FROM proactive_jobs", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(imported_job.1, 2, "提前生成任务须跟随方案外键映射");
+    let proactive_payload: Value = target
+        .store()
+        .unwrap()
+        .conn
+        .query_row(
+            "SELECT payload FROM events WHERE kind = 'plan.proactive_updated'",
+            [],
+            |row| {
+                Ok(serde_json::from_str(&row.get::<_, String>(0)?)
+                    .expect("提前生成事件载荷必须是 JSON"))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        proactive_payload["jobId"].as_str(),
+        Some(imported_job.0.as_str()),
+        "提前生成事件不得误映射为资料任务或丢失 jobId"
     );
     // 导入后新事件 AUTOINCREMENT 接续（前端 lastEventId 游标不回退的前提）
     let max_after: i64 = target
