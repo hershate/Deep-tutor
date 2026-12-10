@@ -97,6 +97,7 @@ export default function PlanGenerator({ onNavigate, notify, draftRef, aiEnabled 
   // 覆盖新快照。两路读取各用一次序号，只有最后一次发起的读取可写入状态
   const planEventSeq = useRef(0)
   const liveChatSeq = useRef(0)
+  const autoAdoptKey = useRef('')
   useEffect(() => { planRef.current = plan }, [plan])
   // 35#9 同款：useLayoutEffect 在提交后同步刷新——passive effect 有微任务
   // 窗口，步骤回退与事件到达交错时守卫会读到旧步骤
@@ -432,6 +433,7 @@ export default function PlanGenerator({ onNavigate, notify, draftRef, aiEnabled 
   }
   const adopt = async () => {
     if (!plan) return
+    autoAdoptKey.current = `${plan.id}:${plan.version}`
     setBusy('adopt')
     try {
       await backend.adoptLearningPlan(plan.id)
@@ -443,6 +445,13 @@ export default function PlanGenerator({ onNavigate, notify, draftRef, aiEnabled 
       onNavigate('plan')
     } catch (cause) { setError(backendErrorMessage(cause)) } finally { setBusy('') }
   }
+  useEffect(() => {
+    if (!plan || !result || !['done', 'degraded'].includes(plan.status) || plan.adoptedProjectId !== null || step < 2 || busy) return
+    const key = `${plan.id}:${plan.version}`
+    if (autoAdoptKey.current === key) return
+    autoAdoptKey.current = key
+    void adopt()
+  }, [plan, result, step, busy])
 
   return <div className="page generator-page">
     <div className="page-heading"><div><h1>生成共育航线</h1><p>资料先暂存，目标再澄清；每一步都由原生后端执行并保存。</p></div><div className="heading-actions"><select aria-label="查看历史方案" value={plan?.id || ''} onChange={event => { if (event.target.value) void selectPlan(event.target.value); else { setPlan(null); setStep(0) } }}><option value="">新建方案</option>{plans.map(item => <option key={item.id} value={item.id}>{item.id} · {item.goal.slice(0, 36)} · v{item.version}</option>)}</select><Badge tone="green"><ShieldCheck size={14} />原生任务与事件</Badge></div></div>
