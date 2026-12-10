@@ -12,6 +12,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Runtime};
 
+#[cfg(test)]
+pub(crate) use archive::TABLES;
 pub use archive::{BackupPreview, BackupResult};
 
 pub fn export<R: Runtime>(

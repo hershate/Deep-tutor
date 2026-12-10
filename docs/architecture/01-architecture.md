@@ -82,7 +82,7 @@ graph TD
 | `revisions(namespace,value)` | 集合与草稿乐观锁版本 |
 | `events(id,kind,payload,created_at)` | 单调递增事件 outbox；`events_kind_request` 索引支持按请求读取模型增量 |
 
-打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=14` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync 共 15 个模块的幂等迁移。
+打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=15` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync、game 共 16 个模块的幂等迁移。
 
 `app_state()` 返回四个业务集合、preferences、六个命名空间的 revision、`workspaceId` 和 `lastEventId`。普通集合写入返回轻量回执，不重复下载全部集合。`resources` 不允许通过通用集合命令绕过材料命令。
 
@@ -166,7 +166,7 @@ sequenceDiagram
     D-->>F: 全量快照 + lastEventId
 ```
 
-插件可订阅 `EVENT_NAMESPACES` 中的 22 个事件命名空间或 `*`（`*` 只覆盖这 22 项）。`state.changed` 是内部快照同步事件，`draft.saved`、`draft.deleted` 与 `application.reset` 是应用内部写入事件，四者均不开放给插件（通配订阅同样不命中）。后端实发事件、白名单和前端 `Integrations.tsx` 数组由源码扫描测试双向约束；前端投递判定与后端 `plugins::matches` 同口径的实现位于 `desktop/src/pluginEventScope.ts`，其内部命名空间清单由后端测试逐条比对。
+插件可订阅 `EVENT_NAMESPACES` 中的 23 个事件命名空间或 `*`（`*` 只覆盖这 23 项）。`state.changed` 是内部快照同步事件，`draft.saved`、`draft.deleted` 与 `application.reset` 是应用内部写入事件，四者均不开放给插件（通配订阅同样不命中）。后端实发事件、白名单和前端 `Integrations.tsx` 数组由源码扫描测试双向约束；前端投递判定与后端 `plugins::matches` 同口径的实现位于 `desktop/src/pluginEventScope.ts`，其内部命名空间清单由后端测试逐条比对。
 
 ## 4. 领域数据与文件
 

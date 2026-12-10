@@ -51,7 +51,6 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
   // S0-②（D-03）：出题来源分段——「按学习方案」与「随机学科」二选一
   const [setupSource, setSetupSource] = useState<'plan' | 'random'>('plan')
   const [input, setInput] = useState<PracticeInput>(emptyInput)
-  const [generationOutput, setGenerationOutput] = useState('')
   // S0-②（D-13 兜底）：错题读取失败不再拖垮整页——方案/历史失败仍是整页错误，
   // 错题失败只在本标签内提示并可重试
   const [mistakesError, setMistakesError] = useState('')
@@ -64,10 +63,6 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
   // 活跃期间事件密集刷新与用户切换练习集交错时，后到的旧响应不得回写，
   // 否则选中集被静默回退（A 切 B 后界面跳回 A、直播流串台）
   const refreshSequence = useRef(0)
-  // P-068 复核：get_provider_chat 改为 async 后并发拉取不再按发起顺序返回——
-  // 旧输出后到会盖掉新输出（直播文本回退）。与 refreshSequence 分开：后者
-  // 守练习集切换，前者守同一次生成内的多次直播读取
-  const liveChatSequence = useRef(0)
   const refresh = useCallback(async () => {
     const ticket = ++refreshSequence.current
     setLoadError('')
@@ -92,25 +87,12 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
     setInput(previous => previous.planId || !available[0] ? previous : { ...previous, planId: available[0].id })
     const id = currentId.current ?? historyResult.value[0]?.id ?? null
     currentId.current = id
-    if (!id) { if (ticket === refreshSequence.current) { setDetail(null); setGenerationOutput('') } return }
+    if (!id) { if (ticket === refreshSequence.current) setDetail(null); return }
     const next = await practiceBackend.detail(id)
     if (ticket !== refreshSequence.current) return
     requestId.current = next.set.requestId
     setDetail(next)
     setIndex(previous => Math.min(previous, Math.max(0, next.questions.filter(question => ['choice', 'fill'].includes(question.kind)).length - 1)))
-    if (['generating', 'cancelling'].includes(next.set.status) && next.set.requestId) {
-      // 32#14：附加直播流单独捕获（read 口径不冒泡）——题目数据已加载成功，
-      // 直播流的 database_busy 等瞬态错误不该夸大为整页「练习数据读取失败」
-      // P-068 复核：直播读取与 delta 节流读取共用序号，旧响应不得回写
-      const liveTicket = ++liveChatSequence.current
-      try {
-        const live = await backend.getProviderChat(next.set.requestId)
-        if (ticket === refreshSequence.current && liveTicket === liveChatSequence.current) setGenerationOutput(live.output)
-      }
-      catch (error) {
-        if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'not_found') reportBackendError(error, 'read')
-      }
-    } else setGenerationOutput('')
   }, [])
 
   useEffect(() => {
@@ -120,35 +102,14 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
     // 32#2：晚解析守卫——卸载早于 listen() resolve 时立即注销，不再泄漏
     // 一份绑定已卸载组件的回调（StrictMode 双挂载必现）
     let disposed = false
-    // failover 后 delta 携带 {requestId}-fN 上游 id：记录 route_attempt 映射再对齐逻辑 id
-    const upstreams = new Map<string, string>()
-    const throttledFetch = deltaThrottle()
-    // 32#17：practice.* 事件密集期合并为一次全量刷新（每次 4 个 IPC）
+    // 32#17：practice.* 事件密集期合并为一次全量刷新
     const throttledRefresh = deltaThrottle()
     onBackendEvent(event => {
       // 136#1：fire 回调补 disposed 判定——卸载后武装中的定时器触发不再发
       // 尾部 IPC（cancel 之外的第二道防线）
       if (event.kind.startsWith('practice.') && !disposed) throttledRefresh(() => void refresh().catch(reportBackendError))
-      const logical = requestId.current
-      if (event.kind === 'provider.route_attempt' && logical !== null && typeof event.payload.requestId === 'string' && typeof event.payload.upstreamRequestId === 'string' && event.payload.requestId === logical) {
-        upstreams.set(event.payload.upstreamRequestId, logical)
-      }
-      if (event.kind === 'provider.chat_delta' && logical !== null && !disposed && typeof event.payload.requestId === 'string' && (event.payload.requestId === logical || upstreams.get(event.payload.requestId) === logical)) {
-        // 多条 delta 合并为一次全量拉取，长回答期间不再逐条重放
-        // P-068 复核：读命令异步化后两次拉取可能乱序返回——序号守卫只放行
-        // 最后一次，旧输出不得回写（直播文本回退）
-        throttledFetch(() => {
-          const liveTicket = ++liveChatSequence.current
-          void backend.getProviderChat(logical).then(request => {
-            if (liveTicket !== liveChatSequence.current) return
-            setGenerationOutput(request.output)
-          }).catch(reportBackendError)
-        })
-      }
     }).then(stop => { if (disposed) stop(); else unlisten = stop }).catch(reportBackendError)
-    // 113#1 同款：cancel 原先排在 return 之后是不可达死代码——76#7 声称的
-    // 「卸载取消」自引入起从未生效，移入 cleanup 生效
-    return () => { disposed = true; unlisten?.(); throttledRefresh.cancel(); throttledFetch.cancel() }
+    return () => { disposed = true; unlisten?.(); throttledRefresh.cancel() }
   }, [refresh])
 
   useEffect(() => {
@@ -346,6 +307,8 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
     setSetupOpen(true)
   }
   const detailRandomMeta = detail && detail.set.mode === 'random' ? randomMeta(detail.set) : null
+  const firstLatency = detail?.metrics?.firstQuestionAt ? Math.max(0, Math.round((Date.parse(detail.metrics.firstQuestionAt) - Date.parse(detail.metrics.startedAt)) / 1000)) : null
+  const readyLatency = detail?.metrics?.readyAt ? Math.max(0, Math.round((Date.parse(detail.metrics.readyAt) - Date.parse(detail.metrics.startedAt)) / 1000)) : null
 
   return <div className="page practice-page">
     <div className="page-heading"><div><h1>练习与测评</h1><p>题目、答案、解析和掌握证据都来自已保存的学习方案与真实模型结果；也可以不依赖方案，按学科随机出题。</p></div><Button onClick={openSetup}><SlidersHorizontal size={17} />生成练习</Button></div>
@@ -355,7 +318,7 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
     {tab === 'practice' && <div className="practice-layout">
       <section className="surface question-surface">
         {!detail ? <div className="practice-result"><span className="result-mark"><BookOpenCheck size={36} /></span><h2>生成练习</h2><p>{plans.length ? '题目关联实际知识节点；方案包含资料时还会核验原文引用。也可以切换「随机学科」，不依赖方案直接出题。' : '还没有已采用的学习方案：可以直接按「随机学科」出题（不依赖方案与资料），或先在 AI 方案生成中创建并采用方案。'}</p><Button onClick={openSetup}>生成第一组练习<ArrowRight size={17} /></Button></div>
-        : ['generating', 'cancelling'].includes(detail.set.status) ? <div className="practice-result" aria-live="polite"><span className="result-mark"><RefreshCw size={34} /></span><h2>{detail.set.status === 'cancelling' ? '正在取消生成' : '正在生成练习'}</h2><p>{setLabel(detail.set)} · 第 {detail.set.attempt} 次尝试 · {detail.set.totalQuestions} 题</p><details open><summary>实时模型输出</summary><pre className="streaming-output">{generationOutput || '请求已保存，等待模型返回文本…'}</pre></details><Button variant="secondary" onClick={() => void cancel()} disabled={detail.set.status === 'cancelling' || cancelling}>取消生成</Button></div>
+        : ['generating', 'cancelling'].includes(detail.set.status) ? <div className="practice-result" aria-live="polite"><span className="result-mark"><RefreshCw size={34} /></span><h2>{detail.set.status === 'cancelling' ? '正在取消生成' : '正在生成练习'}</h2><p>{setLabel(detail.set)} · 第 {detail.set.attempt} 次尝试</p><p>已校验 {detail.questions.length} / {detail.set.totalQuestions} 题{detail.questions.length < detail.set.totalQuestions ? '，其余题目将陆续出现' : '，整组即将就绪'}</p>{detail.questions.length > 0 && <div className="partial-question-list">{detail.questions.map((item, questionIndex) => <article key={item.id}><Badge tone="green">已校验 · 第 {questionIndex + 1} 题</Badge><h3><QuestionText text={item.prompt} /></h3></article>)}</div>}<p className="form-help">整组就绪后可作答；不会展示模型原始输出。{firstLatency !== null && `首题 ${firstLatency} 秒可见`}{readyLatency !== null && ` · 整组 ${readyLatency} 秒就绪`}{detail.metrics ? ` · 一次通过 ${detail.metrics.firstPassQuestions} 题 · 重试 ${detail.metrics.retryCount} 次` : ''}</p><Button variant="secondary" onClick={() => void cancel()} disabled={detail.set.status === 'cancelling' || cancelling}>取消生成</Button></div>
         : ['failed', 'cancelled', 'interrupted'].includes(detail.set.status) ? <div className="practice-result"><span className="result-mark"><CircleAlert size={34} /></span><h2>练习生成未完成</h2><p>{detail.set.error ? backendErrorMessage(detail.set.error) : '生成任务已停止'}</p><p>已保存的模型结果不会重复请求；需要重试时会使用新的请求标识。</p><Button onClick={() => void resume()} disabled={busy}>恢复生成<RefreshCw size={17} /></Button></div>
         : detail.set.mode === 'exam' ? examNotice
         : detail.set.status === 'completed' ? <div className="practice-result"><span className="result-mark"><BookOpenCheck size={36} /></span><p>{detail.set.mode === 'random' ? '本次随机练习' : '本次针对练习'}</p>{detail.set.score === null || detail.set.maxScore === null ? <h2>已完成 {detail.set.answeredQuestions} 题</h2> : <><h2>{Math.round(detail.set.score * 10) / 10} / {detail.set.maxScore}</h2><span>实际得分</span></>}<div className="result-analysis"><div><strong>{detail.set.mode === 'random' ? '随机题组完成：不依赖方案与资料，不写知识图谱证据' : '练习与知识证据已保存'}</strong><p>{detail.set.mode === 'random' ? `共提交 ${detail.set.answeredQuestions} 题。答错的题已进入错题本（随机题组的错题不支持生成变式）。` : `共提交 ${detail.set.answeredQuestions} 题。逐题答案与资料依据可在下方查看，掌握度同时参考其他学习与复习证据。`}</p></div>{detail.set.score !== null && detail.set.maxScore !== null ? <Badge tone={detail.set.maxScore > 0 && detail.set.score === detail.set.maxScore ? 'green' : 'amber'}>得分率 {detail.set.maxScore ? Math.round(detail.set.score / detail.set.maxScore * 100) : 0}%</Badge> : <Badge tone="neutral">提示模式：不公布总分</Badge>}</div><div className="result-actions"><Button onClick={openSetup}><RefreshCw size={17} />生成新练习</Button><Button variant="secondary" onClick={() => setTab('mistakes')}>查看错题本</Button></div><details><summary>查看本组题目与解析</summary><div className="practice-citations">{detail.questions.map((item, questionIndex) => { const result = detail.answers.find(entry => entry.questionId === item.id); return <div key={item.id}><h3>{questionIndex + 1}. {item.prompt}</h3><p>{item.kind === 'choice' ? `正确选项：${typeof result?.feedback?.answer === 'number' ? item.options[result.feedback.answer] : '仅提示模式'}` : `参考答案：${result?.feedback?.answer ?? '仅提示模式'}`}</p><p>{result?.feedback?.explanation ?? result?.feedback?.hint}</p></div> })}</div></details></div>
@@ -379,7 +342,7 @@ export default function Practice({ notify, target, onTargetConsumed, onNavigate 
 
     {tab === 'subjective' && <SubjectivePractice detail={detail} history={history} plans={plans} onUpdated={setDetail} onGenerated={chooseSet} onShowObjective={() => setTab('practice')} onShowExam={() => setTab('exam')} onNavigate={onNavigate} notify={notify} draftByQuestion={subjectiveDraftsRef} />}
     {tab === 'mistakes' && <section className="surface mistakes-surface"><SectionHeader title="真实错题与下一步" description="变式达到真实掌握阈值后自动更新原错题；手动标记会单独注明。" action={<><Button variant="secondary" size="sm" onClick={() => void exportMistakes()} disabled={exportBusy}>{exportBusy ? '正在导出…' : '导出错题'}</Button>{mistakeExportPath && <RevealExport path={mistakeExportPath} />}</>} />{mistakesError && <div className="form-error" role="alert"><span>错题本读取失败：{mistakesError}</span><Button variant="secondary" size="sm" onClick={() => { setMistakesError(''); void refresh().catch(error => { setMistakesError(backendErrorMessage(error)); reportBackendError(error) }) }}>重试</Button></div>}<div className="mistake-list">{!mistakes.length && !mistakesError && <EmptyState title="还没有错题" description="提交练习后，答错的题目会显示在这里。" />}{mistakes.map(item => <div className="mistake-row" key={item.questionId}><span className="mistake-count">{item.wrongCount}<small>次错误</small></span><div><Badge tone={item.mastered ? 'green' : 'neutral'}>{item.mastered ? item.masteredQuestionId ? `变式 #${item.masteredQuestionId} 通过` : '手动标记掌握' : item.planId ? mistakeNodeTitles(item).join('、') : `随机 · 无方案锚定`}</Badge><h3>{item.prompt}</h3><p>{item.reason} · 最近错误：{new Date(item.lastWrongAt).toLocaleString()}</p></div><div className="mistake-actions"><Button variant="secondary" size="sm" onClick={() => void generateVariant(item)} disabled={busy || !item.planId} title={item.planId ? undefined : '随机题组的错题不依赖方案，不支持生成变式'}>生成变式<ChevronRight size={15} /></Button><button onClick={() => void setMastered(item)} disabled={busy}>{item.mastered ? '恢复待巩固' : '标记掌握'}</button></div></div>)}</div></section>}
-    {tab === 'exam' && <ExamWorkspace detail={detail} history={history} plans={plans} generationOutput={generationOutput} onUpdated={setDetail} onGenerated={chooseSet} notify={notify} draftByQuestion={examDraftsRef} />}
+    {tab === 'exam' && <ExamWorkspace detail={detail} history={history} plans={plans} onUpdated={setDetail} onGenerated={chooseSet} notify={notify} draftByQuestion={examDraftsRef} />}
 
     <Modal open={setupOpen} onClose={() => setSetupOpen(false)} title="生成练习"><div className="form-stack"><div role="group" aria-label="出题来源" className="pet-actions"><Button variant={setupSource === 'plan' ? 'primary' : 'secondary'} size="sm" disabled={!plans.length} title={plans.length ? undefined : '需要先采用一个学习方案'} onClick={() => setSetupSource('plan')}>按学习方案</Button><Button variant={setupSource === 'random' ? 'primary' : 'secondary'} size="sm" onClick={() => setSetupSource('random')}>随机学科</Button></div>{setupSource === 'plan' ? <><label>学习方案<select value={input.planId} onChange={event => setInput({ ...input, planId: event.target.value, stageId: null, nodeId: null })}><option value="" disabled>选择已采用的方案</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.goal}</option>)}</select></label><label>练习范围<select value={input.stageId ?? ''} onChange={event => setInput({ ...input, stageId: event.target.value || null, nodeId: null })}><option value="">整个学习方案</option>{selectedPlan?.result?.stages.map(stage => <option key={stage.id} value={stage.id}>{stage.title}</option>)}</select></label><label>针对知识节点（可选）<select value={input.nodeId ?? ''} onChange={event => setInput({ ...input, nodeId: event.target.value || null })}><option value="">当前范围的全部节点</option>{selectedPlan?.result?.stages.find(stage => stage.id === input.stageId)?.nodeIds.map(id => <option key={id} value={id}>{selectedPlan.result?.graph.nodes.find(node => node.id === id)?.title ?? id}</option>)}{!input.stageId && selectedPlan?.result?.graph.nodes.map(node => <option key={node.id} value={node.id}>{node.title}</option>)}</select></label></> : <><p className="form-help">随机题不依赖资料，因此不提供引用；答错的题会自动进入错题本，但不支持生成变式。</p><div className="form-grid"><label>学科领域<select value={input.subjectLine ?? ''} onChange={event => setInput({ ...input, subjectLine: (event.target.value || undefined) as QuestionSubject | undefined })}>{!input.subjectLine && <option value="" disabled>选择领域</option>}{(Object.keys(subjectNames) as QuestionSubject[]).map(line => <option key={line} value={line}>{subjectNames[line]}</option>)}</select></label><label>学段<select value={input.subjectStage ?? 'senior'} onChange={event => setInput({ ...input, subjectStage: event.target.value as 'junior' | 'senior' })}><option value="junior">初中</option><option value="senior">高中</option></select></label></div></>}<div className="form-grid"><label>题目数量<select value={input.count} onChange={event => setInput({ ...input, count: Number(event.target.value) })}>{[1, 5, 10, 20].map(count => <option key={count} value={count}>{count} 题</option>)}</select></label><label>难度<select value={input.difficulty} onChange={event => setInput({ ...input, difficulty: event.target.value as PracticeInput['difficulty'] })}><option value="adaptive">自适应</option><option value="basic">基础</option><option value="advanced">进阶</option><option value="comprehensive">综合</option></select></label></div><fieldset className="question-type-field"><legend>题型覆盖</legend>{(['choice', 'fill', 'short', 'essay'] as const).map(kind => <label key={kind}><input type="checkbox" checked={input.kinds.includes(kind)} onChange={event => setInput({ ...input, kinds: event.target.checked ? [...input.kinds, kind] : input.kinds.filter(item => item !== kind) })} />{{ choice: '单选 choice', fill: '填空 fill', short: '简答 short', essay: '论述 essay' }[kind]}</label>)}</fieldset><label>反馈方式<select value={input.feedbackMode} onChange={event => setInput({ ...input, feedbackMode: event.target.value as PracticeInput['feedbackMode'] })}><option value="immediate">每题提交后反馈</option><option value="deferred">全部完成后反馈</option><option value="hints">只给提示，不显示答案</option></select></label><Button onClick={() => void generate()} disabled={busy || !input.kinds.length || (setupSource === 'plan' ? !input.planId : !input.subjectLine)}>开始真实生成<ArrowRight size={17} /></Button></div></Modal>
   </div>

@@ -56,6 +56,7 @@ pub(crate) const TABLES: &[&str] = &[
     "learning_annotations",
     "project_versions",
     "practice_sets",
+    "practice_generation_metrics",
     "practice_questions",
     "practice_answers",
     "practice_mistakes",

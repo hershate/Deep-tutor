@@ -138,8 +138,21 @@ pub struct PracticeQuestion {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PracticeGenerationMetrics {
+    pub set_id: i64,
+    pub started_at: String,
+    pub first_question_at: Option<String>,
+    pub ready_at: Option<String>,
+    pub first_pass_questions: u32,
+    pub retry_count: u32,
+    pub model_calls: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PracticeSetDetail {
     pub set: PracticeSet,
+    pub metrics: Option<PracticeGenerationMetrics>,
     pub questions: Vec<PracticeQuestion>,
     pub answers: Vec<AnswerView>,
     pub answered_question_ids: Vec<i64>,
@@ -379,6 +392,17 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             question_id INTEGER PRIMARY KEY REFERENCES practice_questions(id) ON DELETE CASCADE,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS practice_generation_metrics (
+            set_id INTEGER PRIMARY KEY REFERENCES practice_sets(id) ON DELETE CASCADE,
+            started_at TEXT NOT NULL,
+            first_question_at TEXT,
+            ready_at TEXT,
+            first_pass_questions INTEGER NOT NULL DEFAULT 0,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            model_calls INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         -- 27#5：答题提交/详情/计数按 set_id 过滤 practice_answers，仅 PK+
         -- UNIQUE(question_id) 时为全表扫
         -- 53#5：报表/dashboard 按 status+created_at 窗口过滤——叠加索引消除
@@ -531,6 +555,7 @@ pub fn clear_all(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM practice_mistakes", [])?;
     conn.execute("DELETE FROM practice_bookmarks", [])?;
     conn.execute("DELETE FROM practice_questions", [])?;
+    conn.execute("DELETE FROM practice_generation_metrics", [])?;
     conn.execute("DELETE FROM practice_sets", [])?;
     conn.execute(
         "DELETE FROM learning_node_evidence WHERE kind IN ('practice', 'exam')",
@@ -1220,85 +1245,6 @@ fn generate_questions<R: Runtime>(
     } else {
         nodes
     };
-    let request_id = format!("practice-{id}-{attempt}");
-    store.conn.execute(
-        "UPDATE practice_sets SET request_id = ?1, updated_at = ?2 WHERE id = ?3 AND status IN ('generating', 'cancelling')",
-        params![request_id, now()?, id],
-    )?;
-    if state
-        .active
-        .lock()
-        .map_err(|_| BackendError::new("store_unavailable", "练习任务状态不可用"))?
-        .get(&id)
-        .is_none_or(|flag| flag.load(Ordering::Acquire))
-    {
-        return Err(BackendError::new("cancelled", "练习生成已取消"));
-    }
-    let prompt = match &plan {
-        Some(plan) => generation_prompt(
-            plan,
-            &sources,
-            &input,
-            &nodes,
-            variant.as_ref(),
-            &historical,
-        )?,
-        // v7：随机模式无方案锚定，走独立提示词（无资料无节点，citations 必空）
-        None => random_generation_prompt(&store.conn, &input, &historical)?,
-    };
-    let messages = vec![
-        ChatMessage {
-            role: "system".into(),
-            content: GENERATION_SYSTEM.into(),
-            ..Default::default()
-        },
-        ChatMessage {
-            role: "user".into(),
-            content: prompt,
-            ..Default::default()
-        },
-    ];
-    let result = providers::routing::stream_chat(
-        app,
-        &state.providers,
-        &request_id,
-        "practice",
-        Some(&provider_id),
-        &messages,
-        8192,
-        None,
-        None,
-        false,
-    )?;
-    if result.status != "done" {
-        return Err(result
-            .error
-            .unwrap_or_else(|| BackendError::new("provider_error", "练习生成请求未完成")));
-    }
-    if state
-        .active
-        .lock()
-        .map_err(|_| BackendError::new("store_unavailable", "练习任务状态不可用"))?
-        .get(&id)
-        .is_none_or(|flag| flag.load(Ordering::Acquire))
-    {
-        return Err(BackendError::new(
-            "cancelled",
-            "练习生成已取消，未写入模型结果",
-        ));
-    }
-    let drafts: QuestionDrafts = learning::pipeline::parse_model_json(&result.output)?;
-    if drafts.questions.len() != count as usize {
-        return Err(BackendError::new(
-            "invalid_model_output",
-            "模型返回的题目数量与请求不一致",
-        ));
-    }
-    // 98#2：seen 预填历史题干——模型照抄历史题即整批拒绝（与批内重复同
-    // 口径），配合提示词负约束与批次标识，跨集合重复随重试显著下降。
-    // 101#6：变式生成按惯例保留题干主干（改变设问情境/数值），原错题的
-    // 前缀在 seen 预填中会把整批变式误判重复拒绝——变式请求从预填排除
-    // 变式源集合的题干（原题全等比对保留在下方条件中）
     let variant_source_prefixes: HashSet<String> = match variant_of {
         Some(source) => {
             let prompts: Vec<String> = {
@@ -1339,141 +1285,327 @@ fn generate_questions<R: Runtime>(
             format!("{}\n{}", plan.goal, selected)
         })
         .unwrap_or_default();
+    let request_id = format!("practice-{id}-{attempt}");
+    let started_at = now()?;
     let tx = store.conn.unchecked_transaction()?;
-    // 123#3：「每类至少 1 道」只是提示词约束，模型可全返回单一类别——
-    // 按请求记录的 kinds_json 会虚标，侧栏「题型」与实际不符；按实际
-    // 题目回填（保持请求顺序，过滤未出现类别）
-    let requested_kinds: Vec<String> = serde_json::from_str(&kinds)?;
-    let mut actual_kinds: Vec<String> = Vec::new();
-    for (index, question) in drafts.questions.iter().enumerate() {
-        // 101#7：写入事务内对本方案全量（排除当前集）再查一次前缀命中——
-        // 预填窗口只取最近 200 题，且并发生成时两个 worker 在对方写入前
-        // 读 historical 互相盲区；事务串行化后的复核关掉长尾与并发两个缺口
-        let trimmed_prompt = question.prompt.trim();
-        let duplicate_in_plan: bool = match numeric_plan_id {
-            Some(numeric) => tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 AND s.id != ?2 AND substr(q.prompt, 1, 160) = substr(?3, 1, 160))",
-                params![numeric, id, trimmed_prompt],
-                |row| row.get(0),
-            )?,
-            // 随机题组查重口径：全部随机集内不重复
-            None => tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.mode = 'random' AND s.id != ?1 AND substr(q.prompt, 1, 160) = substr(?2, 1, 160))",
-                params![id, trimmed_prompt],
-                |row| row.get(0),
-            )?,
-        };
-        if !input
-            .kinds
-            .as_deref()
-            .unwrap_or_default()
-            .contains(&question.kind)
-            || trimmed_prompt.is_empty()
-            || variant
-                .as_ref()
-                .is_some_and(|source| source.prompt.trim() == trimmed_prompt)
-            || question.prompt.len() > 6000
-            || question.hint.len() > 2000
-            || question.explanation.len() > 6000
-            || (input.mode.as_deref() != Some("random") && question.node_ids.is_empty())
-            || (input.mode.as_deref() == Some("random") && !question.node_ids.is_empty())
-            || !question.node_ids.iter().all(|node| nodes.contains(node))
-            || question
-                .difficulty
-                .is_some_and(|difficulty| !(1..=5).contains(&difficulty))
-        {
-            return Err(BackendError::new(
-                "invalid_model_output",
-                "模型返回了无效或未请求的题型",
-            ));
-        }
-        // 101#6：重复单独报错并明确指出与已有题目重复（原先与无效混在
-        // 一起，用户重试无指引）；批内重复与跨集合重复同口径
-        if duplicate_in_plan || !seen.insert(trimmed_prompt.chars().take(80).collect::<String>()) {
-            return Err(BackendError::new(
-                "invalid_model_output",
-                "模型返回的题目与本方案已有题目重复，请重试生成",
-            ));
-        }
-        let rubric = subjective::specialized_rubric(
-            &question.kind,
-            input.subject_line.as_deref(),
-            &question.prompt,
-            &rubric_context,
-        )
-        .unwrap_or_else(|| question.rubric.clone());
-        match question.kind.as_str() {
-            "choice" => {
-                let index = question.answer.as_u64().ok_or_else(|| {
-                    BackendError::new("invalid_model_output", "单选题答案必须是选项下标")
-                })? as usize;
-                if question.options.len() < 2
-                    || question.options.len() > 6
-                    || index >= question.options.len()
-                    || question
-                        .options
-                        .iter()
-                        .any(|option| option.trim().is_empty())
-                {
-                    return Err(BackendError::new(
-                        "invalid_model_output",
-                        "单选题选项或答案无效",
-                    ));
-                }
-                let unique = question
-                    .options
-                    .iter()
-                    .map(|option| option.trim())
-                    .collect::<HashSet<_>>();
-                if unique.len() != question.options.len() {
-                    return Err(BackendError::new(
-                        "invalid_model_output",
-                        "单选题选项不能重复",
-                    ));
-                }
-            }
-            "fill" => {
-                if !question.options.is_empty()
-                    || question
-                        .answer
-                        .as_str()
-                        .is_none_or(|answer| answer.trim().is_empty() || answer.len() > 1000)
-                {
-                    return Err(BackendError::new("invalid_model_output", "填空题答案无效"));
-                }
-            }
-            "short" | "essay" => {
-                if !question.options.is_empty()
-                    || question
-                        .answer
-                        .as_str()
-                        .is_none_or(|answer| answer.trim().is_empty() || answer.len() > 10_000)
-                    || question.hint.trim().is_empty()
-                    || question.explanation.trim().is_empty()
-                {
-                    return Err(BackendError::new(
-                        "invalid_model_output",
-                        "主观题参考答案、提示或解析无效",
-                    ));
-                }
-                subjective::validate_rubric(&rubric)?;
-            }
-            _ => {
-                return Err(BackendError::new(
-                    "unsupported_question_kind",
-                    "模型返回了未支持的题型",
-                ))
-            }
-        }
-        validate_citations(&question.citations, &sources)?;
-        if !actual_kinds.contains(&question.kind) {
-            actual_kinds.push(question.kind.clone());
-        }
-        tx.execute(
-            "INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty, rubric_json, variant_of) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![id, index as i64, question.kind, question.prompt, serde_json::to_string(&question.options)?, serde_json::to_string(&question.answer)?, question.hint, question.explanation, serde_json::to_string(&question.citations)?, serde_json::to_string(&question.node_ids)?, question.difficulty.unwrap_or(3), serde_json::to_string(&rubric)?, input.variant_of],
-        )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO practice_generation_metrics (set_id, started_at, created_at, updated_at) VALUES (?1, ?2, ?2, ?2)",
+        params![id, started_at],
+    )?;
+    tx.commit()?;
+    if state
+        .active
+        .lock()
+        .map_err(|_| BackendError::new("store_unavailable", "练习任务状态不可用"))?
+        .get(&id)
+        .is_none_or(|flag| flag.load(Ordering::Acquire))
+    {
+        return Err(BackendError::new("cancelled", "练习生成已取消"));
     }
+    let requested_kinds: Vec<String> = serde_json::from_str(&kinds)?;
+    let first_missing: u32 = store.conn.query_row(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM practice_questions WHERE set_id = ?1",
+        params![id],
+        |row| row.get(0),
+    )?;
+    let cached_output = if first_missing == 0 {
+        providers::get_chat(&state.providers, &request_id)
+            .ok()
+            .filter(|result| result.status == "done")
+            .map(|result| result.output)
+    } else {
+        None
+    };
+    let cached_batch = cached_output
+        .as_deref()
+        .and_then(|output| learning::pipeline::parse_model_json::<QuestionDrafts>(output).ok())
+        .filter(|drafts| drafts.questions.len() == count as usize);
+    for index in first_missing..count {
+        let mut completed = false;
+        let mut last_error: Option<BackendError> = None;
+        for retry in 0..2 {
+            if state
+                .active
+                .lock()
+                .map_err(|_| BackendError::new("store_unavailable", "练习任务状态不可用"))?
+                .get(&id)
+                .is_none_or(|flag| flag.load(Ordering::Acquire))
+            {
+                return Err(BackendError::new("cancelled", "练习生成已取消"));
+            }
+            let kind = requested_kinds[index as usize % requested_kinds.len()].clone();
+            let call_input = GenerateInput {
+                count: Some(1),
+                kinds: Some(vec![kind]),
+                ..input.clone()
+            };
+            let call_request_id = if index == 0 && retry == 0 {
+                request_id.clone()
+            } else {
+                format!("{request_id}-q{index}-r{retry}")
+            };
+            let result_output = if cached_batch.is_some() {
+                cached_output.clone().unwrap_or_default()
+            } else {
+                let tx = store.conn.unchecked_transaction()?;
+                tx.execute(
+                    "UPDATE practice_sets SET request_id = ?1, updated_at = ?2 WHERE id = ?3 AND status IN ('generating', 'cancelling')",
+                    params![call_request_id, now()?, id],
+                )?;
+                tx.execute(
+                    "UPDATE practice_generation_metrics SET model_calls = model_calls + 1, retry_count = retry_count + ?1, updated_at = ?2 WHERE set_id = ?3",
+                    params![i64::from(retry > 0), now()?, id],
+                )?;
+                tx.commit()?;
+                let prompt_history: Vec<String> = {
+                    let mut values = seen.iter().cloned().collect::<Vec<_>>();
+                    values.sort();
+                    values
+                };
+                let mut prompt = match &plan {
+                    Some(plan) => generation_prompt(
+                        plan,
+                        &sources,
+                        &call_input,
+                        &nodes,
+                        variant.as_ref(),
+                        &prompt_history,
+                    )?,
+                    None => random_generation_prompt(&store.conn, &call_input, &prompt_history)?,
+                };
+                if let Some(error) = &last_error {
+                    prompt = format!("{prompt}\n上一次输出未通过原生结构校验，请修正后重新输出一题完整 JSON。错误：{}", error.message);
+                }
+                let messages = vec![
+                    ChatMessage {
+                        role: "system".into(),
+                        content: GENERATION_SYSTEM.into(),
+                        ..Default::default()
+                    },
+                    ChatMessage {
+                        role: "user".into(),
+                        content: prompt,
+                        ..Default::default()
+                    },
+                ];
+                let result = match providers::routing::stream_chat(
+                    app,
+                    &state.providers,
+                    &call_request_id,
+                    "practice",
+                    Some(&provider_id),
+                    &messages,
+                    4096,
+                    None,
+                    None,
+                    false,
+                ) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        last_error = Some(error);
+                        continue;
+                    }
+                };
+                if result.status != "done" {
+                    last_error = Some(result.error.unwrap_or_else(|| {
+                        BackendError::new("provider_error", "练习生成请求未完成")
+                    }));
+                    continue;
+                }
+                result.output
+            };
+            if state
+                .active
+                .lock()
+                .map_err(|_| BackendError::new("store_unavailable", "练习任务状态不可用"))?
+                .get(&id)
+                .is_none_or(|flag| flag.load(Ordering::Acquire))
+            {
+                return Err(BackendError::new(
+                    "cancelled",
+                    "练习生成已取消，未写入模型结果",
+                ));
+            }
+            let validated = (|| -> Result<_> {
+                let drafts: QuestionDrafts = learning::pipeline::parse_model_json(&result_output)?;
+                let expected = if cached_batch.is_some() {
+                    count as usize
+                } else {
+                    1
+                };
+                if drafts.questions.len() != expected {
+                    return Err(BackendError::new(
+                        "invalid_model_output",
+                        "模型返回的题目数量与请求不一致",
+                    ));
+                }
+                let question = if cached_batch.is_some() {
+                    &drafts.questions[index as usize]
+                } else {
+                    &drafts.questions[0]
+                };
+                let tx = store.conn.unchecked_transaction()?;
+                let trimmed_prompt = question.prompt.trim();
+                let duplicate_in_plan: bool = match numeric_plan_id {
+                    Some(numeric) => tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.plan_id = ?1 AND s.id != ?2 AND substr(q.prompt, 1, 160) = substr(?3, 1, 160))",
+                        params![numeric, id, trimmed_prompt],
+                        |row| row.get(0),
+                    )?,
+                    None => tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM practice_questions q JOIN practice_sets s ON s.id = q.set_id WHERE s.mode = 'random' AND s.id != ?1 AND substr(q.prompt, 1, 160) = substr(?2, 1, 160))",
+                        params![id, trimmed_prompt],
+                        |row| row.get(0),
+                    )?,
+                };
+                if !call_input
+                    .kinds
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains(&question.kind)
+                    || trimmed_prompt.is_empty()
+                    || variant
+                        .as_ref()
+                        .is_some_and(|source| source.prompt.trim() == trimmed_prompt)
+                    || question.prompt.len() > 6000
+                    || question.hint.len() > 2000
+                    || question.explanation.len() > 6000
+                    || (call_input.mode.as_deref() != Some("random")
+                        && question.node_ids.is_empty())
+                    || (call_input.mode.as_deref() == Some("random")
+                        && !question.node_ids.is_empty())
+                    || !question.node_ids.iter().all(|node| nodes.contains(node))
+                    || question
+                        .difficulty
+                        .is_some_and(|difficulty| !(1..=5).contains(&difficulty))
+                {
+                    return Err(BackendError::new(
+                        "invalid_model_output",
+                        "模型返回了无效或未请求的题型",
+                    ));
+                }
+                let prompt_prefix = trimmed_prompt.chars().take(80).collect::<String>();
+                if duplicate_in_plan || seen.contains(&prompt_prefix) {
+                    return Err(BackendError::new(
+                        "invalid_model_output",
+                        "模型返回的题目与本方案已有题目重复，请重试生成",
+                    ));
+                }
+                let rubric = subjective::specialized_rubric(
+                    &question.kind,
+                    call_input.subject_line.as_deref(),
+                    &question.prompt,
+                    &rubric_context,
+                )
+                .unwrap_or_else(|| question.rubric.clone());
+                match question.kind.as_str() {
+                    "choice" => {
+                        let answer = question.answer.as_u64().ok_or_else(|| {
+                            BackendError::new("invalid_model_output", "单选题答案必须是选项下标")
+                        })? as usize;
+                        if question.options.len() < 2
+                            || question.options.len() > 6
+                            || answer >= question.options.len()
+                            || question
+                                .options
+                                .iter()
+                                .any(|option| option.trim().is_empty())
+                        {
+                            return Err(BackendError::new(
+                                "invalid_model_output",
+                                "单选题选项或答案无效",
+                            ));
+                        }
+                        let unique = question
+                            .options
+                            .iter()
+                            .map(|option| option.trim())
+                            .collect::<HashSet<_>>();
+                        if unique.len() != question.options.len() {
+                            return Err(BackendError::new(
+                                "invalid_model_output",
+                                "单选题选项不能重复",
+                            ));
+                        }
+                    }
+                    "fill" => {
+                        if !question.options.is_empty()
+                            || question.answer.as_str().is_none_or(|answer| {
+                                answer.trim().is_empty() || answer.len() > 1000
+                            })
+                        {
+                            return Err(BackendError::new(
+                                "invalid_model_output",
+                                "填空题答案无效",
+                            ));
+                        }
+                    }
+                    "short" | "essay" => {
+                        if !question.options.is_empty()
+                            || question.answer.as_str().is_none_or(|answer| {
+                                answer.trim().is_empty() || answer.len() > 10_000
+                            })
+                            || question.hint.trim().is_empty()
+                            || question.explanation.trim().is_empty()
+                        {
+                            return Err(BackendError::new(
+                                "invalid_model_output",
+                                "主观题参考答案、提示或解析无效",
+                            ));
+                        }
+                        subjective::validate_rubric(&rubric)?;
+                    }
+                    _ => {
+                        return Err(BackendError::new(
+                            "unsupported_question_kind",
+                            "模型返回了未支持的题型",
+                        ));
+                    }
+                }
+                validate_citations(&question.citations, &sources)?;
+                tx.execute(
+                    "INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty, rubric_json, variant_of) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    params![id, index as i64, question.kind, question.prompt, serde_json::to_string(&question.options)?, serde_json::to_string(&question.answer)?, question.hint, question.explanation, serde_json::to_string(&question.citations)?, serde_json::to_string(&question.node_ids)?, question.difficulty.unwrap_or(3), serde_json::to_string(&rubric)?, call_input.variant_of],
+                )?;
+                tx.execute(
+                    "UPDATE practice_sets SET max_score = ?1, updated_at = ?2 WHERE id = ?3 AND status = 'generating'",
+                    params![count, now()?, id],
+                )?;
+                tx.execute(
+                    "UPDATE practice_generation_metrics SET first_question_at = COALESCE(first_question_at, ?1), first_pass_questions = first_pass_questions + ?2, updated_at = ?1 WHERE set_id = ?3",
+                    params![now()?, i64::from(retry == 0), id],
+                )?;
+                let event = Store::event(
+                    &tx,
+                    "practice.question_ready",
+                    json!({"setId": id, "position": index, "count": count}),
+                )?;
+                tx.commit()?;
+                Ok((event, prompt_prefix))
+            })();
+            match validated {
+                Ok((event, prompt_prefix)) => {
+                    seen.insert(prompt_prefix);
+                    emit(app, &event);
+                    completed = true;
+                    break;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        if !completed {
+            return Err(last_error.unwrap_or_else(|| {
+                BackendError::new("invalid_model_output", "模型输出未通过逐题校验")
+            }));
+        }
+    }
+    let actual_kinds: Vec<String> = {
+        let mut statement = store
+            .conn
+            .prepare("SELECT DISTINCT kind FROM practice_questions WHERE set_id = ?1")?;
+        let rows = statement.query_map(params![id], |row| row.get::<_, String>(0))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()?
+    };
     let ordered_kinds: Vec<String> = requested_kinds
         .iter()
         .filter(|kind| actual_kinds.contains(kind))
@@ -1484,10 +1616,7 @@ fn generate_questions<R: Runtime>(
     } else {
         ordered_kinds
     };
-    // 47#1：考试计时不再从「生成完成」起算——生成耗时（数十秒到数分钟，
-    // 失败重试双倍）与学生等待都吃掉考试时长，超时即 exam_deadline_exceeded
-    // 拒答。exam_started_at/exam_deadline 留空，待学生首次拉卷时
-    // 惰性起算（start_exam_timer）；从未开考的试卷也不再有过期悬空态
+    let tx = store.conn.unchecked_transaction()?;
     let changed = tx.execute(
         "UPDATE practice_sets SET status = 'ready', max_score = ?1, kinds_json = ?2, error_code = NULL, error_message = NULL, updated_at = ?3, exam_started_at = NULL, exam_deadline = NULL WHERE id = ?4 AND status = 'generating'",
         params![count, serde_json::to_string(&effective_kinds)?, now()?, id],
@@ -1498,6 +1627,10 @@ fn generate_questions<R: Runtime>(
             "练习生成已取消，未写入模型结果",
         ));
     }
+    tx.execute(
+        "UPDATE practice_generation_metrics SET ready_at = ?1, updated_at = ?1 WHERE set_id = ?2",
+        params![now()?, id],
+    )?;
     let event = Store::event(
         &tx,
         "practice.generation_completed",
@@ -1743,8 +1876,22 @@ pub fn detail(state: &PracticeState, id: i64) -> Result<PracticeSetDetail> {
         .query_map(params![id], |row| row.get(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let (exam_expired, exam_remaining_seconds) = exams::remaining(&set)?;
+    let metrics = store.conn.query_row(
+        "SELECT set_id, started_at, first_question_at, ready_at, first_pass_questions, retry_count, model_calls FROM practice_generation_metrics WHERE set_id = ?1",
+        params![id],
+        |row| Ok(PracticeGenerationMetrics {
+            set_id: row.get(0)?,
+            started_at: row.get(1)?,
+            first_question_at: row.get(2)?,
+            ready_at: row.get(3)?,
+            first_pass_questions: row.get::<_, i64>(4)?.max(0) as u32,
+            retry_count: row.get::<_, i64>(5)?.max(0) as u32,
+            model_calls: row.get::<_, i64>(6)?.max(0) as u32,
+        }),
+    ).optional()?;
     Ok(PracticeSetDetail {
         set,
+        metrics,
         questions,
         answers,
         answered_question_ids,

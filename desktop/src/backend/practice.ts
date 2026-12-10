@@ -73,8 +73,18 @@ export type PracticeAnswer = {
     citations?: { materialId: number; quote: string }[]
   } | null
 }
+export type PracticeGenerationMetrics = {
+  setId: number
+  startedAt: string
+  firstQuestionAt: string | null
+  readyAt: string | null
+  firstPassQuestions: number
+  retryCount: number
+  modelCalls: number
+}
 export type PracticeDetail = {
   set: PracticeSet
+  metrics: PracticeGenerationMetrics | null
   questions: PracticeQuestion[]
   answers: PracticeAnswer[]
   answeredQuestionIds: number[]

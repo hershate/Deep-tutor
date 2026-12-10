@@ -29,7 +29,7 @@ pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
 /// v8（秘境闯关 Phase 3 切片 C）：新增 game_dungeon_runs
 /// v9（祈愿与装备 Phase 4）：新增 game_inventory/game_gacha_state/game_gacha_history
 /// v10（技能与转职 Phase 5/6）：新增 game_skills；game_pets 增 appearance_json/carried_skills
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 static STORE_OPEN_LOCK: Mutex<()> = Mutex::new(());
 // 107#5：每路径一次性的「schema 已就绪」登记——首开（迁移/schema 建立/
 // user1 整库迁移段）持全局锁，同路径后续打开跳锁；原实现无条件持锁，

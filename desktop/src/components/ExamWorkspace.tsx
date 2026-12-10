@@ -12,7 +12,6 @@ type Props = {
   detail: PracticeDetail | null
   history: PracticeSet[]
   plans: LearningPlan[]
-  generationOutput: string
   onUpdated: (detail: PracticeDetail) => void
   onGenerated: (detail: PracticeDetail) => void
   notify: (message: string) => void
@@ -23,7 +22,7 @@ type Props = {
 const kindNames: Record<QuestionKind, string> = { choice: '单选', fill: '填空', short: '简答', essay: '论述' }
 const initialInput: PracticeInput = { planId: '', stageId: null, count: 5, difficulty: 'comprehensive', feedbackMode: 'deferred', kinds: ['choice', 'fill', 'short', 'essay'], mode: 'exam', timeLimitMinutes: 45, passScorePercent: 80 }
 
-export default function ExamWorkspace({ detail, history, plans, generationOutput, onUpdated, onGenerated, notify, draftByQuestion }: Props) {
+export default function ExamWorkspace({ detail, history, plans, onUpdated, onGenerated, notify, draftByQuestion }: Props) {
   const [index, setIndex] = useState(0)
   // 28#2：草稿与选项按题暂存——翻题不再静默丢弃未保存作答（论述长文一次误点即丢）
   const [selected, setSelected] = useState<number | null>(null)
@@ -46,7 +45,7 @@ export default function ExamWorkspace({ detail, history, plans, generationOutput
   // 只认 grading/cancelling 会让按钮亮着可点；题面上的「恢复评分」入口
   // 才是这些状态的出路
   const pending = exam?.answers.some(item => item.status !== 'done') ?? false
-  const activeRequest = exam && ['generating', 'cancelling'].includes(exam.set.status) ? exam.set.requestId : answer && ['grading', 'cancelling'].includes(answer.status) ? answer.requestId : null
+  const activeRequest = answer && ['grading', 'cancelling'].includes(answer.status) ? answer.requestId : null
   const completed = exam?.set.status === 'completed'
   const selectedValue = selected ?? (typeof answer?.response === 'number' ? answer.response : null)
   const percentage = exam && (exam.set.maxScore ?? 0) > 0 ? (exam.set.score ?? 0) / (exam.set.maxScore ?? 1) * 100 : 0
@@ -221,7 +220,7 @@ export default function ExamWorkspace({ detail, history, plans, generationOutput
   const intro = <section className="surface exam-intro"><Badge tone="blue">阶段测评</Badge><h2>创建一份真实模拟考试</h2><p>按已采用学习方案生成试题，辅助资料可选。题目就绪后首次打开试卷才开始计时，交卷后统一查看答案、评分和知识证据。</p><div className="exam-facts"><div><FileQuestion size={20} /><strong>5–20 题</strong><span>四种题型可组合</span></div><div><Clock3 size={20} /><strong>1–240 分钟</strong><span>绝对截止时间，重启不重置</span></div></div><p className="form-help">交卷时未作答按 0 分计，并明确标记为未作答；正在评分的作答不会伪造为完成。</p><Button size="lg" onClick={() => setSetupOpen(true)} disabled={!plans.length} title={plans.length ? undefined : '先在「方案生成」创建并采用一份学习方案；辅助资料可选'}>配置模拟考试<ArrowRight size={17} /></Button>{!plans.length && <p className="form-help">按钮暂不可用：需要先在「方案生成」创建并采用学习方案；辅助资料可选。</p>}</section>
 
   return <div className="exam-layout"><div>
-    {!exam ? intro : ['generating', 'cancelling'].includes(exam.set.status) ? <section className="surface exam-intro"><h2>{exam.set.status === 'cancelling' ? '正在取消试卷生成' : '正在生成真实试卷'}</h2><p>{plan?.goal ?? exam.set.planId} · 第 {exam.set.attempt} 次尝试</p><pre className="streaming-output">{output || generationOutput || '等待模型返回试题…'}</pre><Button variant="secondary" onClick={() => void cancelGeneration()} disabled={busy || exam.set.status === 'cancelling'}>{busy ? '正在取消…' : '取消生成'}</Button></section>
+    {!exam ? intro : ['generating', 'cancelling'].includes(exam.set.status) ? <section className="surface exam-intro"><h2>{exam.set.status === 'cancelling' ? '正在取消试卷生成' : '正在生成真实试卷'}</h2><p>{plan?.goal ?? exam.set.planId} · 第 {exam.set.attempt} 次尝试</p><p>已校验 {exam.questions.length} / {exam.set.totalQuestions} 题，整组就绪后首次打开试卷才开始计时；不会展示模型原始输出。</p><Button variant="secondary" onClick={() => void cancelGeneration()} disabled={busy || exam.set.status === 'cancelling'}>{busy ? '正在取消…' : '取消生成'}</Button></section>
     : ['failed', 'cancelled', 'interrupted'].includes(exam.set.status) ? <section className="surface exam-intro"><CircleAlert size={30} /><h2>试卷生成未完成</h2><p>{exam.set.error ? backendErrorMessage(exam.set.error) : '生成已停止'}</p><Button onClick={() => void resumeGeneration()}>恢复生成<RefreshCw size={17} /></Button></section>
     : <section className="surface question-surface">
       <div className="question-top"><div><Badge tone="blue">模拟考试</Badge><span>{plan?.goal ?? exam.set.planId}</span></div><span role="timer" aria-label={completed ? '已交卷' : `考试剩余时间 ${time}`}>{completed ? '已交卷' : exam.examRemainingSeconds == null ? '不计时' : `剩余 ${time}`} {/* 150#4：无时限路径不再显示「剩余 00:00」 */}</span></div>

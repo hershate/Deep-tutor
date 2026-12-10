@@ -48,9 +48,9 @@ sequenceDiagram
 1. 解析根库或 `users/{user_id}/` 工作区库路径。
 2. 首次打开路径时持有全局打开锁；同路径后续打开通过进程内登记跳过该锁。首位用户旧库迁移仍在首开临界区内完成。
 3. 启用 WAL、`foreign_keys=ON`、`busy_timeout=10000`、`synchronous=NORMAL`。
-4. 读取 `PRAGMA user_version` 和 `meta.schema_version`，两者最大值高于 `SCHEMA_VERSION=14` 时返回 `unsupported_schema`。
+4. 读取 `PRAGMA user_version` 和 `meta.schema_version`，两者最大值高于 `SCHEMA_VERSION=15` 时返回 `unsupported_schema`。
 5. 建立 `kv`、`meta`、`revisions`、`events` 及事件表达式索引。
-6. 对 `sqlite_master` 计算完整 schema 指纹。指纹与记录不同，或记录版本低于代码版本时，执行 15 个模块的幂等 `migrate`，再写入新指纹和版本。
+6. 对 `sqlite_master` 计算完整 schema 指纹。指纹与记录不同，或记录版本低于代码版本时，执行 16 个模块的幂等 `migrate`，再写入新指纹和版本。
 7. `PRAGMA user_version` 按兼容惯例写 1；实际代码版本保存在 `meta.schema_version`。
 
 ```mermaid
@@ -228,6 +228,12 @@ ZIP 使用两阶段流式导入：第一阶段逐条读取、校验并释放，�
 测试回环例外只在 `cfg(test)` 中编译。
 
 ## 9. 判分、考试与复习
+
+### 9.0 逐题生成与生成指标
+
+- 每题使用独立请求 ID 与最多两次尝试，题型按请求顺序轮转；首题落库即发 `practice.question_ready`，全部题目通过后才进入 `ready`。
+- `practice_generation_metrics`（v15）记录首题与整组时间、一次通过数、重试数和模型调用数，并纳入备份。单题失败保留已通过题，恢复从缺失位置继续。
+- 恢复时若同一请求已有完整且数量匹配的旧批次输出，逐题复用校验落盘，不新增上游调用。页面展示已校验题目与指标，不展示模型原始输出。
 
 ### 9.1 客观题和主观题
 

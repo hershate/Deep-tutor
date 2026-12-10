@@ -192,13 +192,18 @@ fn model_server(
                         ],
                     }]})
                 } else {
+                    let nonce = request
+                        .split("生成批次标识：")
+                        .nth(1)
+                        .and_then(|rest| rest.split('\n').next())
+                        .unwrap_or("0");
                     let questions = (0..3).map(|index| json!({
-                        "kind": "choice", "prompt": format!("变式情境 {}：在证据出现前应先确定什么？", index + 1),
+                        "kind": "choice", "prompt": format!("变式情境 {}：在证据出现前应先确定什么？（批次 {nonce}）", index + 1),
                         "options": ["先验概率", "与证据无关的信息"], "answer": 0,
                         "hint": "考虑证据出现前的判断", "explanation": "新情境仍然检查先验概率的含义。",
                         "citations": [{"materialId": material_id, "quote": "先验概率"}], "nodeIds": ["prob"], "difficulty": 2,
                     })).collect::<Vec<_>>();
-                    json!({"questions": questions})
+                    json!({"questions": if request.contains("生成 1 道") { vec![questions[0].clone()] } else { questions }})
                 }
             } else if request.contains("题目类别：subjective") {
                 let rubric = json!([
@@ -217,7 +222,12 @@ fn model_server(
                     "hint": "从判断的起点和更新过程展开", "explanation": "回答应形成完整论证并联系资料依据。",
                     "citations": [{"materialId": material_id, "quote": "后验概率"}], "nodeIds": ["bayes"], "difficulty": 3, "rubric": rubric,
                 });
-                json!({"questions": if request.contains("生成 1 道") { vec![short] } else { vec![short, essay] }})
+                let single = if request.contains("Some([\\\"essay\\\"])") {
+                    vec![essay.clone()]
+                } else {
+                    vec![short.clone()]
+                };
+                json!({"questions": if request.contains("生成 1 道") { single } else { vec![short, essay] }})
             } else {
                 let quote = if invalid_citation {
                     "并非资料中的引用"
@@ -243,7 +253,12 @@ fn model_server(
                     "answer": "后验概率", "hint": "它是更新后的判断", "explanation": "资料中的后验概率对应更新后的判断。",
                     "citations": if material_id > 0 { json!([{"materialId": material_id, "quote": "后验概率"}]) } else { json!([]) }, "nodeIds": ["bayes"], "difficulty": 2,
                 });
-                json!({"questions": if request.contains("生成 1 道") { vec![choice] } else { vec![choice, fill] }})
+                let single = if request.contains("Some([\\\"fill\\\"])") {
+                    vec![fill.clone()]
+                } else {
+                    vec![choice.clone()]
+                };
+                json!({"questions": if request.contains("生成 1 道") { single } else { vec![choice, fill] }})
             }
         } else if request.contains("构建知识图谱") {
             json!({"nodes": [
@@ -367,6 +382,102 @@ fn wait_set(state: &PracticeState, id: i64) -> PracticeSetDetail {
         assert!(Instant::now() < deadline, "练习生成未在限时内结束");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn practice_generation_metrics_are_migrated_and_included_in_backups() {
+    let store = Store::in_memory().unwrap();
+    let version: String = store
+        .conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, "15");
+    let table_exists: bool = store.conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'practice_generation_metrics')", [], |row| row.get(0)).unwrap();
+    assert!(table_exists);
+    assert!(crate::backend::backup::TABLES.contains(&"practice_generation_metrics"));
+}
+
+#[test]
+fn per_question_generation_exposes_progress_and_retries_only_invalid_question() {
+    let (app, state, _server, plan_id) = prepare();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_in_server = calls.clone();
+    let server = server(move |request, stream| {
+        let index = calls_in_server.fetch_add(1, Ordering::SeqCst);
+        let body = if index == 0 {
+            json!({"questions": [{"kind":"short","prompt":"无效题型","options":[],"answer":"答案","hint":"提示","explanation":"解析","citations":[],"nodeIds":["prob"],"rubric":[]}]})
+        } else if index == 1 {
+            json!({"questions": [{"kind":"choice","prompt":"首题：先验概率是什么？","options":["先验概率","条件概率"],"answer":0,"hint":"判断起点","explanation":"先验概率定义","citations":[{"materialId":1,"quote":"先验概率"}],"nodeIds":["prob"],"difficulty":2}]})
+        } else {
+            std::thread::sleep(Duration::from_millis(300));
+            json!({"questions": [{"kind":"fill","prompt":"第二题：结合新证据后更新的概率称为什么？","options":[],"answer":"后验概率","hint":"更新后的判断","explanation":"后验概率定义","citations":[{"materialId":1,"quote":"后验概率"}],"nodeIds":["bayes"],"difficulty":2}]})
+        };
+        let event =
+            serde_json::to_string(&json!({"choices": [{"delta": {"content": body.to_string()}}]}))
+                .unwrap();
+        response(stream, "200 OK", &format!("data: {event}\n\ndata: {{\"usage\":{{\"prompt_tokens\":12,\"completion_tokens\":33}},\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"));
+    });
+    let profile = providers::upsert(
+        app.handle(),
+        &state.providers,
+        ProfileInput {
+            id: None,
+            name: "逐题测试".into(),
+            preset: Some("custom".into()),
+            kind: "本地模型".into(),
+            protocol: "OpenAI Chat".into(),
+            base_url: server.url(),
+            default_model: "test-model".into(),
+            models: vec!["test-model".into()],
+            enabled: Some(true),
+            note: None,
+            api_key: Some("practice-test-token".into()),
+        },
+    )
+    .unwrap();
+    providers::set_active(app.handle(), &state.providers, &profile.id).unwrap();
+    let started = generate(
+        app.handle(),
+        &state,
+        input(&plan_id, 2, vec!["choice", "fill"], "immediate"),
+    )
+    .unwrap();
+    let partial = loop {
+        let current = detail(&state, started.set.id).unwrap();
+        if current.questions.len() == 1 || current.set.status != "generating" {
+            break current;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(partial.set.status, "generating");
+    assert_eq!(partial.questions.len(), 1, "首题校验通过即应可见");
+    assert_eq!(partial.questions[0].prompt, "首题：先验概率是什么？");
+    let completed = wait_set(&state, started.set.id);
+    assert_eq!(completed.set.status, "ready");
+    assert_eq!(completed.questions.len(), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "只有无效题重试");
+    let store = state.store().unwrap();
+    let (model_calls, retries, first_pass, first_at, ready_at): (i64, i64, i64, Option<String>, Option<String>) = store.conn.query_row(
+        "SELECT model_calls, retry_count, first_pass_questions, first_question_at, ready_at FROM practice_generation_metrics WHERE set_id = ?1",
+        params![started.set.id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+    ).unwrap();
+    assert_eq!(model_calls, 3);
+    assert_eq!(retries, 1);
+    assert_eq!(first_pass, 1);
+    assert!(first_at.is_some() && ready_at.is_some());
+    let ready_events = store
+        .events_since(0)
+        .unwrap()
+        .events
+        .into_iter()
+        .filter(|event| event.kind == "practice.question_ready")
+        .count();
+    assert_eq!(ready_events, 2);
 }
 
 #[test]
@@ -495,7 +606,7 @@ fn objective_questions_use_real_citations_answers_mistakes_and_evidence() {
     assert_eq!(generated.questions[0].hint, "注意证据出现之前的时间点");
     assert_eq!(generated.questions[0].citations[0].quote, "先验概率");
     assert_eq!(generated.questions[1].citations[0].quote, "后验概率");
-    assert_eq!(server.request_count(), calls + 1);
+    assert_eq!(server.request_count(), calls + 2);
     let choice = generated.questions[0].id;
     assert_eq!(
         ipc(
@@ -820,15 +931,15 @@ fn invalid_citations_roll_back_generation_and_resume_uses_a_new_attempt() {
     assert_eq!(failed.set.status, "failed");
     assert_eq!(failed.set.error.unwrap().code, "citation_mismatch");
     assert!(failed.questions.is_empty());
-    assert_eq!(server.request_count(), calls + 1);
+    assert_eq!(server.request_count(), calls + 2);
     resume(app.handle(), &state, started.set.id).unwrap();
     let failed = wait_set(&state, started.set.id);
     assert_eq!(failed.set.attempt, 2);
     assert_eq!(
         failed.set.request_id.as_deref(),
-        Some(format!("practice-{}-2", started.set.id).as_str())
+        Some(format!("practice-{}-2-q0-r1", started.set.id).as_str())
     );
-    assert_eq!(server.request_count(), calls + 2);
+    assert_eq!(server.request_count(), calls + 4);
 }
 
 #[test]
@@ -879,7 +990,7 @@ fn cancellation_stops_upstream_resume_and_reset_waits_for_workers() {
     let recovered = wait_set(&state, started.set.id);
     assert_eq!(recovered.set.status, "ready");
     assert_eq!(recovered.set.attempt, 2);
-    assert_eq!(server.request_count(), calls + 2);
+    assert_eq!(server.request_count(), calls + 3);
     gate.store(false, Ordering::Release);
     let another = generate(
         app.handle(),

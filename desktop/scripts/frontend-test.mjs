@@ -1696,3 +1696,18 @@ test('学习主线 M5：首次配置剔除密钥并复用供应商预设与真�
   assert.ok(panel.includes('backend.startLearningPlan'))
   assert.ok(!panel.includes('localStorage'))
 })
+
+test('学习主线 M6：逐题显示与指标替代原始模型流', () => {
+  const practice = stripLineComments(readSource('../src/pages/Practice.tsx'))
+  const exam = stripLineComments(readSource('../src/components/ExamWorkspace.tsx'))
+  const client = readSource('../src/backend/practice.ts')
+  assert.ok(practice.includes('已校验 {detail.questions.length} / {detail.set.totalQuestions} 题'))
+  assert.ok(practice.includes('partial-question-list'))
+  assert.ok(practice.includes('firstLatency'))
+  assert.ok(practice.includes('detail.metrics.firstPassQuestions'))
+  assert.ok(!practice.includes('实时模型输出'))
+  assert.ok(!practice.includes('getProviderChat'))
+  assert.ok(!exam.includes('generationOutput'))
+  assert.ok(exam.includes('已校验 {exam.questions.length} / {exam.set.totalQuestions} 题'))
+  assert.ok(client.includes('PracticeGenerationMetrics'))
+})
