@@ -4,6 +4,7 @@ import { Badge, Button, EmptyState, LineChart, MiniBars, ProgressBar, RevealExpo
 import { CalendarReport, PlanReport } from '../components/ReportViews'
 import { backendErrorMessage, onBackendEvent, reportBackendError } from '../backend/client'
 import { reportsBackend } from '../backend/reports'
+import { engagementBackend } from '../backend/engagement'
 import type { LearningReport, CalendarReport as CalendarData, TrendPoint } from '../backend/reports'
 
 const periods = [{ id: '4w', label: '近 4 周' }, { id: '8w', label: '近 8 周' }, { id: 'semester', label: '本学期' }]
@@ -17,7 +18,7 @@ function Trend({ points }: { points: TrendPoint[] }) {
   return points.length > 1 ? <LineChart values={values} labels={labels} /> : <MiniBars values={values} labels={labels} />
 }
 
-export default function Reports({ notify, onOpenPlan }: { notify: (message: string) => void; onOpenPlan: (planId: string) => void }) {
+export default function Reports({ notify, target, onTargetConsumed, onOpenPlan }: { notify: (message: string) => void; target?: { planId: string; stageId: string } | null; onTargetConsumed?: () => void; onOpenPlan: (planId: string) => void }) {
   const [period, setPeriod] = useState('8w')
   const [view, setView] = useState('总览')
   const [report, setReport] = useState<LearningReport | null>(null)
@@ -27,6 +28,17 @@ export default function Reports({ notify, onOpenPlan }: { notify: (message: stri
   // 134#10：导出落盘路径——供「在资源管理器中显示」定位（后端已登记回执）
   const [exportPath, setExportPath] = useState('')
   const [selected, setSelected] = useState<string[]>([])
+  const reportReadInFlight = useRef('')
+  useEffect(() => { if (target) setView('按方案') }, [target])
+  useEffect(() => {
+    if (!target || !report) return
+    const id = `stage-report:${target.planId.replace(/^plan-/, '')}:${target.stageId}`
+    if (reportReadInFlight.current === id) return
+    reportReadInFlight.current = id
+    void engagementBackend.markRead(id)
+      .then(() => onTargetConsumed?.())
+      .catch(error => { reportReadInFlight.current = ''; reportBackendError(error, 'write') })
+  }, [target, report, onTargetConsumed])
 
   // 28#4：序号守卫——切周期/事件风暴期并发刷新先发后至时，旧响应不得
   // 覆盖新周期的数据（tab 与图表短暂错配）

@@ -316,6 +316,30 @@ pub fn set_reading<R: Runtime>(
     )?;
     // 激励层：阶段首次标记完成发源能（新知口径）并伴随少量能量；
     // 反复切换由 (source_type, ref_id) 幂等挡住，只有首次完成入账
+    let report_event = if completed && !previous.completed {
+        let notification_id = format!("stage-report:{id}:{stage_id}");
+        let title = plan
+            .result
+            .as_ref()
+            .and_then(|result| result.stages.iter().find(|stage| stage.id == stage_id))
+            .map(|stage| stage.title.as_str())
+            .unwrap_or("当前阶段");
+        crate::backend::engagement::add_notification(
+            &tx,
+            &notification_id,
+            "report",
+            &format!("「{title}」阶段报告已准备好"),
+            "报告由真实学习记录生成，查看后标记为已读。",
+            "reports",
+        )?;
+        Some(Store::event(
+            &tx,
+            "notifications.created",
+            json!({"id": notification_id}),
+        )?)
+    } else {
+        None
+    };
     if completed && !previous.completed {
         // G-10（S2）：奖励事件随本函数事件在 commit 后统一 emit
         reward_events.extend(crate::backend::game::grant_relaxed(
@@ -340,6 +364,9 @@ pub fn set_reading<R: Runtime>(
     )?;
     tx.commit()?;
     emit(app, &event);
+    if let Some(event) = report_event {
+        emit(app, &event);
+    }
     for event in reward_events {
         emit(app, &event);
     }

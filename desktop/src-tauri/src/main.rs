@@ -312,6 +312,7 @@ fn main() {
             engagement::commands::save_learning_profile,
             engagement::commands::restart_learning_diagnostic,
             engagement::commands::get_dashboard,
+            engagement::commands::get_next_action,
             planning::commands::get_plan_overview,
             planning::commands::get_plan_alternatives,
             planning::commands::apply_plan_intensity,

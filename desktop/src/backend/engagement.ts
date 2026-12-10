@@ -45,6 +45,13 @@ export type LearningProfile = {
   diagnosticStartedAt: string | null
 }
 export type DashboardTask = { title: string; detail: string; minutes: number; kind: string }
+export type NextActionTarget = { page: PageId; planId: string | null; stageId: string | null; nodeId: string | null; setId: number | null }
+export type NextAction = {
+  state: 'provider_missing' | 'plan_missing' | 'review_due' | 'scheduled_study' | 'practice_pending' | 'mistake_pending' | 'report_unread' | 'free'
+  action: 'configure_provider' | 'create_plan' | 'review' | 'study' | 'practice' | 'variant' | 'report' | 'free'
+  target: NextActionTarget
+  reason: string
+}
 export type DashboardItem = { kind: string; title: string; detail: string; date: string; page: PageId }
 export type DashboardOverview = {
   name: string
@@ -74,4 +81,5 @@ export const engagementBackend = {
   saveProfile: (input: LearningProfile) => invoke<LearningProfile>('save_learning_profile', { input }),
   restartDiagnostic: () => invoke<LearningProfile>('restart_learning_diagnostic'),
   dashboard: () => invoke<DashboardOverview>('get_dashboard'),
+  nextAction: () => invoke<NextAction>('get_next_action'),
 }

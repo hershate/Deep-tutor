@@ -40,6 +40,7 @@ fn setup() -> (tauri::App<tauri::test::MockRuntime>, LearningState) {
             commands::save_learning_profile,
             commands::restart_learning_diagnostic,
             commands::get_dashboard,
+            commands::get_next_action,
             crate::backend::review::commands::create_review_card,
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -106,6 +107,102 @@ fn insert_plan(store: &Store) {
     store.conn.execute("INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at) VALUES (1, 'node-1', 'practice.objective', 1, 1, '{}', ?1)", params![now]).unwrap();
 }
 
+fn enable_provider(store: &Store) {
+    let now = timestamp(now().unwrap()).unwrap();
+    store.conn.execute(
+        "INSERT INTO provider_profiles (name, preset, kind, protocol, base_url, default_model, models_json, enabled, created_at, updated_at) VALUES ('真实模型', 'custom', 'remote', 'openai_chat', 'https://example.com/v1', 'model', '[\"model\"]', 1, ?1, ?1)",
+        params![now],
+    ).unwrap();
+}
+
+fn insert_today_schedule(store: &Store) {
+    store.conn.execute(
+        "INSERT INTO learning_plan_schedule_tasks (plan_id, task_id, date, stage_id, node_ids_json, minutes) VALUES (1, 1, ?1, 'stage-1', '[\"node-1\"]', 20)",
+        params![crate::backend::store::now_local().date().to_string()],
+    ).unwrap();
+}
+
+#[test]
+fn next_action_covers_every_state_and_priority() {
+    let (app, learning) = setup();
+    let store = learning.store().unwrap();
+    let next = || ipc(&app, "get_next_action", json!({})).unwrap();
+
+    assert_eq!(next()["state"], "provider_missing");
+    assert_eq!(next()["action"], "configure_provider");
+
+    enable_provider(&store);
+    assert_eq!(next()["state"], "plan_missing");
+    assert_eq!(next()["target"]["page"], "generator");
+
+    insert_plan(&store);
+    assert_eq!(next()["state"], "free");
+    insert_today_schedule(&store);
+    let now = timestamp(now().unwrap()).unwrap();
+    store.conn.execute(
+        "INSERT INTO review_cards (front, back, tag, due_at, created_at, updated_at) VALUES ('问题', '答案', '测试', ?1, ?1, ?1)",
+        params![now],
+    ).unwrap();
+    assert_eq!(next()["state"], "review_due");
+    assert_eq!(next()["target"]["page"], "review");
+    store
+        .conn
+        .execute("UPDATE review_cards SET suspended = 1", [])
+        .unwrap();
+
+    let study = next();
+    assert_eq!(study["state"], "scheduled_study");
+    assert_eq!(study["target"]["planId"], "plan-1");
+    assert_eq!(study["target"]["stageId"], "stage-1");
+    assert_eq!(study["target"]["nodeId"], "node-1");
+
+    store.conn.execute(
+        "INSERT INTO learning_reading_progress (plan_id, stage_id, completed, bookmarked, updated_at) VALUES (1, 'stage-1', 1, 0, ?1)",
+        params![now],
+    ).unwrap();
+    assert_eq!(next()["state"], "practice_pending");
+    store.conn.execute(
+        "INSERT INTO practice_sets (mode, status, plan_id, stage_id, provider_id, difficulty, feedback_mode, total_questions, created_at, updated_at, completed_at) VALUES ('targeted', 'completed', 1, 'stage-1', 'p1', 'adaptive', 'immediate', 1, ?1, ?1, ?1)",
+        params![now],
+    ).unwrap();
+    assert_eq!(next()["state"], "free");
+
+    store.conn.execute(
+        "INSERT INTO practice_questions (set_id, position, kind, prompt, options_json, answer_json, hint, explanation, citations_json, node_ids_json, difficulty) VALUES (1, 0, 'choice', '真实错题', '[\"甲\",\"乙\"]', '0', '', '解析', '[]', '[\"node-1\"]', 1)",
+        [],
+    ).unwrap();
+    store.conn.execute(
+        "INSERT INTO practice_mistakes (question_id, reason, last_wrong_at) VALUES (1, '解析', ?1)",
+        params![now],
+    ).unwrap();
+    let mistake = next();
+    assert_eq!(mistake["state"], "mistake_pending");
+    assert_eq!(mistake["target"]["setId"], 1);
+    assert_eq!(mistake["target"]["nodeId"], "node-1");
+    store
+        .conn
+        .execute("UPDATE practice_mistakes SET mastered = 1", [])
+        .unwrap();
+    assert_eq!(next()["state"], "free");
+
+    store.conn.execute(
+        "INSERT INTO notifications (id, kind, title, body, page, created_at) VALUES ('stage-report:1:stage-1', 'report', '阶段报告', '报告正文', 'reports', ?1)",
+        params![now],
+    ).unwrap();
+    let report = next();
+    assert_eq!(report["state"], "report_unread");
+    assert_eq!(report["target"]["page"], "reports");
+    assert_eq!(report["target"]["stageId"], "stage-1");
+    store
+        .conn
+        .execute(
+            "UPDATE notifications SET read_at = ?1 WHERE id = 'stage-report:1:stage-1'",
+            params![now],
+        )
+        .unwrap();
+    assert_eq!(next()["state"], "free");
+}
+
 #[test]
 fn profile_search_and_dashboard_use_actual_workspace_data() {
     let (app, learning) = setup();
@@ -119,6 +216,8 @@ fn profile_search_and_dashboard_use_actual_workspace_data() {
     )
     .unwrap();
     insert_plan(&store);
+    enable_provider(&store);
+    insert_today_schedule(&store);
     let saved_profile = ipc(
         &app,
         "save_learning_profile",

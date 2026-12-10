@@ -26,7 +26,7 @@ import type { AppSnapshot } from './backend/client'
 import { useBackendState } from './backend/useBackendState'
 import { engagementBackend } from './backend/engagement'
 import { quickPages } from './backend/engagement'
-import type { DashboardOverview, NotificationOverview, SearchResult } from './backend/engagement'
+import type { DashboardOverview, NextAction, NotificationOverview, SearchResult } from './backend/engagement'
 import { communityBackend } from './backend/community'
 import { importMaterialPaths, summarizeMaterialImport } from './backend/materialImport'
 import { clampToBytes } from './limits'
@@ -102,6 +102,7 @@ export default function App() {
   // P-138：学习报告按方案打开时的查看目标——计划页据此显示所点方案，
   // 而不是 adopted-first 的当前采用方案
   const [planTarget, setPlanTarget] = useState<string | null>(null)
+  const [reportTarget, setReportTarget] = useState<{ planId: string; stageId: string } | null>(null)
   // 120#5：全局搜索节点结果的地图定位目标（nonce 支持同一节点重复点击）
   const [mapNodeTarget, setMapNodeTarget] = useState<{ planId: string; nodeId: string; nonce: number } | null>(null)
   // 150#7：方案生成页的输入草稿槽——「前往方舟智核」会离页，
@@ -149,6 +150,7 @@ export default function App() {
   // chat 的开始/终态事件计数
   const [modelTasks, setModelTasks] = useState(0)
   const [homeSummary, setHomeSummary] = useState<DashboardOverview | null>(null)
+  const [homeNextAction, setHomeNextAction] = useState<NextAction | null>(null)
   useEffect(() => {
     // 91#10：模型任务计数——agent run 与 provider chat 的开始/终态事件；
     // 问知舟按钮据此显示运行角标（导师抽屉关闭后任务仍在后台消耗预算）
@@ -278,8 +280,8 @@ export default function App() {
     const load = async () => {
       const ticket = ++seq
       // 摘要全局只加载这一份：侧栏与"今日"页共用，前缀取两处需求并集，避免重复请求
-      const next = await engagementBackend.dashboard()
-      if (active && ticket === seq) { setHomeSummary(next); setHomeSummaryError('') }
+      const [summary, nextAction] = await Promise.all([engagementBackend.dashboard(), engagementBackend.nextAction()])
+      if (active && ticket === seq) { setHomeSummary(summary); setHomeNextAction(nextAction); setHomeSummaryError('') }
     }
     void load().catch(error => { if (active) { setHomeSummaryError(backendErrorMessage(error)); reportBackendError(error) } })
     void onBackendEvent(event => {
@@ -289,7 +291,9 @@ export default function App() {
       // 持续指向已完成阶段，直到无关事件偶然命中前缀才自愈
       // D-19（S0-①）：补 lecture.——讲义单元完成发源能/能量但只发
       // lecture.unit_completed，原前缀表漏配导致首页余额不刷新
-      if (active && ['state.changed', 'plan.', 'study.checkin', 'study.progress_changed', 'security.session_started', 'focus.', 'practice.', 'review.', 'game.', 'lecture.'].some(prefix => event.kind.startsWith(prefix))) void load().catch(error => { if (active) { setHomeSummaryError(backendErrorMessage(error)); reportBackendError(error) } })
+      const changed = ['state.changed', 'plan.', 'study.checkin', 'study.progress_changed', 'security.session_started', 'focus.', 'practice.', 'review.', 'game.', 'lecture.', 'report.', 'notifications.'].some(prefix => event.kind.startsWith(prefix))
+        || ['provider.profile_saved', 'provider.active_changed', 'provider.deleted'].includes(event.kind)
+      if (active && changed) void load().catch(error => { if (active) { setHomeSummaryError(backendErrorMessage(error)); reportBackendError(error) } })
     }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(reportBackendError)
     return () => { active = false; stop?.() }
   }, [ready, loginRequired, summaryReload])
@@ -601,10 +605,22 @@ export default function App() {
       navigate(page)
     } catch (error) { reportBackendError(error, 'write') } finally { setNotificationBusy(false) }
   }
+  const openNextAction = (next: NextAction) => {
+    if (next.action === 'free') return
+    const { target } = next
+    if (target.page === 'study' && target.planId && target.stageId) {
+      setStudyTarget({ planId: target.planId, stageId: target.stageId, nonce: Date.now() })
+    } else if (target.page === 'practice' && target.planId && target.stageId) {
+      setPracticeTarget({ planId: target.planId, stageId: target.stageId, nodeId: target.nodeId ?? '', nonce: Date.now() })
+    } else if (target.page === 'reports' && target.planId && target.stageId) {
+      setReportTarget({ planId: target.planId, stageId: target.stageId })
+    }
+    navigate(target.page)
+  }
   const renderTeacher = (target: PageId) => <ArkTeacher page={target} gate={providerGate} onNavigate={navigate} notify={notify} notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} />
   const renderPage = () => {
     switch (page) {
-      case 'today': return <Dashboard tasks={tasks} setTasks={setTasks} onNavigate={navigate} onFocus={openFocus} notify={notify} overview={homeSummary} summaryError={homeSummaryError} onRetrySummary={() => setSummaryReload(current => current + 1)} />
+      case 'today': return <Dashboard tasks={tasks} onNavigate={navigate} overview={homeSummary} nextAction={homeNextAction} onNextAction={openNextAction} summaryError={homeSummaryError} onRetrySummary={() => setSummaryReload(current => current + 1)} />
       case 'generator': return <PlanGenerator onNavigate={navigate} notify={notify} draftRef={generatorDraftRef} aiEnabled={providerGate.ready} />
       case 'plan': return <Plan setTasks={setTasks} onNavigate={navigate} notify={notify} focusPlanId={planTarget} onFocusConsumed={() => setPlanTarget(null)} growth={homeSummary} />
       case 'agent':
@@ -624,7 +640,7 @@ export default function App() {
       case 'collection': return <Collection notify={notify} onNavigate={navigate} />
       case 'nursery': return <Nursery notify={notify} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
-      case 'reports': return <Reports notify={notify} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />
+      case 'reports': return <Reports notify={notify} target={reportTarget} onTargetConsumed={() => setReportTarget(null)} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />
       case 'community': return <Community notify={notify} onNavigate={navigate} />
       case 'forum': return <Forum notify={notify} onNavigate={navigate} />
       case 'settings': return <Settings preferences={preferences} setPreferences={setPreferences} onImport={importAll} counts={{ tasks: tasks.length, notes: notes.length, resources: resources.length, projects: projects.length }} onReset={resetAll} notify={notify} />

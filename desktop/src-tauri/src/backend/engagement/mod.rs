@@ -1,6 +1,9 @@
 pub mod commands;
+mod next_action;
 #[cfg(test)]
 mod tests;
+
+pub use next_action::{next_action, next_action_with, NextAction};
 
 use super::commands::emit;
 use super::error::{BackendError, Result};
@@ -579,7 +582,7 @@ fn local_time_text(value: &str) -> Result<String> {
     ))
 }
 
-fn add_notification(
+pub(in crate::backend) fn add_notification(
     conn: &Connection,
     id: &str,
     kind: &str,
@@ -922,16 +925,40 @@ pub fn dashboard<R: Runtime>(
             .or_else(|| all_plans.first().cloned()),
         None => all_plans.first().cloned(),
     };
-    let next_task = plan.as_ref().and_then(|plan| {
-        let plan_id = super::learning::plan_id(&plan.id).ok()?;
-        plan.result.as_ref().and_then(|result| {
-            result.stages.iter().find(|stage| {
-                let completed: bool = store.conn.query_row("SELECT COALESCE((SELECT completed FROM learning_reading_progress WHERE plan_id = ?1 AND stage_id = ?2), 0)", params![plan_id, stage.id], |row| row.get(0)).unwrap_or(false);
-                !completed
-            }).map(|stage| DashboardTask { title: stage.title.clone(), detail: format!("{} · 当前方案阶段", plan.goal), minutes: stage.minutes as u64, kind: "学习".into() })
-        })
-    }).or_else(|| {
-        store.collection("tasks").ok()?.value.as_array()?.iter().find(|task| !task.get("done").and_then(Value::as_bool).unwrap_or(false)).map(|task| DashboardTask { title: text(task, "title", "学习任务").into(), detail: format!("{} · {}", text(task, "subject", "未分类"), text(task, "kind", "学习")), minutes: task.get("duration").and_then(Value::as_u64).unwrap_or(0), kind: text(task, "kind", "学习").into() })
+    let next_action = next_action_with(&store.conn)?;
+    let next_task = Some({
+        let (title, kind, minutes) = match next_action.action.as_str() {
+            "configure_provider" => ("配置模型".into(), "设置", 0),
+            "create_plan" => ("建立学习方案".into(), "学习", 0),
+            "review" => ("复习到期记忆卡".into(), "复习", 0),
+            "study" => {
+                let stage = next_action.target.stage_id.as_deref().and_then(|stage_id| {
+                    plan.as_ref()?
+                        .result
+                        .as_ref()?
+                        .stages
+                        .iter()
+                        .find(|stage| stage.id == stage_id)
+                });
+                (
+                    stage
+                        .map(|stage| stage.title.clone())
+                        .unwrap_or_else(|| "学习当日阶段".into()),
+                    "学习",
+                    stage.map(|stage| stage.minutes as u64).unwrap_or(0),
+                )
+            }
+            "practice" => ("完成对应练习".into(), "练习", 0),
+            "variant" => ("巩固未掌握错题".into(), "练习", 0),
+            "report" => ("查看阶段报告".into(), "报告", 0),
+            _ => ("自由选择学习活动".into(), "学习", 0),
+        };
+        DashboardTask {
+            title,
+            detail: next_action.reason.clone(),
+            minutes,
+            kind: kind.into(),
+        }
     });
     let progress = plan.as_ref().map(|plan| plan.progress).unwrap_or(0);
     let deadline = plan.as_ref().and_then(|plan| {

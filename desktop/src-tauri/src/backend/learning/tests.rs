@@ -917,6 +917,12 @@ fn knowledge_map_uses_real_paths_tasks_reading_and_evidence() {
     .unwrap();
     assert!(reading.completed && reading.bookmarked);
     let store = state.store().unwrap();
+    let report_unread: bool = store.conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notifications WHERE id = 'stage-report:1:stage-1' AND kind = 'report' AND read_at IS NULL)",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    assert!(report_unread);
     store.conn.execute("INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at) VALUES (1, 'prob', 'quiz', 8, 10, '{}', 'now')", []).unwrap();
     store.conn.execute("INSERT INTO learning_node_evidence (plan_id, node_id, kind, score, max_score, details_json, created_at) VALUES (1, 'prob', 'review', 4, 5, '{}', 'now')", []).unwrap();
     let overview = knowledge::progress(&state, &started.id).unwrap();

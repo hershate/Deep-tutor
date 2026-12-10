@@ -1,7 +1,7 @@
 use super::super::{error::Result, BackendState};
 use super::{
-    DashboardOverview, EngagementState, LearningProfile, NotificationOverview, ProfileInput,
-    SearchResult,
+    DashboardOverview, EngagementState, LearningProfile, NextAction, NotificationOverview,
+    ProfileInput, SearchResult,
 };
 use tauri::{AppHandle, Manager, Runtime, State};
 
@@ -126,5 +126,20 @@ pub async fn get_dashboard<R: Runtime + 'static>(app: AppHandle<R>) -> Result<Da
     .await
     .map_err(|_| {
         super::super::error::BackendError::new("internal_error", "仪表盘加载任务执行异常终止")
+    })?
+}
+
+#[tauri::command(async)]
+pub async fn get_next_action<R: Runtime + 'static>(app: AppHandle<R>) -> Result<NextAction> {
+    let principal = super::super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::super::security::with_principal(principal, || {
+            let state = app.state::<BackendState>();
+            super::next_action(&EngagementState::new(&state.learning))
+        })
+    })
+    .await
+    .map_err(|_| {
+        super::super::error::BackendError::new("internal_error", "下一步解析任务执行异常终止")
     })?
 }
