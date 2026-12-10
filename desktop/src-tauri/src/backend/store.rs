@@ -1957,7 +1957,9 @@ mod tests {
         // v12：主观题草稿（practice_answer_drafts，B-s10/S2）
         // v13：难度带状态（practice_difficulty_state，S5/G-07）
         // v14：降难重试标记（reward_halved，S8）+ level CHECK 放宽到 100（S6/⑭）
-        assert_eq!(version, "14");
+        // v15：逐题生成指标（practice_generation_metrics，M6）
+        // v16：提前生成任务（proactive_jobs，M6）
+        assert_eq!(version, "16");
     }
 
     /// P-094：项目删除后社区互评帖的 project_id 悬挂——帖子正文与回复是

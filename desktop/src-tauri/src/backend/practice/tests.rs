@@ -395,7 +395,7 @@ fn practice_generation_metrics_are_migrated_and_included_in_backups() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "15");
+    assert_eq!(version, "16");
     let table_exists: bool = store.conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'practice_generation_metrics')", [], |row| row.get(0)).unwrap();
     assert!(table_exists);
     assert!(crate::backend::backup::TABLES.contains(&"practice_generation_metrics"));
@@ -406,7 +406,7 @@ fn per_question_generation_exposes_progress_and_retries_only_invalid_question() 
     let (app, state, _server, plan_id) = prepare();
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calls_in_server = calls.clone();
-    let server = server(move |request, stream| {
+    let server = server(move |_request, stream| {
         let index = calls_in_server.fetch_add(1, Ordering::SeqCst);
         let body = if index == 0 {
             json!({"questions": [{"kind":"short","prompt":"无效题型","options":[],"answer":"答案","hint":"提示","explanation":"解析","citations":[],"nodeIds":["prob"],"rubric":[]}]})

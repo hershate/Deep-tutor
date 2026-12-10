@@ -314,6 +314,7 @@ fn proactive_generation_enforces_daily_limits_before_new_work() {
 fn proactive_recovery_marks_active_jobs_interrupted_without_rerunning() {
     let (app, learning) = setup();
     let store = learning.store().unwrap();
+    insert_plan(&store);
     let now = timestamp(now().unwrap()).unwrap();
     store.conn.execute("INSERT INTO proactive_jobs (id, kind, plan_id, stage_id, status, created_at, updated_at) VALUES ('practice:1:stage-1', 'practice', 1, 'stage-1', 'running', ?1, ?1)", params![now]).unwrap();
     recover_proactive(app.handle(), &EngagementState::new(&learning)).unwrap();

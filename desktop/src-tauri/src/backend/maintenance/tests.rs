@@ -162,7 +162,9 @@ fn cleanup_preserves_valid_data_and_vacuum_reports_actual_results() {
     // v12：主观题草稿（practice_answer_drafts，B-s10/S2）
     // v13：难度带状态（practice_difficulty_state，S5/G-07）
     // v14：降难重试标记（reward_halved，S8）+ level CHECK 放宽到 100（S6/⑭）
-    assert_eq!(report["database"]["schemaVersion"], 14);
+    // v15：逐题生成指标（practice_generation_metrics，M6）
+    // v16：提前生成任务（proactive_jobs，M6）
+    assert_eq!(report["database"]["schemaVersion"], 16);
     assert_eq!(report["orphans"]["originals"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["scratch"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["plugins"].as_array().unwrap().len(), 2);

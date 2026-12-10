@@ -1811,8 +1811,8 @@ fn viewport_anchored_lengths_are_zoom_folded() {
 
 // P-059/P-068 复核：读命令改为 async（命令体在阻塞线程执行）后，同参数的
 // 并发读取不再按发起顺序返回——旧快照后到会覆盖新快照（直播输出回退、
-// 方案状态回退）。回归守卫盯住每个 getProviderChat / getLearningPlan 调用
-// 点附近必须带序号守卫。
+// 方案状态回退）。回归守卫盯住现存 getProviderChat / getLearningPlan 调用
+// 点附近必须带序号守卫；练习页只消费已校验题目，不得恢复原始流轮询。
 #[test]
 fn async_read_commands_keep_response_order_guards() {
     let guarded = |source: &str, call: &str, tokens: &[&str], label: &str| -> usize {
@@ -1850,11 +1850,9 @@ fn async_read_commands_keep_response_order_guards() {
     let study = include_str!("../../../../src/pages/StudyRoom.tsx");
     guarded(study, "getProviderChat(", &["liveChatSeq"], "StudyRoom.tsx");
     let practice = include_str!("../../../../src/pages/Practice.tsx");
-    guarded(
-        practice,
-        "getProviderChat(",
-        &["liveChatSequence"],
-        "Practice.tsx",
+    assert!(
+        !practice.contains("getProviderChat("),
+        "Practice.tsx 逐题生成只展示已校验题目，不得恢复原始模型流轮询"
     );
     let projects = include_str!("../../../../src/pages/Projects.tsx");
     guarded(
