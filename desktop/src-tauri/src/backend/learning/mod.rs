@@ -3,6 +3,8 @@ pub mod commands;
 pub(crate) mod knowledge;
 pub(crate) mod lecture;
 pub(crate) mod pipeline;
+pub(crate) mod taxonomy;
+pub(crate) mod taxonomy_actions;
 mod types;
 mod validate;
 
@@ -271,10 +273,18 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         "CREATE UNIQUE INDEX IF NOT EXISTS learning_evidence_key ON learning_node_evidence(plan_id, node_id, evidence_key)",
         [],
     )?;
+    taxonomy::migrate(conn)?;
     Ok(())
 }
 
 pub fn clear_all(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM learning_report_snapshots", [])?;
+    conn.execute("DELETE FROM learning_knowledge_merges", [])?;
+    conn.execute("DELETE FROM learning_knowledge_snapshots", [])?;
+    conn.execute("DELETE FROM learning_knowledge_adjustments", [])?;
+    conn.execute("DELETE FROM learning_knowledge_aliases", [])?;
+    conn.execute("DELETE FROM learning_knowledge_edges", [])?;
+    conn.execute("DELETE FROM learning_knowledge_nodes", [])?;
     conn.execute("DELETE FROM learning_annotations", [])?;
     conn.execute("DELETE FROM learning_lecture_units", [])?;
     conn.execute("DELETE FROM learning_lecture_versions", [])?;
@@ -576,7 +586,7 @@ pub(crate) fn get_with(store: &Store, id: &str) -> Result<Plan> {
         },
     ).optional()?.ok_or_else(|| BackendError::new("not_found", "学习方案不存在"))?;
     let input = row.2?;
-    let result = row.4.transpose()?;
+    let mut result = row.4.transpose()?;
     let adopted_project_id = store
         .conn
         .query_row(
@@ -630,6 +640,7 @@ pub(crate) fn get_with(store: &Store, id: &str) -> Result<Plan> {
         steps.push(step);
     }
     let completed = steps.iter().filter(|step| step.status == "done").count();
+    taxonomy::hydrate(store, id, &mut result)?;
     Ok(Plan {
         id: format!("plan-{id}"),
         status: row.0,
@@ -949,6 +960,7 @@ fn complete_plan<R: Runtime>(
         drop(tx);
         return Ok(());
     }
+    taxonomy::sync_plan(&tx, id, result)?;
     let event = Store::event(
         &tx,
         match status {

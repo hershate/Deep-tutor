@@ -59,7 +59,7 @@ pub(crate) const EVENT_NAMESPACES: &[&str] = &[
 // 三类内部事件被写进 plugin_deliveries：插件卡片的「真实投递」计数随每次
 // 打字保存递增，「真实事件记录」首屏被 state.changed 占据，
 // plugin_deliveries 表随高频事件无限增长
-pub(crate) const INTERNAL_EVENT_NAMESPACES: &[&str] = &["state", "draft", "application"];
+pub(crate) const INTERNAL_EVENT_NAMESPACES: &[&str] = &["state", "draft", "application", "taxonomy"];
 
 pub struct PluginState {
     database_path: PathBuf,

@@ -167,6 +167,32 @@ export type KnowledgeOverview = {
   evaluatedNodes: number
   missingEvidence: number
 }
+export type KnowledgeTaxonomyNode = {
+  nodeKey: string
+  parentKey: string | null
+  level: 1 | 2 | 3
+  title: string
+  summary: string
+  difficulty: number
+  required: boolean
+  estimatedMinutes: number
+  source: string
+  sourceUrl?: string | null
+  sourceQuote?: string | null
+  confidence?: number
+  status: string
+  needsAttention?: boolean
+  citations?: { materialId: number; quote: string }[]
+}
+export type KnowledgeTaxonomy = {
+  planId: string
+  backfillStatus: 'pending' | 'done'
+  taxonomyVersion: number
+  nodes: KnowledgeTaxonomyNode[]
+  edges: { from: string; to: string; kind: 'contains' | 'related' | 'prerequisite'; weight: number; source: string }[]
+  adjustments?: { id: number; nodeKey: string; field: string; oldValue: string | null; newValue: string | null; actor: string; version: number; createdAt: string; revertedAt: string | null }[]
+  snapshots?: { id: number; version: number; reason: string; createdAt: string }[]
+}
 export type ReadingProgress = { completed: boolean; bookmarked: boolean }
 
 export type LectureContent = {
@@ -462,6 +488,12 @@ export const backend = {
   adoptLearningPlan: (id: string) => invoke<AppSnapshot>('adopt_learning_plan', { id }),
   regenerateLearningPlan: (id: string, scope: number) => invoke<LearningPlan>('regenerate_learning_plan', { id, scope }),
   getKnowledgeOverview: (id: string) => invoke<KnowledgeOverview>('get_knowledge_overview', { id }),
+  listKnowledgeNodes: (id: string) => invoke<KnowledgeTaxonomy>('list_knowledge_nodes', { id }),
+  adjustKnowledgeNode: (id: string, nodeKey: string, changes: { title?: string; summary?: string; parentKey?: string }) => invoke<KnowledgeTaxonomy>('adjust_knowledge_node', { id, nodeKey, ...changes }),
+  undoKnowledgeAdjustment: (id: string, adjustmentId: number) => invoke<KnowledgeTaxonomy>('undo_knowledge_adjustment', { id, adjustmentId }),
+  rollbackKnowledgeTree: (id: string, snapshotId: number) => invoke<KnowledgeTaxonomy>('rollback_knowledge_tree', { id, snapshotId }),
+  refineKnowledgeTaxonomy: (id: string) => invoke<KnowledgeTaxonomy>('refine_knowledge_taxonomy', { id }),
+  copyKnowledgeTree: (fromPlanId: string, toPlanId: string) => invoke<KnowledgeTaxonomy>('copy_knowledge_tree', { fromPlanId, toPlanId }),
   getKnowledgePath: (id: string, from: string, to: string) => invoke<string[]>('get_knowledge_path', { id, from, to }),
   addKnowledgeTask: (id: string, nodeId: string) => invoke<unknown>('add_knowledge_task', { id, nodeId }),  // 32#19：后端返回自由 Value，当前无消费方
   getReadingProgress: (id: string, stageId: string) => invoke<ReadingProgress>('get_reading_progress', { id, stageId }),

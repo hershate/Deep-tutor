@@ -11,7 +11,7 @@
 // - 其余事件按 `*` 或 `<命名空间>.*` 判定，与后端的 prefix + '.' 判定等价。
 
 /** 内部事件命名空间：不开放给插件（与后端 plugins::INTERNAL_EVENT_NAMESPACES 同口径） */
-export const INTERNAL_EVENT_NAMESPACES: readonly string[] = ['state', 'draft', 'application']
+export const INTERNAL_EVENT_NAMESPACES: readonly string[] = ['state', 'draft', 'application', 'taxonomy']
 
 /** 插件订阅来源的最小结构（集成页的插件记录字段更多，这里只取判定所需部分） */
 export type PluginSubscription = { enabled: boolean; subscriptions: string[] }

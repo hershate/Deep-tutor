@@ -27,13 +27,13 @@
 - 单进程：React WebView 只调用 Tauri commands/events；SQLite、文件、HTTP、系统密钥库和导出由 Rust 执行。
 - 数据层：根库保存账户与分享索引，每用户工作区库保存业务表、事件和文件引用；大文件放应用数据目录。
 - 数据库：SQLite WAL、`foreign_keys=ON`、`busy_timeout=10000`、`synchronous=NORMAL`；代码侧
-  `SCHEMA_VERSION=16`。打开时以「完整 schema 指纹 + 记录版本」双条件判断迁移；指纹不同或版本低于代码版本
+  `SCHEMA_VERSION=17`。打开时以「完整 schema 指纹 + 记录版本」双条件判断迁移；指纹不同或版本低于代码版本
   都执行 16 个模块的幂等迁移；`max(PRAGMA user_version, meta.schema_version) > SCHEMA_VERSION` 返回
   `unsupported_schema`，拒绝降级修改。
 - 事件：事务内写 `events` outbox，单调递增 id；唯一通道 `backend://event`。前端以「事件触发版本回执校准 +
   变化集合重读」续接，bootstrap、换代与冲突使用全量快照，游标取快照 `lastEventId`；终态先提交再发送。
   应用重置删除旧事件后写入新的 `application.reset`，`sqlite_sequence` 不回退。插件投递与业务事件同事务写入；
-  白名单 23 个命名空间，`state`/`draft`/`application` 为内部命名空间，不向插件开放，通配订阅同样不命中。
+  白名单 23 个命名空间，`state`/`draft`/`application`/`taxonomy` 为内部命名空间，不向插件开放，通配订阅同样不命中。
 - 长任务：持久化状态、`request_id`、`attempt` 与取消意图；恢复只翻转仍活跃的记录；已完成模型请求按
   标识复用，不重复请求上游；取消优先于迟到完成，已产生输出、Token 与成本保留。材料解析单工作线程；
   本地解析不产生模型费用，重启后可自动重跑。
@@ -109,7 +109,7 @@
   （Git Bash 里用正斜杠）。中文仓库路径触发 windres 时同步到 `D:\DevCache\deeptutor-build` ASCII 镜像；
   GNU rustfmt 不可用时仅用同钉住版本的 MSVC rustfmt 格式化，不混用 ABI 验证。
 - 后端：`cd desktop/src-tauri && cargo test --release --locked -- --test-threads=1`。
-- 门禁：`make check`（lint + 438 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
+- 门禁：`make check`（lint + 444 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
   `make build`。`make lint` 覆盖 fmt、版本、文档指标、前端构建与双口径审计；`make test` 覆盖 Node
   回归与 Rust 全量。不要并行启动多个重型测试套件。
 - 依赖审计：runtime 口径为裸 `npm audit --omit=dev`，严格零漏洞。dev 口径由
