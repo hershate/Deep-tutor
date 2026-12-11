@@ -12,8 +12,6 @@ import { pluginBackend, type PluginOverview } from '../backend/plugins'
 
 const AgentCenter = lazy(() => import('./AgentCenter'))
 const Library = lazy(() => import('./Library'))
-const ProviderHub = lazy(() => import('./ProviderHub'))
-const Integrations = lazy(() => import('./Integrations'))
 
 type Props = {
   page: PageId
@@ -96,13 +94,9 @@ export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setN
     ?? null
   const aiReady = gate.ready && !gate.loading
 
-  const content = page === 'providers'
-    ? <ProviderHub notify={notify} embedded />
-    : page === 'integrations'
-      ? <Integrations notify={notify} embedded />
-      : page === 'library' || page === 'wiki'
-        ? <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={onImportNotes} notify={notify} initialTab={page === 'wiki' ? 'Wiki 问答' : '笔记'} aiEnabled={aiReady} onAskTeacher={requestTeacher} />
-        : <AgentCenter notify={notify} onNavigate={onNavigate} aiEnabled={aiReady} draft={conversationDraft} onDraftChange={setConversationDraft} request={teacherRequest} onRequestConsumed={consumeTeacherRequest} onSaveNote={saveTeacherNote} onboarding={onboarding} onProactiveGenerationChange={onProactiveGenerationChange} />
+  const content = page === 'library' || page === 'wiki'
+    ? <Library notes={notes} setNotes={setNotes} resources={resources} onImportNotes={onImportNotes} notify={notify} initialTab={page === 'wiki' ? 'Wiki 问答' : '笔记'} aiEnabled={aiReady} onAskTeacher={requestTeacher} />
+    : <AgentCenter notify={notify} onNavigate={onNavigate} aiEnabled={aiReady} draft={conversationDraft} onDraftChange={setConversationDraft} request={teacherRequest} onRequestConsumed={consumeTeacherRequest} onSaveNote={saveTeacherNote} onboarding={onboarding} onProactiveGenerationChange={onProactiveGenerationChange} />
 
   return <div className="teacher-page">
     <header className="teacher-header">
@@ -111,8 +105,6 @@ export default function ArkTeacher({ page, gate, onNavigate, notify, notes, setN
     </header>
     <nav className="teacher-tabs" aria-label="方舟老师内部栏目">
       {[['agent', '问学对话'], ['library', '共学笔记'], ['wiki', '资料与 Wiki']].map(([target, label]) => <button key={target} className={page === target ? 'active' : ''} aria-current={page === target ? 'page' : undefined} onClick={() => onNavigate(target as PageId)}>{label}</button>)}
-      <button className={page === 'providers' ? 'active' : ''} aria-current={page === 'providers' ? 'page' : undefined} onClick={() => onNavigate('providers')}>方舟智核</button>
-      <button className={page === 'integrations' ? 'active' : ''} aria-current={page === 'integrations' ? 'page' : undefined} onClick={() => onNavigate('integrations')}>方舟工坊</button>
     </nav>
     {!aiReady && (page === 'agent' || page === 'wiki') && <div className="setting-note teacher-gate-note"><ShieldCheck size={17} /><span>{gate.loading ? '正在读取真实智核状态…' : '当前可查看历史与本地内容；配置并启用智核后，才能发起新的 AI 提问或生成共育航线。'}</span><Button variant="secondary" size="sm" onClick={() => onNavigate('providers')}>前往方舟智核</Button></div>}
     {gate.error && <div className="form-error" role="alert">{gate.error}<Button variant="ghost" size="sm" onClick={() => void gate.refresh()}>重新读取</Button></div>}

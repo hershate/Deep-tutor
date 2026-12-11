@@ -84,8 +84,6 @@ export function navigationForGameUI(gameUIEnabled: boolean): PrimaryNavigation[]
 }
 
 const parentAliases: Partial<Record<PageId, PrimaryNavigationId>> = {
-  providers: 'mentor',
-  integrations: 'mentor',
   generator: 'growth',
 }
 

@@ -29,7 +29,7 @@ const MemoMarkdown = memo(function MemoMarkdown({ text }: { text: string }) {
   return <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex, rehypeKatexError]} components={{ a: MarkdownLink }}>{prepareMarkdown(text)}</ReactMarkdown>
 })
 
-export default function StudyRoom({ target, onFocus, onNavigate, onTutorContext, notify, onTargetConsumed }: { target?: { planId: string; stageId: string; nonce: number; autoStart?: boolean } | null; onFocus: () => void; onNavigate: (page: PageId) => void; onTutorContext: (context: { planId: string; label: string } | null) => void; notify: (message: string) => void; onTargetConsumed?: () => void }) {
+export default function StudyRoom({ target, onFocus, onNavigate, notify, onTargetConsumed }: { target?: { planId: string; stageId: string; nonce: number; autoStart?: boolean } | null; onFocus: () => void; onNavigate: (page: PageId) => void; notify: (message: string) => void; onTargetConsumed?: () => void }) {
   const [plans, setPlans] = useState<LearningPlan[]>([])
   const [plan, setPlan] = useState<LearningPlan | null>(null)
   const [stageId, setStageId] = useState('')
@@ -256,9 +256,6 @@ export default function StudyRoom({ target, onFocus, onNavigate, onTutorContext,
   // 版本」入口，并标明当前版本号
   const readingOldVersion = Boolean(lecture && lecture.currentVersion !== lecture.version)
   const currentReading = progress[stageId] || { completed: false, bookmarked: false }
-  useEffect(() => {
-    onTutorContext(plan && stage ? { planId: plan.id, label: `${plan.goal} · ${stage.title}${currentNode ? ` · ${currentNode.title}` : ''}` } : null)
-  }, [onTutorContext, plan, stage, currentNode])
 
   const saveReading = async (done: boolean, bookmarked?: boolean): Promise<boolean> => {
     if (!plan || !stageId) return false
