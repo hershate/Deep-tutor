@@ -112,6 +112,26 @@ pub async fn get_app_state<R: Runtime + 'static>(app: AppHandle<R>) -> Result<Va
 // 触发，窗口冻结面随数据量线性放大；移后台对齐 103#6（读类 principal
 // 用 _existing）
 #[tauri::command(async)]
+pub async fn get_app_state_versions<R: Runtime + 'static>(app: AppHandle<R>) -> Result<Value> {
+    let principal = super::security::session_principal_existing(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::security::with_principal(principal, || {
+            use tauri::Manager;
+            let state = app.state::<BackendState>();
+            let guard = state
+                .store
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.state_versions()
+        })
+    })
+    .await
+    .map_err(|_| {
+        super::error::BackendError::new("internal_error", "状态版本读取任务执行异常终止")
+    })?
+}
+
+#[tauri::command(async)]
 pub async fn get_collection<R: Runtime + 'static>(
     app: AppHandle<R>,
     namespace: String,
@@ -366,6 +386,8 @@ mod tests {
             .invoke_handler(tauri::generate_handler![
                 bootstrap,
                 get_app_state,
+                get_app_state_versions,
+                get_collection,
                 replace_collection,
                 events_since,
                 reset_application,
@@ -479,6 +501,13 @@ mod tests {
         assert_eq!(state["lastEventId"], 1);
         // 80#1：写路径返回轻量回执——不再整包回全部集合
         assert!(state.get("tasks").is_none());
+        let versions = ipc(&app, "get_app_state_versions", json!({})).unwrap();
+        assert_eq!(versions["versions"]["tasks"], 1);
+        assert_eq!(versions["lastEventId"], 1);
+        assert!(versions.get("tasks").is_none());
+        let collection = ipc(&app, "get_collection", json!({"namespace": "tasks"})).unwrap();
+        assert_eq!(collection["revision"], 1);
+        assert_eq!(collection["value"][0]["title"], "IPC 任务");
         let observed = received.lock().unwrap();
         assert_eq!(observed.len(), 1);
         assert_eq!(observed[0]["event"]["id"], 1);

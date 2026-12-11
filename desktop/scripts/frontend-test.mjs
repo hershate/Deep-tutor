@@ -35,6 +35,8 @@ import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate
 import { qingqueModelScale, qingqueViewMetrics } from '../src/game/qingqueScene.ts'
 import { normalizeModelMetadata } from '../src/game/modelLoader.ts'
 import { containsSecret, detectProviderPreset, parseOnboardingFields, redactSecrets, resolveOnboardingProvider } from '../src/backend/onboarding.ts'
+import { changedSnapshotNamespaces, sameSnapshotVersions } from '../src/backend/snapshotChanges.ts'
+import { snapshotStore } from '../src/backend/snapshotStore.ts'
 
 /** 读取前端源文件（用于「行为只能靠源码断言」的场景） */
 function readSource(relative) {
@@ -48,6 +50,47 @@ function stripLineComments(source) {
     .map(line => line.replace(/\/\/.*$/, ''))
     .join('\n')
 }
+
+test('增量快照只选择 revision 变化的集合，并单独检测 drafts', () => {
+  const current = { tasks: 1, notes: 2, resources: 3, projects: 4, preferences: 5, drafts: 6 }
+  const next = { ...current, notes: 3, preferences: 7, drafts: 8 }
+  assert.deepEqual(changedSnapshotNamespaces(current, next), ['notes', 'preferences'])
+  assert.equal(sameSnapshotVersions(current, next), false)
+  assert.equal(sameSnapshotVersions(current, { ...current }), true)
+  assert.deepEqual(changedSnapshotNamespaces(current, { ...current, drafts: 9 }), [])
+  assert.equal(sameSnapshotVersions(current, { ...current, drafts: 9 }), false)
+})
+
+test('稳态同步使用轻量版本回执，保留全量换代入口', () => {
+  const source = stripLineComments(readSource('../src/backend/useBackendState.ts'))
+  assert.ok(source.includes('backend.getAppStateVersions()'))
+  assert.ok(source.includes('backend.getCollection<'))
+  assert.ok(source.includes('applySnapshot(await backend.getAppState()'))
+  assert.ok(source.includes('snapshotStore.set(next)'))
+})
+
+test('快照存储保留未变化集合引用，笔记更新不广播为新任务集合', () => {
+  const original = snapshotStore.current
+  let notifications = 0
+  const unsubscribe = snapshotStore.subscribe(() => { notifications += 1 })
+  try {
+    const next = { ...original, notes: [...original.notes], lastEventId: original.lastEventId + 1 }
+    snapshotStore.set(next)
+    assert.equal(notifications, 1)
+    assert.equal(snapshotStore.current.tasks, original.tasks)
+    assert.notEqual(snapshotStore.current.notes, original.notes)
+  } finally {
+    snapshotStore.set(original)
+    unsubscribe()
+  }
+})
+
+test('三维模型在页面隐藏或离开视口时暂停动画循环', () => {
+  const source = stripLineComments(readSource('../src/components/GLBModel.tsx'))
+  assert.ok(source.includes("document.addEventListener('visibilitychange', onVisibility)"))
+  assert.ok(source.includes('new IntersectionObserver'))
+  assert.ok(source.includes('if (disposed || document.hidden || !inViewport) return'))
+})
 
 /** 前端源码根目录 */
 const SRC_ROOT = new URL('../src/', import.meta.url)
@@ -1632,7 +1675,7 @@ test('学习主线 M0：激励层默认隐藏且所有页面入口共用一个�
   assert.ok(dashboard.includes('gameUIEnabled && <section className="surface pet-panel"'))
   assert.ok(plan.includes('gameUIEnabled && <Button'))
   assert.ok(settings.includes("update('gameUIEnabled', value)"))
-  const defaults = readSource('../src/backend/useBackendState.ts')
+  const defaults = readSource('../src/backend/snapshotStore.ts')
   assert.ok(defaults.includes('gameUIEnabled: false'))
 })
 

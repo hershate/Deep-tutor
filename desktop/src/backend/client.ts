@@ -409,6 +409,7 @@ export async function invokeDialog<T>(command: 'plugin:dialog|open' | 'plugin:di
 export const backend = {
   bootstrap: () => invoke<AppSnapshot>('bootstrap'),
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
+  getAppStateVersions: () => invoke<WriteReceipt>('get_app_state_versions'),
   getCollection: <T>(namespace: CollectionNamespace) => invoke<{ value: T; revision: number }>('get_collection', { namespace }),
   replaceCollection: <T>(namespace: CollectionNamespace, expectedRevision: number, value: T) => invoke<WriteReceipt>('replace_collection', { namespace, expectedRevision, value }),
   // 75#4：可选期望版本——并发编辑面得到 revision_conflict 而非静默覆盖

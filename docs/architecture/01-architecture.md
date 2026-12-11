@@ -9,12 +9,12 @@
 ```mermaid
 graph TD
     subgraph WebView
-        P[React 22 个页面] --> CL[32 个后端客户端文件]
+        P[React 22 个页面] --> CL[34 个后端客户端文件]
         CL --> IP[invoke / listen]
     end
     subgraph Rust 进程
         IP --> GH[security::guard_handler]
-        GH --> CMD[218 个注册命令]
+        GH --> CMD[219 个注册命令]
         CMD --> DOM[22 个业务域]
         DOM --> ST[Store / SQLite / events outbox]
         DOM --> FS[工作区文件区]
@@ -32,7 +32,7 @@ graph TD
 
 ## 2. 应用装配与模块职责
 
-`main.rs` 注册 dialog、opener 和 218 个命令，所有命令经 `security::guard_handler` 包装。正常启动在后台初始化数据层，主窗口立即显示。`--verify-native` 使用独立绝对目录，清空窗口配置，不占用单实例互斥体，完成真实装配和快照检查后退出。
+`main.rs` 注册 dialog、opener 和 219 个命令，所有命令经 `security::guard_handler` 包装。正常启动在后台初始化数据层，主窗口立即显示。`--verify-native` 使用独立绝对目录，清空窗口配置，不占用单实例互斥体，完成真实装配和快照检查后退出。
 
 | 模块 | 职责 | 主要运行状态 |
 |---|---|---|
@@ -84,7 +84,7 @@ graph TD
 
 打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=16` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync、game 共 16 个模块的幂等迁移。
 
-`app_state()` 返回四个业务集合、preferences、六个命名空间的 revision、`workspaceId` 和 `lastEventId`。普通集合写入返回轻量回执，不重复下载全部集合。`resources` 不允许通过通用集合命令绕过材料命令。
+`app_state()` 返回四个业务集合、preferences、六个命名空间的 revision、`workspaceId` 和 `lastEventId`；未变化集合在同一 Store 内按 revision 复用已解析 JSON，读事务保证值与版本一致。`get_app_state_versions` 只返回版本回执，稳态前端按变化集合调用 `get_collection`。普通集合写入返回轻量回执，不重复下载全部集合。`resources` 不允许通过通用集合命令绕过材料命令。
 
 `replace_collection` 在校验后使用 IMMEDIATE 事务检查配额和 revision，再替换集合并写入 `state.changed`。笔记删除同步清理批注关联；项目删除清理版本和采用关联；任务删除保留专注历史但解除任务关联，并清理排期关联。
 
@@ -236,7 +236,7 @@ graph TD
 - `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 22 个页面。一级导航由 `navigation.ts` 统一登记，老师／学习／成长先展开左侧，细节入口再替换右侧。
 - StudyRoom、ArkTeacher、PlanGenerator、Forum 以及老师内部的 Library、AgentCenter、Integrations、ProviderHub 通过 `React.lazy` 按需加载。
 - 页面守卫顺序为只读分享、启动错误、重新登录、初始化加载、正常工作区。
-- `useBackendState` 保存快照、`lastEventId`、`workspaceId` 和工作区代际。事件经 120ms 去抖后读取全量快照；旧代际或较旧快照不得覆盖新状态。草稿保存事件不触发全量快照。
+- `useBackendState` 保存快照、`lastEventId`、`workspaceId` 和工作区代际。事件经 120ms 去抖后先取版本回执，再增量读取变化集合；旧代际或较旧快照不得覆盖新状态。草稿保存事件不触发集合校准。`snapshotStore` 通过 `useSyncExternalStore` 提供集合切片订阅，未变化集合保持引用稳定。
 - 集合写入接受值或更新函数，并按命名空间串行提交；写回执只携带 revision、事件游标和工作区标识。
 - `useAgent` 按逻辑请求和上游请求映射消费模型增量，支持故障转移；delta 世代号防止旧快照覆盖已接收文本。
 - 主题、大字号、高对比度和减弱动态效果由 preferences 持久化并应用到根元素。弹层通过统一栈管理 Esc、焦点和滚动锁。
@@ -246,7 +246,7 @@ graph TD
 
 | 分组 | 数量 | 代表命令 |
 |---|---:|---|
-| 启动与通用 | 14 | bootstrap、replace_collection、reset_application、set_storage_location |
+| 启动与通用 | 15 | bootstrap、get_app_state_versions、replace_collection、reset_application、set_storage_location |
 | 安全 | 10 | login_local_user、create_access_token、set_security_quota |
 | 供应商、路由与用量 | 20 | route_provider_chat、test_provider、export_usage_csv_file |
 | 材料、笔记与网页导入 | 16 | import_material_archive、read_material_media_chunk、import_webpage |
@@ -256,6 +256,6 @@ graph TD
 | Agent | 9 | send_agent_message、approve_agent_request |
 | 备份、分享、同步与运维 | 20 | import_full_backup、read_shared_plan、restore_sync_version |
 | 社区、插件、导出、报告与搜索 | 45 | install_plugin、export_content、get_learning_report、search_workspace |
-| **合计** | **218** | 前端直接调用 218 个 |
+| **合计** | **219** | 前端直接调用 219 个 |
 
 `events_since` 仅在 `cfg(test)` 构建中保留，用于 outbox 分页验证；`stream_provider_chat` 和 `get_agent_run` 已删除，分别由 `route_provider_chat` 和 `get_agent_session` 替代。`fetch_webpage` IPC 壳已删除，网页导入复用后端内部抓取链。模型中心手动测试由前端调用 `route_provider_chat`；全局导师通过 Agent 命令进入 Rust 工具循环。

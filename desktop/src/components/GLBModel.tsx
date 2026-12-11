@@ -126,7 +126,8 @@ export default function GLBModel({ title, resourceId, heightM, lods, fallback, a
     resize()
 
     const animate = () => {
-      if (disposed) return
+      frame = 0
+      if (disposed || document.hidden || !inViewport) return
       controls.update()
       if (lod.autoUpdate) {
         lod.update(camera)
@@ -136,6 +137,21 @@ export default function GLBModel({ title, resourceId, heightM, lods, fallback, a
       renderer.render(scene, camera)
       frame = requestAnimationFrame(animate)
     }
+    let inViewport = true
+    const resume = () => {
+      if (!disposed && !document.hidden && inViewport && frame === 0) frame = requestAnimationFrame(animate)
+    }
+    const pause = () => {
+      cancelAnimationFrame(frame)
+      frame = 0
+    }
+    const onVisibility = () => { if (document.hidden) pause(); else resume() }
+    const intersection = new IntersectionObserver(entries => {
+      inViewport = entries[0]?.isIntersecting ?? true
+      if (inViewport) resume(); else pause()
+    }, { rootMargin: '80px' })
+    intersection.observe(host)
+    document.addEventListener('visibilitychange', onVisibility)
 
     const loader = createModelLoader()
     Promise.all(lods.map(async spec => {
@@ -166,7 +182,7 @@ export default function GLBModel({ title, resourceId, heightM, lods, fallback, a
       applyTransform()
       renderer.render(scene, camera)
       setLoading(false)
-      animate()
+      resume()
     }).catch(cause => {
       if (!disposed) {
         setLoading(false)
@@ -177,6 +193,8 @@ export default function GLBModel({ title, resourceId, heightM, lods, fallback, a
     return () => {
       disposed = true
       cancelAnimationFrame(frame)
+      intersection.disconnect()
+      document.removeEventListener('visibilitychange', onVisibility)
       observer.disconnect()
       controls.dispose()
       disposeObject(scene)

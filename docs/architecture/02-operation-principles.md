@@ -79,9 +79,11 @@ flowchart TD
 
 ### 3.2 前端校准
 
-`useBackendState.sync()` 直接调用 `get_app_state`，不逐页读取 `events_since`。快照中的 `lastEventId` 是最新游标。
+`useBackendState.sync()` 先调用 `get_app_state_versions` 读取轻量版本回执，只对 revision 变化的集合调用 `get_collection`；bootstrap、工作区换代和 revision 冲突仍用 `get_app_state` 全量校准，不逐页读取 `events_since`。快照中的 `lastEventId` 是最新游标。
 
-- 后端事件经 120ms 去抖后触发全量快照；同步期间到达的事件设置排队标记，当前请求结束后再校准一次。
+- 后端事件经 120ms 去抖后触发增量校准；同步期间到达的事件设置排队标记，当前请求结束后再校准一次。若集合读取期间版本继续前进或本地写回执已更新版本，本轮结果被丢弃并重读，迟到响应不得覆盖新状态。
+- `app_state()` 在一致性读事务中比较集合并缓存未变化的 JSON 值；`get_collection` 的值与 revision 也在同一读事务中获取。
+- 前端用 `useSyncExternalStore` 按集合订阅快照。未变化集合保持原引用，笔记/资料更新只通知对应老师子树与设置计数，不强迫今日、专注等无关页面重渲染。
 - `workspaceId` 变化时重置游标；旧工作区代际和 `lastEventId` 回退的快照被丢弃。
 - `security.session_started` 增加工作区代际并重新 bootstrap，旧用户的迟到响应不得覆盖新用户。
 - `draft.saved` 和 `draft.deleted` 由编辑器消费写回执，不触发全量快照。

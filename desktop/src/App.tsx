@@ -1,5 +1,5 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { Bell, BookOpen, Brain, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, Command, FileText, FolderKanban, Home, ListChecks, LoaderCircle, Map, Menu, Moon, MoreHorizontal, Pause, Play, Plus, Search, Settings as SettingsIcon, Sparkles, Sun, Target, TimerReset, TrendingUp, Users, X, Zap } from './components/icons'
 import type { LucideIcon } from './components/icons'
@@ -24,6 +24,7 @@ import type { PageId, Project, Task, GeneratorDraft } from './data'
 import { backendErrorMessage, isCancelRace, onBackendEvent, reportBackendError } from './backend/client'
 import type { AppSnapshot } from './backend/client'
 import { useBackendState } from './backend/useBackendState'
+import { useSnapshotSlice } from './backend/snapshotStore'
 import { engagementBackend } from './backend/engagement'
 import { quickPages } from './backend/engagement'
 import type { DashboardOverview, NextAction, NotificationOverview, SearchResult } from './backend/engagement'
@@ -88,8 +89,11 @@ export default function App() {
     importAliveRef.current = true
     return () => { importAliveRef.current = false }
   }, [])
-  const { snapshot, ready, startupError, loginRequired, replaceCollection, resetApplication, importBackup, importNotes } = useBackendState()
-  const { tasks, notes, resources, projects, preferences } = snapshot
+  const { ready, startupError, loginRequired, replaceCollection, resetApplication, importBackup, importNotes } = useBackendState()
+  const tasks = useSnapshotSlice('tasks')
+  const projects = useSnapshotSlice('projects')
+  const preferences = useSnapshotSlice('preferences')
+  const workspaceId = useSnapshotSlice('workspaceId')
   const gameUIEnabled = preferences.gameUIEnabled === true
   const visibleNavigation = navigationForGameUI(gameUIEnabled)
   // 24#5：集合 setter 支持更新函数（以最新集合为基准），消除一帧双写的静默丢失
@@ -259,8 +263,8 @@ export default function App() {
     }).then(unlisten => { if (notificationsLive.current) stop = unlisten; else unlisten() }).catch(error => { if (notificationsLive.current) { setNotificationsError(backendErrorMessage(error)); reportBackendError(error) } })
     // 80#7e：窗口隐藏暂停轮询（结果无人消费）；恢复可见立即补拉一轮
     const hidden = () => { if (document.hidden) window.clearInterval(timer) }
-    const visible = () => { if (!document.hidden) { window.clearInterval(timer); timer = window.setInterval(() => { void loadNotifications() }, 30000); void loadNotifications() } }
-    let timer = window.setInterval(() => { void loadNotifications() }, 30000)
+    const visible = () => { if (!document.hidden) { window.clearInterval(timer); timer = window.setInterval(() => { void loadNotifications() }, 300000); void loadNotifications() } }
+    let timer = window.setInterval(() => { void loadNotifications() }, 300000)
     document.addEventListener('visibilitychange', onVisibility)
     function onVisibility() { document.hidden ? hidden() : visible() }
     return () => { notificationsLive.current = false; stop?.(); document.removeEventListener('visibilitychange', onVisibility); window.clearInterval(timer) }
@@ -388,10 +392,10 @@ export default function App() {
     }
     void claim()
     // 80#7e：隐藏暂停、恢复即领（同通知轮询口径）
-    let timer = window.setInterval(() => { void claim() }, 60000)
+    let timer = window.setInterval(() => { void claim() }, 300000)
     const onVisibility = () => {
       if (document.hidden) window.clearInterval(timer)
-      else { window.clearInterval(timer); timer = window.setInterval(() => { void claim() }, 60000); void claim() }
+      else { window.clearInterval(timer); timer = window.setInterval(() => { void claim() }, 300000); void claim() }
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => { active = false; document.removeEventListener('visibilitychange', onVisibility); window.clearInterval(timer) }
@@ -431,7 +435,7 @@ export default function App() {
     // 是空快照（theme: 'light'），深色主题用户冷启动与重新登录后都会看到一次
     // 浅→深闪变。ready 且不在登录页时快照才是真实偏好，此时套用并回写缓存；
     // 此前保持首帧前套用的缓存主题不变。辅助类（字号/对比度/动效）沿用原口径
-    // P-123 返工：缓存按账户分区（theme.ts）——真实偏好按 snapshot.workspaceId
+    // P-123 返工：缓存按账户分区（theme.ts）——真实偏好按 workspaceId
     // （后端 owner id，即账户 id）回写，切换账户后不会把上一个账户的主题记到
     // 新账户名下；快照过渡期（session_started 后 workspaceId 归零的空快照）
     // 不套用也不回写，避免把默认浅色写进上一个账户的缓存条目。
@@ -443,10 +447,10 @@ export default function App() {
       document.documentElement.dataset.theme = 'light'
       return
     }
-    if (!ready || snapshot.workspaceId <= 0) return
+    if (!ready || workspaceId <= 0) return
     document.documentElement.dataset.theme = preferences.theme
-    cacheTheme(snapshot.workspaceId, preferences.theme)
-  }, [preferences, ready, loginRequired, snapshot.workspaceId])
+    cacheTheme(workspaceId, preferences.theme)
+  }, [preferences, ready, loginRequired, workspaceId])
   useEffect(() => {
     // P-123 返工：切换本地账户时立即换成目标账户自己的缓存主题——否则切换
     // 期间（登录页与 bootstrap 等待新快照）沿用上一个账户的配色，属跨账户
@@ -638,7 +642,7 @@ export default function App() {
     }
     navigate(target.page)
   }
-  const renderTeacher = (target: PageId) => <ArkTeacher page={target} gate={providerGate} onNavigate={navigate} notify={notify} notes={notes} setNotes={setNotes} resources={resources} onImportNotes={importNotes} onboarding={homeNextAction?.state === 'provider_missing' || homeNextAction?.state === 'plan_missing'} onProactiveGenerationChange={enabled => setPreferences(current => ({ ...current, proactiveGeneration: enabled }))} />
+  const renderTeacher = (target: PageId) => <TeacherSnapshotPage page={target} gate={providerGate} onNavigate={navigate} notify={notify} setNotes={setNotes} onImportNotes={importNotes} onboarding={homeNextAction?.state === 'provider_missing' || homeNextAction?.state === 'plan_missing'} onProactiveGenerationChange={enabled => setPreferences(current => ({ ...current, proactiveGeneration: enabled }))} />
   const renderPage = () => {
     if (!gameUIEnabled && gamePageIds.has(page)) return <div className="page"><EmptyState title="激励层已隐藏" description="当前只显示学习主线。开启激励层入口后，可继续使用既有宠物、图鉴、秘境与祈愿存档。" action={<Button onClick={() => navigate('settings')}>前往设置开启</Button>} /></div>
     switch (page) {
@@ -665,7 +669,7 @@ export default function App() {
       case 'reports': return <Reports notify={notify} target={reportTarget} onTargetConsumed={() => setReportTarget(null)} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} />
       case 'community': return <Community notify={notify} onNavigate={navigate} gameUIEnabled={gameUIEnabled} />
       case 'forum': return <Forum notify={notify} onNavigate={navigate} />
-      case 'settings': return <Settings preferences={preferences} setPreferences={setPreferences} onImport={importAll} counts={{ tasks: tasks.length, notes: notes.length, resources: resources.length, projects: projects.length }} onReset={resetAll} notify={notify} />
+      case 'settings': return <SettingsSnapshotPage preferences={preferences} setPreferences={setPreferences} onImport={importAll} onReset={resetAll} notify={notify} />
     }
   }
 
@@ -775,6 +779,21 @@ export default function App() {
       <ToastStack toasts={toasts} onClose={dismissToast} />
     </div>
   </div>
+}
+
+function TeacherSnapshotPage(props: Omit<ComponentProps<typeof ArkTeacher>, 'notes' | 'resources'>) {
+  const notes = useSnapshotSlice('notes')
+  const resources = useSnapshotSlice('resources')
+  return <ArkTeacher {...props} notes={notes} resources={resources} />
+}
+
+function SettingsSnapshotPage(props: Omit<ComponentProps<typeof Settings>, 'counts'>) {
+  const tasks = useSnapshotSlice('tasks')
+  const notes = useSnapshotSlice('notes')
+  const resources = useSnapshotSlice('resources')
+  const projects = useSnapshotSlice('projects')
+  const counts = useMemo(() => ({ tasks: tasks.length, notes: notes.length, resources: resources.length, projects: projects.length }), [tasks, notes, resources, projects])
+  return <Settings {...props} counts={counts} />
 }
 
 function LoaderMark() { return <span className="loader-mark" aria-hidden="true" /> }

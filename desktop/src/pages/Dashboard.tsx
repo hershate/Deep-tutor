@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { ArrowRight, Brain, CalendarDays, Check, CircleAlert, Clock3, Flame, LoaderCircle, RotateCcw, Sparkles, TrendingUp } from '../components/icons'
 import type { PageId, Task } from '../data'
 import { Badge, Button, MiniBars, ProgressBar, ProgressRing, SectionHeader } from '../components/UI'
@@ -14,12 +15,18 @@ const nextActionLabels: Record<NextAction['action'], string> = {
 }
 
 export default function Dashboard({ tasks, onNavigate, overview, nextAction, onNextAction, summaryError, onRetrySummary, gameUIEnabled }: { tasks: Task[]; onNavigate: (page: PageId) => void; overview: DashboardOverview | null; nextAction: NextAction | null; onNextAction: (action: NextAction) => void; summaryError: string; onRetrySummary: () => void; gameUIEnabled: boolean }) {
+  const { done, completion, weeklyMinutes, visibleTasks } = useMemo(() => {
+    const completed = tasks.filter(task => task.done).length
+    return {
+      done: completed,
+      completion: tasks.length ? Math.round(completed / tasks.length * 100) : 0,
+      weeklyMinutes: overview?.week.reduce((sum, day) => sum + day.seconds / 60, 0) ?? 0,
+      visibleTasks: tasks.slice(0, 100),
+    }
+  }, [tasks, overview])
   if ((!overview || !nextAction) && summaryError) return <div className="page-loading" role="alert"><CircleAlert size={25} /><h2>学习摘要读取失败</h2><p>{summaryError}</p><Button onClick={onRetrySummary}>重新读取</Button></div>
   if (!overview || !nextAction) return <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在解析真实学习状态与下一步…</div>
-  const done = tasks.filter(task => task.done).length
-  const completion = tasks.length ? Math.round(done / tasks.length * 100) : 0
   const pet = overview.gamePets.find(item => item.active) ?? overview.gamePets[0]
-  const weeklyMinutes = overview.week.reduce((sum, day) => sum + day.seconds / 60, 0)
   const recommendation = overview.recommendation
   const formatDate = (value: string) => {
     const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
@@ -48,7 +55,7 @@ export default function Dashboard({ tasks, onNavigate, overview, nextAction, onN
       <section className="surface task-surface">
         <SectionHeader title="今日任务" description={`${done}/${tasks.length} 项已完成 · 约 ${tasks.filter(task => !task.done).reduce((sum, task) => sum + task.duration, 0)} 分钟剩余`} />
         <div className="task-progress"><ProgressBar value={completion} srLabel={`今日任务完成度 ${completion}%`} /><span>{completion}%</span></div>
-        <div className="task-list">{tasks.slice(0, 100).map((task, index) => <div className={`task-row ${task.done ? 'is-done' : ''}`} key={task.id}>
+        <div className="task-list">{visibleTasks.map((task, index) => <div className={`task-row ${task.done ? 'is-done' : ''}`} key={task.id}>
           <span className="task-check" aria-label={task.done ? `${task.title}已完成` : `${task.title}未完成`}>{task.done ? <Check size={16} /> : <span>{index + 1}</span>}</span>
           <div className="task-copy"><strong>{task.title}</strong><span>{task.subject} · {task.kind}</span></div><span className="task-time">{task.duration} 分钟</span>
         </div>)}{!tasks.length && <p className="form-help">还没有任务，可在共育航线中建立学习活动。</p>}{tasks.length > 100 && <p className="form-help">任务较多，当前显示前 100 条；完整清单位于共育航线。</p>}</div>

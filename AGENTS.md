@@ -30,10 +30,10 @@
   `SCHEMA_VERSION=16`。打开时以「完整 schema 指纹 + 记录版本」双条件判断迁移；指纹不同或版本低于代码版本
   都执行 16 个模块的幂等迁移；`max(PRAGMA user_version, meta.schema_version) > SCHEMA_VERSION` 返回
   `unsupported_schema`，拒绝降级修改。
-- 事件：事务内写 `events` outbox，单调递增 id；唯一通道 `backend://event`。前端以「事件触发即全量快照
-  校准」续接，游标取快照 `lastEventId`；终态先提交再发送。应用重置删除旧事件后写入新的
-  `application.reset`，`sqlite_sequence` 不回退。插件投递与业务事件同事务写入；白名单 23 个命名空间，
-  `state`/`draft`/`application` 为内部命名空间，不向插件开放，通配订阅同样不命中。
+- 事件：事务内写 `events` outbox，单调递增 id；唯一通道 `backend://event`。前端以「事件触发版本回执校准 +
+  变化集合重读」续接，bootstrap、换代与冲突使用全量快照，游标取快照 `lastEventId`；终态先提交再发送。
+  应用重置删除旧事件后写入新的 `application.reset`，`sqlite_sequence` 不回退。插件投递与业务事件同事务写入；
+  白名单 23 个命名空间，`state`/`draft`/`application` 为内部命名空间，不向插件开放，通配订阅同样不命中。
 - 长任务：持久化状态、`request_id`、`attempt` 与取消意图；恢复只翻转仍活跃的记录；已完成模型请求按
   标识复用，不重复请求上游；取消优先于迟到完成，已产生输出、Token 与成本保留。材料解析单工作线程；
   本地解析不产生模型费用，重启后可自动重跑。
@@ -91,7 +91,7 @@
 - 修改前评估调用方、共享状态、重放/重载/重启路径、错误路径与协议镜像；修复所属层，不并存第二套实现。
 - 项目已覆盖的区域先写测试；测试必须在没有改动时失败。
 - 只保留当前有效文档；历史通过 git 追溯。改变本文记录的规则时同步更新本文件。
-- 默认不新增依赖或安装环境，先检查项目与 F 盘现有工具和缓存。
+- 默认不新增依赖或安装环境，先检查项目与 D 盘现有工具和缓存。
 - 工作区外删除只使用 `C:\Users\Z\.minimax\bin\mavis-trash.cmd -- <绝对路径>`，小批量执行。
 - 不读取图片等多模态内容；不读取或传输 `.env`、密钥、私钥等敏感文件。
 - 禁止前台 UI 自动化、打开原生窗口或对话框、模拟键鼠及读取屏幕。使用 MockRuntime、真实 SQLite、
@@ -104,11 +104,12 @@
 - Rust 按 `rust-toolchain.toml` 钉住 1.99.1（本机解析为 `1.99.1-x86_64-pc-windows-gnu`；CI 的
   `windows-latest` 默认解析 msvc，本地与 CI 是不同 host ABI 的双轨，GNU/MSVC 专属问题不能互相替代）。
   不要随意升级工具链；本地 stable 与 pinned rustfmt 规则可能分叉。
-- 跑 cargo 一律带：`export PATH="/f/DevCache/toolchains/winlibs-16.2.0-ucrt/mingw64/bin:$PATH"`
-  （gnu 工具链链接需要 dlltool）与 `CARGO_HOME=F:/DevCache/cargo`、`RUSTUP_HOME=F:/DevCache/rustup`
-  （Git Bash 里用正斜杠）；rustfmt 已装于该工具链。
+- 跑 cargo 一律带：`export PATH="/d/DevCache/cargo/bin:/d/msys64/ucrt64/bin:$PATH"`
+  （gnu 工具链链接需要 gcc/dlltool）与 `CARGO_HOME=D:/DevCache/cargo`、`RUSTUP_HOME=D:/DevCache/rustup`
+  （Git Bash 里用正斜杠）。中文仓库路径触发 windres 时同步到 `D:\DevCache\deeptutor-build` ASCII 镜像；
+  GNU rustfmt 不可用时仅用同钉住版本的 MSVC rustfmt 格式化，不混用 ABI 验证。
 - 后端：`cd desktop/src-tauri && cargo test --release --locked -- --test-threads=1`。
-- 门禁：`make check`（lint + 437 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
+- 门禁：`make check`（lint + 438 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
   `make build`。`make lint` 覆盖 fmt、版本、文档指标、前端构建与双口径审计；`make test` 覆盖 Node
   回归与 Rust 全量。不要并行启动多个重型测试套件。
 - 依赖审计：runtime 口径为裸 `npm audit --omit=dev`，严格零漏洞。dev 口径由
@@ -131,5 +132,5 @@
 
 - 相关构建、单测和真实调用必须通过，不能只验证 import/compile。
 - 密钥、导出、日志和测试夹具不得包含真实凭据。
-- 检查 `git status`，删除测试产生的非必要文件；可复用缓存保留在 F 盘。
+- 检查 `git status`，删除测试产生的非必要文件；可复用缓存保留在 D 盘。
 - commit description 写清完成内容、验证证据及仍未完成的部分。

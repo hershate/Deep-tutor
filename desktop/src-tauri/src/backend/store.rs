@@ -3,7 +3,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -188,6 +189,9 @@ pub struct Store {
     pub(crate) conn: Connection,
     pub(crate) owner_id: Option<i64>,
     pub(crate) account_path: PathBuf,
+    snapshot_cache: RefCell<HashMap<String, (i64, Value)>>,
+    #[cfg(test)]
+    collection_loads: std::cell::Cell<usize>,
 }
 
 /// 66#3：配额资源 key → 用户可见中文名（与 SecurityPanel quotaNames 对齐），
@@ -530,6 +534,9 @@ impl Store {
             conn,
             owner_id: owner,
             account_path: root,
+            snapshot_cache: RefCell::new(HashMap::new()),
+            #[cfg(test)]
+            collection_loads: std::cell::Cell::new(0),
         })
     }
 
@@ -725,7 +732,10 @@ impl Store {
     }
 
     pub fn collection(&self, namespace: &str) -> Result<Collection> {
-        self.collection_in_tx(&self.conn, namespace)
+        let tx = self.conn.unchecked_transaction()?;
+        let collection = self.collection_in_tx(&tx, namespace)?;
+        tx.commit()?;
+        Ok(collection)
     }
 
     /// P-084：在给定连接/事务内读集合值与版本号——采纳建议在写事务内取任务
@@ -784,34 +794,83 @@ impl Store {
         })
     }
 
-    pub fn app_state(&self) -> Result<Value> {
-        let mut state = Map::new();
-        let mut versions = Map::new();
-        for namespace in COLLECTIONS {
-            let collection = self.collection(namespace)?;
-            state.insert(namespace.to_string(), collection.value);
-            versions.insert(namespace.to_string(), Value::from(collection.revision));
+    fn state_parts(conn: &Connection) -> Result<(Map<String, Value>, i64)> {
+        let mut stored = HashMap::new();
+        let mut statement = conn.prepare("SELECT namespace, value FROM revisions")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (namespace, value) = row?;
+            stored.insert(namespace, value);
         }
-        for namespace in ["preferences", "drafts"] {
+        let mut versions = Map::new();
+        for namespace in COLLECTIONS.into_iter().chain(["preferences", "drafts"]) {
             versions.insert(
                 namespace.to_string(),
-                Value::from(Self::revision(&self.conn, namespace)?),
+                Value::from(stored.get(namespace).copied().unwrap_or(0)),
             );
         }
-        state.insert(
-            "preferences".to_string(),
-            self.collection("preferences")?.value,
-        );
+        let latest = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |row| {
+            row.get(0)
+        })?;
+        Ok((versions, latest))
+    }
+
+    fn state_receipt(&self, conn: &Connection) -> Result<Value> {
+        let (versions, latest_event_id) = Self::state_parts(conn)?;
+        Ok(json!({
+            "versions": Value::Object(versions),
+            "lastEventId": latest_event_id,
+            "workspaceId": self.owner_id.unwrap_or(0),
+        }))
+    }
+
+    pub fn state_versions(&self) -> Result<Value> {
+        let tx = self.conn.unchecked_transaction()?;
+        let state = self.state_receipt(&tx)?;
+        tx.commit()?;
+        Ok(state)
+    }
+
+    pub fn app_state(&self) -> Result<Value> {
+        let tx = self.conn.unchecked_transaction()?;
+        let (versions, latest_event_id) = Self::state_parts(&tx)?;
+        let mut state = Map::new();
+        let mut cache = self.snapshot_cache.borrow_mut();
+        for namespace in COLLECTIONS.into_iter().chain(["preferences"]) {
+            let revision = versions.get(namespace).and_then(Value::as_i64).unwrap_or(0);
+            let cached = cache
+                .get(namespace)
+                .filter(|(cached_revision, _)| *cached_revision == revision)
+                .map(|(_, value)| value.clone());
+            let value = match cached {
+                Some(value) => value,
+                None => {
+                    let value = Self::collection_value(&tx, namespace, &self.account_path)?;
+                    #[cfg(test)]
+                    self.collection_loads
+                        .set(self.collection_loads.get().saturating_add(1));
+                    cache.insert(namespace.to_string(), (revision, value.clone()));
+                    value
+                }
+            };
+            state.insert(namespace.to_string(), value);
+        }
+        drop(cache);
         state.insert("versions".to_string(), Value::Object(versions));
         state.insert(
             "workspaceId".to_string(),
             Value::from(self.owner_id.unwrap_or(0)),
         );
-        state.insert(
-            "lastEventId".to_string(),
-            Value::from(self.latest_event_id()?),
-        );
+        state.insert("lastEventId".to_string(), Value::from(latest_event_id));
+        tx.commit()?;
         Ok(Value::Object(state))
+    }
+
+    #[cfg(test)]
+    fn collection_loads_for_test(&self) -> usize {
+        self.collection_loads.get()
     }
 
     pub(crate) fn event(conn: &Connection, kind: &str, payload: Value) -> Result<BackendEvent> {
@@ -854,24 +913,7 @@ impl Store {
         event: Option<BackendEvent>,
     ) -> Result<Mutation> {
         tx.commit()?;
-        let mut versions = Map::new();
-        for namespace in COLLECTIONS {
-            versions.insert(
-                namespace.to_string(),
-                Value::from(Self::revision(&self.conn, namespace)?),
-            );
-        }
-        for namespace in ["preferences", "drafts"] {
-            versions.insert(
-                namespace.to_string(),
-                Value::from(Self::revision(&self.conn, namespace)?),
-            );
-        }
-        let state = json!({
-            "versions": Value::Object(versions),
-            "lastEventId": self.latest_event_id()?,
-            "workspaceId": self.owner_id.unwrap_or(0),
-        });
+        let state = self.state_versions()?;
         Ok(Mutation { state, event })
     }
 
@@ -2039,5 +2081,28 @@ mod tests {
         assert!(
             validate_draft(&json!({"title": "标题", "content": "正文", "tag": "复盘"})).is_ok()
         );
+    }
+
+    #[test]
+    fn app_state_reuses_unchanged_collections_and_exposes_light_versions() {
+        let store = Store::in_memory().unwrap();
+        store.bootstrap().unwrap();
+        assert_eq!(store.collection_loads_for_test(), 5);
+        let receipt = store.state_versions().unwrap();
+        assert_eq!(receipt["versions"]["tasks"], 0);
+        assert_eq!(receipt["workspaceId"], 0);
+        store.app_state().unwrap();
+        assert_eq!(store.collection_loads_for_test(), 5);
+
+        store
+            .replace_collection("tasks", 0, &json!([task(1)]))
+            .unwrap();
+        let next = store.app_state().unwrap();
+        assert_eq!(next["tasks"][0]["id"], 1);
+        assert_eq!(store.collection_loads_for_test(), 6);
+        let receipt = store.state_versions().unwrap();
+        assert_eq!(receipt["versions"]["tasks"], 1);
+        assert_eq!(receipt["versions"]["notes"], 0);
+        assert_eq!(receipt["lastEventId"], next["lastEventId"]);
     }
 }

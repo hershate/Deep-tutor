@@ -273,6 +273,7 @@ fn main() {
             startup::commands::restart_application,
             commands::bootstrap,
             commands::get_app_state,
+            commands::get_app_state_versions,
             commands::get_collection,
             commands::replace_collection,
             commands::save_draft,

@@ -5,17 +5,11 @@ import { backupBackend } from './backup'
 import { notesBackend } from './notes'
 import { guardAppSnapshot } from './appSnapshot'
 import { decideTransientRetry } from './transientRetry'
+import { changedSnapshotNamespaces, sameSnapshotVersions } from './snapshotChanges'
+import { emptySnapshot, snapshotStore } from './snapshotStore'
 
 // 103#8：keyring 会话槽丢失须显式重登，与过期/吊销同走登录界面
 const authenticationErrors = new Set(['invalid_session', 'session_expired', 'session_revoked', 'account_disabled', 'login_required', 'session_credentials_unavailable'])
-
-const emptySnapshot: AppSnapshot = {
-  tasks: [], notes: [], resources: [], projects: [],
-  preferences: { proactive: true, hintsOnly: true, notifications: true, weeklyReport: true, highContrast: false, reducedMotion: false, largeText: false, gameUIEnabled: false, proactiveGeneration: false, theme: 'light' },
-  versions: { tasks: 0, notes: 0, resources: 0, projects: 0, preferences: 0, drafts: 0 },
-  lastEventId: 0,
-  workspaceId: 0,
-}
 
 // 128#7：后端返回自由 Value——TS 断言静默通过，键形漂移（改名/缺失）时
 // 渲染层读出 undefined 空白。运行时守卫已抽到 backend/appSnapshot.ts
@@ -25,7 +19,6 @@ const emptySnapshot: AppSnapshot = {
 // properties of null" 而非版本不兼容提示）
 
 export function useBackendState() {
-  const [snapshot, setSnapshot] = useState<AppSnapshot>(emptySnapshot)
   const [ready, setReady] = useState(false)
   // 117 轮 C1：恢复轮询的就绪分支读取当前 ready——非轮询路径（窗口聚焦
   // 触发 requestSync 成功、超时后 bootstrap 迟到成功）先行恢复时，轮询
@@ -56,7 +49,7 @@ export function useBackendState() {
     lastEventId.current = next.lastEventId
     versions.current = next.versions
     collections.current = next
-    setSnapshot(next)
+    snapshotStore.set(next)
   }, [])
 
   const sync = useCallback(() => {
@@ -69,10 +62,26 @@ export function useBackendState() {
     const task = (async () => {
       do {
         queued.current = false
-        // 38#2：直接取全量快照——其 lastEventId 本身就是最新游标，原先先
-        // 逐页翻完 eventsSince 再取快照，事件载荷全程丢弃、纯冗余 IPC，
-        // 事件爆发后首次 sync 串行数十次往返表现为「卡几秒才刷新」
-        applySnapshot(await backend.getAppState(), requestedGeneration)
+        const receipt = await backend.getAppStateVersions()
+        if (generation.current !== requestedGeneration) return
+        if (receipt.workspaceId !== workspaceId.current) {
+          applySnapshot(await backend.getAppState(), requestedGeneration)
+          continue
+        }
+        const changed = changedSnapshotNamespaces(versions.current, receipt.versions)
+        let next = { ...collections.current, ...receipt }
+        let stale = false
+        for (const namespace of changed) {
+          const collection = await backend.getCollection<AppSnapshot[typeof namespace]>(namespace)
+          if (generation.current !== requestedGeneration) return
+          next = { ...next, [namespace]: collection.value }
+          if (collection.revision !== receipt.versions[namespace]) stale = true
+        }
+        if (stale || !sameSnapshotVersions(versions.current, receipt.versions)) {
+          queued.current = true
+          continue
+        }
+        applySnapshot(next, requestedGeneration)
       } while (queued.current && mounted.current)
     })()
     syncing.current = task
@@ -290,7 +299,7 @@ export function useBackendState() {
         lastEventId.current = 0
         versions.current = emptySnapshot.versions
         queued.current = true
-        setSnapshot(emptySnapshot)
+        snapshotStore.set(emptySnapshot)
         start()
         return
       }
@@ -425,5 +434,5 @@ export function useBackendState() {
     return result.imported
   }, [applySnapshot])
 
-  return { snapshot, ready, startupError, loginRequired, replaceCollection, resetApplication, importBackup, importNotes, sync }
+  return { ready, startupError, loginRequired, replaceCollection, resetApplication, importBackup, importNotes, sync }
 }
