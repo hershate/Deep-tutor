@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, BookOpen, Check, CircleDashed, GitBranch, List, LoaderCircle, Map as MapIcon, Play, Route, Target } from '../components/icons'
 import type { PageId } from '../data'
 import { Badge, Button, ProgressBar, SectionHeader } from '../components/UI'
@@ -6,7 +6,7 @@ import { backend, backendErrorMessage, onBackendEvent, reportBackendError } from
 import type { KnowledgeOverview, KnowledgeTaxonomy, LearningGraph, LearningPlan } from '../backend/client'
 import { practiceBankBackend, type MasteryOverview } from '../backend/practiceBank'
 import KnowledgeTree, { type KnowledgeFocus } from '../components/KnowledgeTree'
-import QuestionNetworkView from '../components/QuestionNetwork'
+const QuestionNetworkView = lazy(() => import('../components/QuestionNetwork'))
 
 type Position = { x: number; y: number; depth: number }
 
@@ -129,6 +129,7 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
     void onBackendEvent(event => {
       if (disposed) return
       if (event.kind === 'plan.adopted') void refreshPlansRef.current()
+      if (event.kind.startsWith('taxonomy.')) void refreshOverviewRef.current()
       // 练习/复习证据落库后掌握度随之变化，停留页面也要刷新（事件载荷不带 planId，直接重拉概览）
       if (event.kind === 'study.progress_changed' && event.payload.planId === planRef.current?.id) void refreshOverviewRef.current()
       else if (['practice.answer_graded', 'practice.answer_submitted', 'practice.set_completed', 'practice.exam_completed', 'practice.mistake_mastered_by_variant', 'review.graded'].includes(event.kind)) void refreshOverviewRef.current()
@@ -217,9 +218,12 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
     catch (cause) { setError(backendErrorMessage(cause)); setErrorSource('overview') }
     finally { setRefineBusy(false) }
   }
-  const adjustNode = async (nodeKey: string, title: string) => { if (!plan) return; await backend.adjustKnowledgeNode(plan.id, nodeKey, { title }); await refreshOverview() }
+  const adjustNode = async (nodeKey: string, changes: { title: string; summary?: string; parentKey?: string }) => { if (!plan) return; await backend.adjustKnowledgeNode(plan.id, nodeKey, changes); await refreshOverview() }
   const undoAdjustment = async (adjustmentId: number) => { if (!plan) return; await backend.undoKnowledgeAdjustment(plan.id, adjustmentId); await refreshOverview() }
   const rollbackTree = async (snapshotId: number) => { if (!plan) return; await backend.rollbackKnowledgeTree(plan.id, snapshotId); await refreshOverview() }
+  const mergeNodes = async (fromKeys: string[], toKey: string, title: string) => { if (!plan) return; await backend.mergeKnowledgeNodes(plan.id, fromKeys, toKey, title); await refreshOverview() }
+  const splitNode = async (nodeKey: string, children: { nodeKey: string; title: string; weight?: number }[]) => { if (!plan) return; await backend.splitKnowledgeNode(plan.id, nodeKey, children); await refreshOverview() }
+  const copyTree = async (targetPlanId: string) => { if (!plan) return; await backend.copyKnowledgeTree(plan.id, targetPlanId); await refreshOverview(); notify('已复制为独立知识树，题目与历史报告未复制') }
 
   // P-136：加载态与空态分离——方案列表未回来前不显示「尚未采用学习方案」
   if (!plan || !graph) return <div className="page map-page"><div className="page-heading"><div><h1>知识地图</h1><p>地图来自你实际采用的学习方案，不展示预设成绩。</p></div></div>{!plansLoaded ? <div className="provider-empty" role="status"><LoaderCircle size={26} className="spin" /><h2>正在读取知识地图</h2><p>正在拉取已采用的学习方案与知识依赖，稍候即可看到真实图谱。</p></div> : error ? <div className="provider-empty"><MapIcon size={26} /><h2>知识地图读取失败</h2><p role="alert">{error}</p><Button variant="secondary" onClick={retry}>重新读取</Button></div> : <div className="provider-empty"><MapIcon size={26} /><h2>尚未采用学习方案</h2><p>先根据目标生成并采用方案，辅助资料可选；知识节点、依赖和阅读记录会出现在这里。</p><Button onClick={() => onNavigate('generator')}>前往 AI 方案生成<ArrowRight size={16} /></Button></div>}</div>
@@ -231,8 +235,8 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
     {/* 150#3：横幅补关闭入口；path_not_found 不再给注定失败的重试 */}
     {error && <div className="form-error" role="alert"><CircleDashed size={16} />{error}{pathUnreachable && <span>请更换「补学目标」或另选起点节点后再生成路径。</span>}<Button variant="ghost" size="sm" onClick={() => { setError(''); setErrorCode('') }}>关闭</Button>{!pathUnreachable && <Button variant="ghost" size="sm" onClick={retry}>重试</Button>}</div>}
     <div className="map-summary"><div><strong>{graph.nodes.length}</strong><span>方案知识节点</span></div><div><strong>{overview?.overallMastery === null || !overview ? '待评估' : `${overview.overallMastery}%`}</strong><span>测评掌握度</span></div><div><strong>{overview?.missingEvidence ?? graph.nodes.length}</strong><span>待收集证据</span></div><div className="map-legend"><span><i className="legend-mastered" />已测评达标</span><span><i className="legend-learning" />进行中（已阅读或测评未达标）</span><span><i className="legend-locked" />待评估</span></div></div>
-    {view === '分类树' && taxonomy && mastery && <KnowledgeTree taxonomy={taxonomy} mastery={mastery} focusTarget={focusTarget} onFocusConsumed={onFocusConsumed} onOpenNetwork={openNetwork} onAdjust={adjustNode} onUndo={undoAdjustment} onRollback={rollbackTree} />}
-    {view === '题目网络' && <QuestionNetworkView target={networkTarget} onTargetConsumed={() => setNetworkTarget(null)} />}
+    {view === '分类树' && taxonomy && mastery && <KnowledgeTree taxonomy={taxonomy} mastery={mastery} plans={plans} focusTarget={focusTarget} onFocusConsumed={onFocusConsumed} onOpenNetwork={openNetwork} onAdjust={adjustNode} onUndo={undoAdjustment} onRollback={rollbackTree} onMerge={mergeNodes} onSplit={splitNode} onCopy={copyTree} />}
+    <div style={{ display: view === '题目网络' ? undefined : 'none' }}><Suspense fallback={<section className="surface" role="status">正在加载三维网络组件…</section>}><QuestionNetworkView target={networkTarget} /></Suspense></div>
     <div className="map-layout" style={{ display: view === '分类树' || view === '题目网络' ? 'none' : undefined }}>
       <section className="surface map-surface">
         <SectionHeader title="真实知识网络" description={path ? `最短补学路径：${path.map(id => graph.nodes.find(item => item.id === id)?.title || id).join(' → ')}` : '点击节点查看证据，或选择目标计算真实有向最短路径。'} action={<div className="heading-actions"><select aria-label="补学目标" value={target} onChange={event => { setTarget(event.target.value); setPath(null); setError(''); setErrorCode('') }}>{graph.nodes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><Button variant={path ? 'primary' : 'secondary'} size="sm" onClick={() => path ? setPath(null) : void generatePath()} disabled={busy}><Route size={16} />{path ? '退出路径' : '生成补学路径'}</Button></div>} />

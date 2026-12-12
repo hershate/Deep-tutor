@@ -234,7 +234,7 @@ graph TD
 ## 6. 前端结构
 
 - `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 22 个页面。一级导航由 `navigation.ts` 统一登记，老师／学习／成长先展开左侧，细节入口再替换右侧。
-- StudyRoom、ArkTeacher、PlanGenerator、Forum 以及老师内部的 Library、AgentCenter、Integrations、ProviderHub 通过 `React.lazy` 按需加载。
+- StudyRoom、ArkTeacher、PlanGenerator、Forum、QuestionNetwork 以及老师内部的 Library、AgentCenter、Integrations、ProviderHub 通过 `React.lazy` 按需加载。题目网络仅在交互、相机动画或数据变化时绘制，隐藏时暂停，WebGL 失败时回退到关系列表。
 - 页面守卫顺序为只读分享、启动错误、重新登录、初始化加载、正常工作区。
 - `useBackendState` 保存快照、`lastEventId`、`workspaceId` 和工作区代际。事件经 120ms 去抖后先取版本回执，再增量读取变化集合；旧代际或较旧快照不得覆盖新状态。草稿保存事件不触发集合校准。`snapshotStore` 通过 `useSyncExternalStore` 提供集合切片订阅，未变化集合保持引用稳定。
 - 集合写入接受值或更新函数，并按命名空间串行提交；写回执只携带 revision、事件游标和工作区标识。

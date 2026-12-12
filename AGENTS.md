@@ -109,7 +109,7 @@
   （Git Bash 里用正斜杠）。中文仓库路径触发 windres 时同步到 `D:\DevCache\deeptutor-build` ASCII 镜像；
   GNU rustfmt 不可用时仅用同钉住版本的 MSVC rustfmt 格式化，不混用 ABI 验证。
 - 后端：`cd desktop/src-tauri && cargo test --release --locked -- --test-threads=1`。
-- 门禁：`make check`（lint + 456 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
+- 门禁：`make check`（lint + 459 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
   `make build`。`make lint` 覆盖 fmt、版本、文档指标、前端构建与双口径审计；`make test` 覆盖 Node
   回归与 Rust 全量。不要并行启动多个重型测试套件。
 - 依赖审计：runtime 口径为裸 `npm audit --omit=dev`，严格零漏洞。dev 口径由

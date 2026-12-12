@@ -6,6 +6,11 @@ use crate::backend::store::Store;
 use crate::backend::web;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+fn revision_id(revision: &str) -> String {
+    format!("{:x}", Sha256::digest(revision.as_bytes()))[..16].to_string()
+}
 use tauri::{AppHandle, Runtime};
 
 fn output_json(output: &str) -> Result<Value> {
@@ -45,11 +50,19 @@ pub fn review<R: Runtime>(
             "主观题复核必须选择与命题不同的供应商档案",
         ));
     }
+    let revision: String = store.conn.query_row(
+        "SELECT updated_at FROM practice_bank_items WHERE id=?1",
+        params![item_id],
+        |row| row.get(0),
+    )?;
     let messages=vec![ChatMessage{role:"system".into(),content:"你是独立审题员。只输出 {\"pass\":true或false,\"reason\":\"简短理由\"}，检查题干与答案是否一致、量规是否可评分，不要重写题目。".into(),..Default::default()},ChatMessage{role:"user".into(),content:item,..Default::default()}];
     let request = providers::routing::stream_chat(
         app,
         &state.providers,
-        &format!("bank-review-{item_id}-{reviewer_provider}"),
+        &format!(
+            "bank-review-{item_id}-{reviewer_provider}-{}",
+            revision_id(&revision)
+        ),
         "bank_review",
         Some(&reviewer_provider),
         &messages,
@@ -87,6 +100,17 @@ pub fn judge_difficulty<R: Runtime>(
 ) -> Result<Value> {
     let store = state.store()?;
     let(item,subject,plan,provider)=store.conn.query_row("SELECT prompt,subject,practice_bank_items.plan_id,provider_id FROM practice_bank_items JOIN learning_plans ON learning_plans.id=practice_bank_items.plan_id WHERE practice_bank_items.id=?1",params![item_id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,i64>(2)?,row.get::<_,String>(3)?))).optional()?.ok_or_else(||BackendError::new("not_found","题库题不存在"))?;
+    let (source, revision): (String, String) = store.conn.query_row(
+        "SELECT difficulty_p_source,updated_at FROM practice_bank_items WHERE id=?1",
+        params![item_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if source == "manual" {
+        return Err(BackendError::new(
+            "difficulty_locked",
+            "人工指定的难度已锁定，不会自动重算",
+        ));
+    }
     let query = format!("{subject} 题目 难度 评价");
     let search = web::search(&query, 2)?;
     let results = search["results"].as_array().cloned().unwrap_or_default();
@@ -108,7 +132,10 @@ pub fn judge_difficulty<R: Runtime>(
     let request = providers::routing::stream_chat(
         app,
         &state.providers,
-        &format!("bank-difficulty-{item_id}-{plan}"),
+        &format!(
+            "bank-difficulty-{item_id}-{plan}-{}",
+            revision_id(&revision)
+        ),
         "bank_difficulty",
         Some(&provider),
         &messages,
@@ -233,4 +260,19 @@ pub fn retire_source<R: Runtime>(
     tx.commit()?;
     emit(app, &event);
     Ok(json!({"sourceId":source_id,"rejected":changed}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_generation_changes_with_content_revision() {
+        assert_ne!(
+            revision_id("2026-01-01T00:00:00Z"),
+            revision_id("2026-01-01T00:00:01Z")
+        );
+        assert_eq!(revision_id("same"), revision_id("same"));
+        assert_eq!(revision_id("same").len(), 16);
+    }
 }

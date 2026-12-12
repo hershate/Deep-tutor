@@ -265,7 +265,7 @@ pub fn sync_plan(conn: &Connection, plan: i64, result: &PlanResult) -> Result<()
 }
 
 fn table_graph(conn: &Connection, plan: i64) -> Result<Graph> {
-    let mut statement = conn.prepare("SELECT node_key,title,summary,difficulty,required,estimated_minutes,citations_json FROM learning_knowledge_nodes WHERE plan_id=?1 AND level=3 AND status!='rejected' ORDER BY id")?;
+    let mut statement = conn.prepare("SELECT node_key,title,summary,difficulty,required,estimated_minutes,citations_json FROM learning_knowledge_nodes WHERE plan_id=?1 AND level=3 AND status NOT IN ('rejected','merged','split') ORDER BY id")?;
     let rows = statement.query_map(params![plan], |row| {
         let citations: String = row.get(6)?;
         Ok(KnowledgeNode {
@@ -298,6 +298,10 @@ pub fn hydrate(store: &Store, plan: i64, result: &mut Option<PlanResult>) -> Res
         }
     }
     Ok(())
+}
+
+pub fn version(conn: &Connection, plan: i64) -> Result<i64> {
+    Ok(conn.query_row("SELECT max(COALESCE((SELECT MAX(adjustment_version) FROM learning_knowledge_adjustments WHERE plan_id=?1),0),COALESCE((SELECT MAX(snapshot_version) FROM learning_knowledge_snapshots WHERE plan_id=?1),0),COALESCE((SELECT MAX(merge_version) FROM learning_knowledge_merges WHERE plan_id=?1),0),1)",params![plan],|row|row.get(0))?)
 }
 
 pub fn list(state: &LearningState, id: &str) -> Result<Value> {
@@ -347,7 +351,7 @@ pub fn list(state: &LearningState, id: &str) -> Result<Value> {
     let mut snapshot_statement = store.conn.prepare("SELECT id,snapshot_version,trigger_reason,created_at FROM learning_knowledge_snapshots WHERE plan_id=?1 ORDER BY id DESC LIMIT 50")?;
     let snapshots = snapshot_statement.query_map(params![plan], |row| Ok(json!({"id":row.get::<_,i64>(0)?,"version":row.get::<_,i64>(1)?,"reason":row.get::<_,String>(2)?,"createdAt":row.get::<_,String>(3)?})))?.collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(
-        json!({"planId":format!("plan-{plan}"),"backfillStatus":"done","taxonomyVersion":1,"nodes":nodes,"edges":edges,"adjustments":adjustments,"snapshots":snapshots}),
+        json!({"planId":format!("plan-{plan}"),"backfillStatus":"done","taxonomyVersion":version(&store.conn,plan)?,"nodes":nodes,"edges":edges,"adjustments":adjustments,"snapshots":snapshots}),
     )
 }
 

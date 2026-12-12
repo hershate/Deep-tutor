@@ -927,10 +927,7 @@ fn learning_report(
         params![start], |row| row.get(0),
     )?;
     let evidence_hash = format!("{:x}", Sha256::digest(evidence_json.as_bytes()));
-    let taxonomy_version: i64 = store.conn.query_row(
-        "SELECT max(COALESCE((SELECT MAX(adjustment_version) FROM learning_knowledge_adjustments WHERE plan_id=?1),0),COALESCE((SELECT MAX(snapshot_version) FROM learning_knowledge_snapshots WHERE plan_id=?1),0),COALESCE((SELECT MAX(merge_version) FROM learning_knowledge_merges WHERE plan_id=?1),0),1)",
-        params![plan], |row| row.get(0),
-    )?;
+    let taxonomy_version = super::learning::taxonomy::version(&store.conn, plan)?;
     let model_version = "learning-score-report-v1";
     let payload = serde_json::to_string(&report)?;
     let latest = store.conn.query_row(

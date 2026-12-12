@@ -5,6 +5,7 @@ pub(crate) mod lecture;
 pub(crate) mod pipeline;
 pub(crate) mod taxonomy;
 pub(crate) mod taxonomy_actions;
+pub(crate) mod taxonomy_mutation;
 mod types;
 mod validate;
 
