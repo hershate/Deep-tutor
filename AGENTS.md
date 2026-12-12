@@ -27,7 +27,7 @@
 - 单进程：React WebView 只调用 Tauri commands/events；SQLite、文件、HTTP、系统密钥库和导出由 Rust 执行。
 - 数据层：根库保存账户与分享索引，每用户工作区库保存业务表、事件和文件引用；大文件放应用数据目录。
 - 数据库：SQLite WAL、`foreign_keys=ON`、`busy_timeout=10000`、`synchronous=NORMAL`；代码侧
-  `SCHEMA_VERSION=17`。打开时以「完整 schema 指纹 + 记录版本」双条件判断迁移；指纹不同或版本低于代码版本
+  `SCHEMA_VERSION=18`。打开时以「完整 schema 指纹 + 记录版本」双条件判断迁移；指纹不同或版本低于代码版本
   都执行 16 个模块的幂等迁移；`max(PRAGMA user_version, meta.schema_version) > SCHEMA_VERSION` 返回
   `unsupported_schema`，拒绝降级修改。
 - 事件：事务内写 `events` outbox，单调递增 id；唯一通道 `backend://event`。前端以「事件触发版本回执校准 +
@@ -109,7 +109,7 @@
   （Git Bash 里用正斜杠）。中文仓库路径触发 windres 时同步到 `D:\DevCache\deeptutor-build` ASCII 镜像；
   GNU rustfmt 不可用时仅用同钉住版本的 MSVC rustfmt 格式化，不混用 ABI 验证。
 - 后端：`cd desktop/src-tauri && cargo test --release --locked -- --test-threads=1`。
-- 门禁：`make check`（lint + 444 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
+- 门禁：`make check`（lint + 448 个后端测试 + 前端/构建脚本回归 + dev server 冒烟）；安装包：
   `make build`。`make lint` 覆盖 fmt、版本、文档指标、前端构建与双口径审计；`make test` 覆盖 Node
   回归与 Rust 全量。不要并行启动多个重型测试套件。
 - 依赖审计：runtime 口径为裸 `npm audit --omit=dev`，严格零漏洞。dev 口径由

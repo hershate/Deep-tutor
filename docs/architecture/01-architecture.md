@@ -9,12 +9,12 @@
 ```mermaid
 graph TD
     subgraph WebView
-        P[React 22 个页面] --> CL[34 个后端客户端文件]
+        P[React 22 个页面] --> CL[35 个后端客户端文件]
         CL --> IP[invoke / listen]
     end
     subgraph Rust 进程
         IP --> GH[security::guard_handler]
-        GH --> CMD[225 个注册命令]
+        GH --> CMD[239 个注册命令]
         CMD --> DOM[22 个业务域]
         DOM --> ST[Store / SQLite / events outbox]
         DOM --> FS[工作区文件区]
@@ -32,7 +32,7 @@ graph TD
 
 ## 2. 应用装配与模块职责
 
-`main.rs` 注册 dialog、opener 和 225 个命令，所有命令经 `security::guard_handler` 包装。正常启动在后台初始化数据层，主窗口立即显示。`--verify-native` 使用独立绝对目录，清空窗口配置，不占用单实例互斥体，完成真实装配和快照检查后退出。
+`main.rs` 注册 dialog、opener 和 239 个命令，所有命令经 `security::guard_handler` 包装。正常启动在后台初始化数据层，主窗口立即显示。`--verify-native` 使用独立绝对目录，清空窗口配置，不占用单实例互斥体，完成真实装配和快照检查后退出。
 
 | 模块 | 职责 | 主要运行状态 |
 |---|---|---|
@@ -82,7 +82,7 @@ graph TD
 | `revisions(namespace,value)` | 集合与草稿乐观锁版本 |
 | `events(id,kind,payload,created_at)` | 单调递增事件 outbox；`events_kind_request` 索引支持按请求读取模型增量 |
 
-打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=17` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync、game 共 16 个模块的幂等迁移。
+打开数据库时启用 WAL、外键、10 秒 `busy_timeout` 和 `synchronous=NORMAL`。`max(PRAGMA user_version, meta.schema_version)` 高于代码侧 `SCHEMA_VERSION=18` 时返回 `unsupported_schema`。指纹不同或记录版本低于代码版本时，依次执行 materials、knowledge、providers、learning、projects、sharing、practice、review、agent、community、plugins、engagement、reports、security、sync、game 共 16 个模块的幂等迁移。
 
 `app_state()` 返回四个业务集合、preferences、六个命名空间的 revision、`workspaceId` 和 `lastEventId`；未变化集合在同一 Store 内按 revision 复用已解析 JSON，读事务保证值与版本一致。`get_app_state_versions` 只返回版本回执，稳态前端按变化集合调用 `get_collection`。普通集合写入返回轻量回执，不重复下载全部集合。`resources` 不允许通过通用集合命令绕过材料命令。
 
@@ -251,11 +251,11 @@ graph TD
 | 供应商、路由与用量 | 20 | route_provider_chat、test_provider、export_usage_csv_file |
 | 材料、笔记与网页导入 | 16 | import_material_archive、read_material_media_chunk、import_webpage |
 | 学习、讲义、知识与排期 | 35 | start_learning_plan、generate_lecture、list_knowledge_nodes、refine_knowledge_taxonomy、ask_knowledge |
-| 练习、复习与项目 | 32 | submit_practice_answer、grade_review_card、submit_project_version |
+| 练习、复习与项目 | 46 | generate_practice、list_bank_items、create_bank_practice_set、submit_practice_answer、grade_review_card、submit_project_version |
 | 游戏（激励） | 23 | get_game_overview、care_for_pet、start_dungeon、settle_dungeon_layer、list_game_ledger、export_gacha_history_file |
 | Agent | 9 | send_agent_message、approve_agent_request |
 | 备份、分享、同步与运维 | 20 | import_full_backup、read_shared_plan、restore_sync_version |
 | 社区、插件、导出、报告与搜索 | 45 | install_plugin、export_content、get_learning_report、search_workspace |
-| **合计** | **225** | 前端直接调用 225 个 |
+| **合计** | **239** | 前端直接调用 239 个 |
 
 `events_since` 仅在 `cfg(test)` 构建中保留，用于 outbox 分页验证；`stream_provider_chat` 和 `get_agent_run` 已删除，分别由 `route_provider_chat` 和 `get_agent_session` 替代。`fetch_webpage` IPC 壳已删除，网页导入复用后端内部抓取链。模型中心手动测试由前端调用 `route_provider_chat`；全局导师通过 Agent 命令进入 Rust 工具循环。

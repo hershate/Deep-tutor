@@ -31,7 +31,8 @@ pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
 /// v9（祈愿与装备 Phase 4）：新增 game_inventory/game_gacha_state/game_gacha_history
 /// v10（技能与转职 Phase 5/6）：新增 game_skills；game_pets 增 appearance_json/carried_skills
 /// v17（知识体系）：新增知识层级、关系、别名与逐方案回填标记
-const SCHEMA_VERSION: i64 = 17;
+/// v18（题库）：新增题库正本、关系快照、来源许可、难度日志与去重索引
+const SCHEMA_VERSION: i64 = 18;
 static STORE_OPEN_LOCK: Mutex<()> = Mutex::new(());
 // 107#5：每路径一次性的「schema 已就绪」登记——首开（迁移/schema 建立/
 // user1 整库迁移段）持全局锁，同路径后续打开跳锁；原实现无条件持锁，
@@ -602,6 +603,9 @@ impl Store {
                 [],
             )?;
             tx.commit()?;
+        }
+        if self.owner_id.is_some() {
+            super::practice::bank::cleanup_pending(&self.conn)?;
         }
         self.app_state()
     }

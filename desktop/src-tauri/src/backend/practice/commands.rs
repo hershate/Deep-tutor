@@ -213,3 +213,34 @@ pub fn set_practice_answer_draft<R: Runtime>(
 pub fn clear_practice_answer_draft(state: State<'_, BackendState>, questionId: i64) -> Result<()> {
     super::clear_answer_draft(&state.practice, questionId)
 }
+
+
+#[tauri::command(async)]
+pub async fn list_bank_items<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,subject:Option<String>,stage:Option<String>,difficulty:Option<i64>,targetPlanId:Option<String>,nodeKey:Option<String>,cursor:Option<i64>,limit:Option<i64>)->Result<Value>{let practice=state.practice.shared();background(app,move||super::bank::list(&practice,subject,stage,difficulty,targetPlanId,nodeKey,cursor,limit)).await}
+#[tauri::command(async)]
+pub async fn register_bank_source<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,input:Value)->Result<Value>{let practice=state.practice.shared();background(app,move||super::bank::register_source(&practice,input)).await}
+#[tauri::command(async)]
+pub async fn list_bank_sources<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>)->Result<Value>{let practice=state.practice.shared();background(app,move||super::bank::sources(&practice)).await}
+#[tauri::command(async)]
+pub async fn import_bank_file<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,path:String,sourceId:i64)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank::import(&inner,&practice,&path,sourceId)).await}
+#[tauri::command(async)]
+pub async fn promote_questions_to_bank<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,setId:i64)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank::promote_set(&inner,&practice,setId)).await}
+#[tauri::command(async)]
+pub async fn create_bank_practice_set<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,planId:String,itemIds:Vec<i64>,feedbackMode:Option<String>)->Result<PracticeSetDetail>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank::create_set(&inner,&practice,&planId,itemIds,feedbackMode)).await}
+#[tauri::command(async)]
+pub async fn resolve_bank_dedup<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,keep:bool)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank::resolve_all(&inner,&practice,keep)).await}
+#[tauri::command(async)]
+pub async fn cleanup_bank_dedup<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>)->Result<Value>{let practice=state.practice.shared();background(app,move||{let store=practice.store()?;super::bank::cleanup_pending(&store.conn)}).await}
+#[tauri::command(async)]
+pub async fn set_bank_item_difficulty<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,itemId:i64,star:i64,p:Option<f64>,reason:String)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank::set_difficulty(&inner,&practice,itemId,star,p,reason)).await}
+#[tauri::command(async)]
+pub async fn set_bank_dedup_retention<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,days:i64)->Result<Value>{let practice=state.practice.shared();background(app,move||super::bank::set_retention(&practice,days)).await}
+
+#[tauri::command(async)]
+pub async fn review_bank_item<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,itemId:i64,reviewerProvider:String)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank_review::review(&inner,&practice,itemId,reviewerProvider)).await}
+#[tauri::command(async)]
+pub async fn judge_bank_item_difficulty<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,itemId:i64)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank_review::judge_difficulty(&inner,&practice,itemId)).await}
+#[tauri::command(async)]
+pub async fn remap_bank_difficulty<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,sourceId:i64,mapping:Value,reason:String)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank_review::remap(&inner,&practice,sourceId,mapping,reason)).await}
+#[tauri::command(async)]
+pub async fn retire_bank_source<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,sourceId:i64)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank_review::retire_source(&inner,&practice,sourceId)).await}

@@ -1,3 +1,5 @@
+pub mod bank;
+pub mod bank_review;
 pub mod commands;
 pub mod exams;
 pub mod subjective;
@@ -456,6 +458,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             PRIMARY KEY (line, stage)
         );",
     )?;
+    bank::migrate(conn)?;
     Ok(())
 }
 
@@ -551,6 +554,12 @@ pub fn clear_answer_draft(state: &PracticeState, question_id: i64) -> Result<()>
 }
 
 pub fn clear_all(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM practice_question_nodes", [])?;
+    conn.execute("DELETE FROM practice_bank_minhash_bands", [])?;
+    conn.execute("DELETE FROM practice_bank_difficulty_log", [])?;
+    conn.execute("DELETE FROM practice_bank_item_nodes", [])?;
+    conn.execute("DELETE FROM practice_bank_items", [])?;
+    conn.execute("DELETE FROM practice_bank_sources", [])?;
     conn.execute("DELETE FROM practice_answers", [])?;
     conn.execute("DELETE FROM practice_mistakes", [])?;
     conn.execute("DELETE FROM practice_bookmarks", [])?;

@@ -884,6 +884,9 @@ pub fn cleanup<R: Runtime>(
         let mut deleted_files = purged_files as u64;
         let mut deleted_temp_items = 0;
         let mut freed_bytes = purged_bytes;
+        let store = service.store()?;
+        let dedup = crate::backend::practice::bank::cleanup_pending(&store.conn)?;
+        freed_bytes += dedup["freedBytes"].as_u64().unwrap_or(0);
         // 14#20：failures 只承载“删除失败”；扫描期的提示性跳过（清单无效、
         // 符号链接等）保留在 issues，不再混入失败列表同图标警示
         let mut failures = Vec::new();

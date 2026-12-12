@@ -1,0 +1,23 @@
+import { invoke } from '@tauri-apps/api/core'
+import type { PracticeDetail } from './practice'
+
+export type BankSource = { id: number; name: string; url: string | null; license: string; licenseUrl: string | null; allowedUse: 'personal' | 'noncommercial' | 'commercial'; retrievedAt: string; sha256: string | null; notes: string }
+export type BankItem = { id: number; planId: string; subject: string; stage: string; kind: string; prompt: string; difficultyStar: number; difficultyP: number | null; difficultySource: string; sourceType: string; sourceRef: string | null; sourceLicense: string | null; reviewStatus: string; duplicateOf: number | null; dedupScore: number | null; validUntil: string | null }
+export type BankPage = { items: BankItem[]; nextCursor: number | null }
+
+export const practiceBankBackend = {
+  list: (filters: { subject?: string; stage?: string; difficulty?: number; targetPlanId?: string; nodeKey?: string; cursor?: number; limit?: number }) => invoke<BankPage>('list_bank_items', filters),
+  registerSource: (input: { name: string; url?: string; license: string; licenseUrl?: string; allowedUse: string; notes?: string }) => invoke<{ id: number }>('register_bank_source', { input }),
+  sources: () => invoke<{ sources: BankSource[] }>('list_bank_sources'),
+  importFile: (path: string, sourceId: number) => invoke<{ count: number; outcomes: unknown[] }>('import_bank_file', { path, sourceId }),
+  promoteSet: (setId: number) => invoke<{ count: number; outcomes: unknown[] }>('promote_questions_to_bank', { setId }),
+  createSet: (planId: string, itemIds: number[], feedbackMode?: string) => invoke<PracticeDetail>('create_bank_practice_set', { planId, itemIds, feedbackMode }),
+  resolveDedup: (keep: boolean) => invoke<{ count: number; keep: boolean }>('resolve_bank_dedup', { keep }),
+  cleanupDedup: () => invoke<{ deleted: number; freedBytes: number; remaining: boolean }>('cleanup_bank_dedup'),
+  setDifficulty: (itemId: number, star: number, p: number | null, reason: string) => invoke<unknown>('set_bank_item_difficulty', { itemId, star, p, reason }),
+  setRetention: (days: number) => invoke<{ days: number }>('set_bank_dedup_retention', { days }),
+  review: (itemId: number, reviewerProvider: string) => invoke<unknown>('review_bank_item', { itemId, reviewerProvider }),
+  judgeDifficulty: (itemId: number) => invoke<unknown>('judge_bank_item_difficulty', { itemId }),
+  remapDifficulty: (sourceId: number, mapping: Record<string, { star: number; p?: number }>, reason: string) => invoke<{ changed: number }>('remap_bank_difficulty', { sourceId, mapping, reason }),
+  retireSource: (sourceId: number) => invoke<{ rejected: number }>('retire_bank_source', { sourceId }),
+}

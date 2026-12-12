@@ -62,9 +62,15 @@ pub(crate) const TABLES: &[&str] = &[
     "learning_knowledge_merges",
     "learning_report_snapshots",
     "project_versions",
+    "practice_bank_sources",
+    "practice_bank_items",
+    "practice_bank_item_nodes",
+    "practice_bank_difficulty_log",
+    "practice_bank_minhash_bands",
     "practice_sets",
     "practice_generation_metrics",
     "practice_questions",
+    "practice_question_nodes",
     "practice_answers",
     "practice_mistakes",
     "practice_bookmarks",
@@ -428,6 +434,7 @@ pub fn export<R: Runtime>(
         ));
     }
     let workspace = Workspace::new(&state.workspace_path())?;
+    crate::backend::practice::bank::cleanup_pending(&store.conn)?;
     let snapshot = workspace.path.join("state.db");
     let path = snapshot.to_string_lossy().to_string();
     store.conn.execute("VACUUM INTO ?1", params![path])?;
