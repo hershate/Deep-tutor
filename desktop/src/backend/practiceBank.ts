@@ -5,6 +5,7 @@ export type BankSource = { id: number; name: string; url: string | null; license
 export type BankItem = { id: number; planId: string; subject: string; stage: string; kind: string; prompt: string; difficultyStar: number; difficultyP: number | null; difficultySource: string; sourceType: string; sourceRef: string | null; sourceLicense: string | null; reviewStatus: string; duplicateOf: number | null; dedupScore: number | null; validUntil: string | null }
 export type BankPage = { items: BankItem[]; nextCursor: number | null }
 
+export type MasteryOverview = { planId: string; modelVersion: string; threshold: number; nodes: { nodeKey: string; parentKey: string; title: string; mastery: number | null; rawMastery: number | null; evidenceCount: number; status: 'untested' | 'learning' | 'mastered'; pending: boolean }[]; sections: { nodeKey: string; title: string; masteryPercent: number | null; measuredCount: number; totalCount: number; pendingCount: number }[] }
 export const practiceBankBackend = {
   list: (filters: { subject?: string; stage?: string; difficulty?: number; targetPlanId?: string; nodeKey?: string; cursor?: number; limit?: number }) => invoke<BankPage>('list_bank_items', filters),
   registerSource: (input: { name: string; url?: string; license: string; licenseUrl?: string; allowedUse: string; notes?: string }) => invoke<{ id: number }>('register_bank_source', { input }),
@@ -20,4 +21,5 @@ export const practiceBankBackend = {
   judgeDifficulty: (itemId: number) => invoke<unknown>('judge_bank_item_difficulty', { itemId }),
   remapDifficulty: (sourceId: number, mapping: Record<string, { star: number; p?: number }>, reason: string) => invoke<{ changed: number }>('remap_bank_difficulty', { sourceId, mapping, reason }),
   retireSource: (sourceId: number) => invoke<{ rejected: number }>('retire_bank_source', { sourceId }),
+  mastery: (planId: string) => invoke<MasteryOverview>('get_learning_mastery', { planId }),
 }

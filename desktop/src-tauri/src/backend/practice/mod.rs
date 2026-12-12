@@ -1,5 +1,6 @@
 pub mod bank;
 pub mod bank_review;
+pub mod mastery;
 pub mod commands;
 pub mod exams;
 pub mod subjective;
@@ -205,6 +206,11 @@ pub struct Mistake {
     pub options: Vec<String>,
     pub answer: Value,
     pub citations: Value,
+    pub error_type: String,
+    pub attribution_plan_id: Option<i64>,
+    pub attribution_node_key: Option<String>,
+    pub attribution_confidence: Option<f64>,
+    pub error_evidence: Value,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -459,6 +465,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         );",
     )?;
     bank::migrate(conn)?;
+    mastery::migrate(conn)?;
     Ok(())
 }
 
@@ -554,6 +561,8 @@ pub fn clear_answer_draft(state: &PracticeState, question_id: i64) -> Result<()>
 }
 
 pub fn clear_all(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM learning_mastery_observations", [])?;
+    conn.execute("DELETE FROM learning_node_mastery", [])?;
     conn.execute("DELETE FROM practice_question_nodes", [])?;
     conn.execute("DELETE FROM practice_bank_minhash_bands", [])?;
     conn.execute("DELETE FROM practice_bank_difficulty_log", [])?;
@@ -2029,6 +2038,7 @@ pub(crate) fn finalize_deferred_set(
                 events.push(event);
             }
         }
+        mastery::record_answer(tx, question_id, answer_id)?;
         let nodes: Vec<String> = serde_json::from_str(&nodes).unwrap_or_default();
         if plan_id.is_none() {
             continue;
@@ -2190,6 +2200,9 @@ pub fn submit<R: Runtime>(
                 params![learning::plan_id(&set.plan_id)?, node, "practice", if correct { 1.0 } else { 0.0 }, serde_json::to_string(&json!({"setId": set_id, "questionId": question_id, "answerId": answer_id}))?, timestamp, format!("practice-answer-{answer_id}")],
             )?;
         }
+    }
+    if set.feedback_mode == "immediate" {
+        mastery::record_answer(&tx, question_id, answer_id)?;
     }
     let answered: u32 = tx.query_row(
         "SELECT COUNT(*) FROM practice_answers WHERE set_id = ?1 AND status = 'done'",
@@ -2394,13 +2407,14 @@ pub fn mistakes<R: Runtime>(app: &AppHandle<R>, state: &PracticeState) -> Result
     // 写入路径共用本过滤
     // 150#8：deferred 非考试集合同口径——「全部完成后反馈」承诺进行期
     // 不公布对错与解析，错题行（含完整解析）同样不得在集合完成前可见
-    let mut statement = store.conn.prepare("SELECT m.question_id, q.set_id, s.plan_id, s.stage_id, q.kind, q.prompt, q.node_ids_json, m.reason, m.wrong_count, m.last_wrong_at, m.mastered, m.mastered_question_id, q.options_json, q.answer_json, q.citations_json FROM practice_mistakes m JOIN practice_questions q ON q.id = m.question_id JOIN practice_sets s ON s.id = q.set_id WHERE NOT ((s.mode = 'exam' OR s.feedback_mode = 'deferred') AND s.status != 'completed') ORDER BY m.last_wrong_at DESC LIMIT 500")?;
+    let mut statement = store.conn.prepare("SELECT m.question_id, q.set_id, s.plan_id, s.stage_id, q.kind, q.prompt, q.node_ids_json, m.reason, m.wrong_count, m.last_wrong_at, m.mastered, m.mastered_question_id, q.options_json, q.answer_json, q.citations_json, m.error_type, m.attribution_plan_id, m.attribution_node_key, m.attribution_confidence, m.error_evidence_json FROM practice_mistakes m JOIN practice_questions q ON q.id = m.question_id JOIN practice_sets s ON s.id = q.set_id WHERE NOT ((s.mode = 'exam' OR s.feedback_mode = 'deferred') AND s.status != 'completed') ORDER BY m.last_wrong_at DESC LIMIT 500")?;
     let rows = statement.query_map([], |row| {
         let nodes: String = row.get(6)?;
         // 98#7：选项/参考答案/引用一并带出（结构已持久化在 practice_questions）
         let options: String = row.get(12)?;
         let answer: String = row.get(13)?;
         let citations: String = row.get(14)?;
+        let error_evidence: String = row.get(19)?;
         // D-13（S0-②）：随机/秘境题组的 plan_id 是 NULL（v7），必须按可空读取；
         // 按非空 i64 读会 InvalidType → storage_failed，整页错题本与导出报废。
         // 视图层口径与 set_row 一致：NULL 以空串表达
@@ -2421,6 +2435,11 @@ pub fn mistakes<R: Runtime>(app: &AppHandle<R>, state: &PracticeState) -> Result
             options: serde_json::from_str(&options).unwrap_or_default(),
             answer: serde_json::from_str(&answer).unwrap_or(Value::Null),
             citations: serde_json::from_str(&citations).unwrap_or(Value::Array(Vec::new())),
+            error_type: row.get(15)?,
+            attribution_plan_id: row.get(16)?,
+            attribution_node_key: row.get(17)?,
+            attribution_confidence: row.get(18)?,
+            error_evidence: serde_json::from_str(&error_evidence).unwrap_or_else(|_|json!({})),
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)

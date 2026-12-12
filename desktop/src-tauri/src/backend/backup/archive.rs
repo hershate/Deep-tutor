@@ -48,6 +48,7 @@ pub(crate) const TABLES: &[&str] = &[
     "learning_plan_schedule_tasks",
     "learning_plan_versions",
     "learning_node_evidence",
+    "learning_node_mastery",
     "learning_reading_progress",
     "learning_node_tasks",
     "learning_lectures",
@@ -72,6 +73,7 @@ pub(crate) const TABLES: &[&str] = &[
     "practice_questions",
     "practice_question_nodes",
     "practice_answers",
+    "learning_mastery_observations",
     "practice_mistakes",
     "practice_bookmarks",
     // v12（B-s10/S2）：主观题草稿入备份——AGENTS.md 备份红线（新表必须登记）

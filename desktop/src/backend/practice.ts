@@ -130,6 +130,11 @@ export type PracticeMistake = {
   answer: unknown
   /** 98#7：资料引用（materialId + quote） */
   citations: unknown
+  errorType: 'careless' | 'not_mastered' | 'concept_confusion' | 'calculation' | 'misread' | 'unknown'
+  attributionPlanId: number | null
+  attributionNodeKey: string | null
+  attributionConfidence: number | null
+  errorEvidence: { candidates?: { planId: string; nodeKey: string; score: number; mastery: number; evidenceCount: number }[]; note?: string }
 }
 
 export type PracticeTarget = { planId: string; stageId: string; nodeId: string; nonce: number; setId?: number | null; questionId?: number | null; questionKind?: QuestionKind | null; autoStart?: boolean }

@@ -307,3 +307,30 @@ mod tests {
         assert!(model_json("没有 JSON").is_err());
     }
 }
+
+pub fn merge_nodes<R:Runtime>(app:&AppHandle<R>,state:&LearningState,id:&str,from_keys:Vec<String>,to_key:&str,to_title:Option<String>)->Result<Value>{
+    let plan=plan_id(id)?;if from_keys.len()<2||from_keys.iter().any(|key|key==to_key){return Err(BackendError::new("invalid_node_merge","合并至少需要两个源节点，且目标不能是源节点"));}
+    let store=state.store()?;let tx=store.conn.unchecked_transaction()?;ensure_snapshot(&tx,plan,"before_merge")?;
+    let first_parent:Option<String>=tx.query_row("SELECT parent_key FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2 AND level=3",params![plan,from_keys[0]],|row|row.get(0)).optional()?.ok_or_else(||BackendError::new("not_found","源知识节点不存在"))?;
+    let timestamp=now()?;tx.execute("INSERT OR IGNORE INTO learning_knowledge_nodes(plan_id,parent_key,level,node_key,title,source,created_at,updated_at) VALUES (?1,?2,3,?3,?4,'manual',?5,?5)",params![plan,first_parent,to_key,to_title.unwrap_or_else(||to_key.to_string()),timestamp])?;
+    for from in &from_keys{
+        let mut items=tx.prepare("SELECT DISTINCT item_id FROM practice_bank_item_nodes WHERE target_plan_id=?1 AND node_key=?2")?;let ids=items.query_map(params![plan,from],|row|row.get::<_,i64>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;
+        drop(items);
+        for item in ids{
+            tx.execute("INSERT INTO practice_bank_item_nodes(item_id,target_plan_id,node_key,weight,raw_weight,weight_basis,rank,role,relation_source,relation_verified,created_at) SELECT item_id,target_plan_id,?1,SUM(weight),SUM(raw_weight),'normalized',MIN(rank),'core','manual',1,?2 FROM practice_bank_item_nodes WHERE item_id=?3 AND target_plan_id=?4 AND node_key=?5 ON CONFLICT(item_id,target_plan_id,node_key) DO UPDATE SET weight=weight+excluded.weight,raw_weight=raw_weight+excluded.raw_weight",params![to_key,timestamp,item,plan,from])?;
+            tx.execute("DELETE FROM practice_bank_item_nodes WHERE item_id=?1 AND target_plan_id=?2 AND node_key=?3",params![item,plan,from])?;
+            tx.execute("UPDATE practice_bank_item_nodes SET weight=weight/(SELECT SUM(weight) FROM practice_bank_item_nodes WHERE item_id=?1) WHERE item_id=?1",params![item])?;
+        }
+        tx.execute("UPDATE learning_knowledge_nodes SET status='merged',merged_into=?1,updated_at=?2 WHERE plan_id=?3 AND node_key=?4 AND level=3",params![to_key,timestamp,plan,from])?;
+        let version:i64=tx.query_row("SELECT COALESCE(MAX(merge_version),0)+1 FROM learning_knowledge_merges WHERE plan_id=?1",params![plan],|row|row.get(0))?;tx.execute("INSERT INTO learning_knowledge_merges(plan_id,from_node_key,to_node_key,merge_version,created_at) VALUES (?1,?2,?3,?4,?5)",params![plan,from,to_key,version,timestamp])?;
+    }
+    let event=Store::event(&tx,"taxonomy.nodes_merged",json!({"planId":format!("plan-{plan}"),"from":from_keys,"to":to_key}))?;tx.commit()?;emit(app,&event);super::taxonomy::list(state,id)
+}
+
+pub fn split_node<R:Runtime>(app:&AppHandle<R>,state:&LearningState,id:&str,node_key:&str,children:Vec<Value>)->Result<Value>{
+    let plan=plan_id(id)?;if children.len()<2||children.len()>8{return Err(BackendError::new("invalid_node_split","拆分需要 2–8 个目标知识点"));}
+    let store=state.store()?;let tx=store.conn.unchecked_transaction()?;ensure_snapshot(&tx,plan,"before_split")?;let parent:Option<String>=tx.query_row("SELECT parent_key FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2 AND level=3",params![plan,node_key],|row|row.get(0)).optional()?.ok_or_else(||BackendError::new("not_found","待拆分知识节点不存在"))?;
+    let timestamp=now()?;for child in &children{let key=child["nodeKey"].as_str().unwrap_or("");let title=child["title"].as_str().unwrap_or("");if key.is_empty()||title.is_empty()||key==node_key{return Err(BackendError::new("invalid_node_split","拆分目标 key 或标题无效"));}tx.execute("INSERT INTO learning_knowledge_nodes(plan_id,parent_key,level,node_key,title,source,status,created_at,updated_at) VALUES (?1,?2,3,?3,?4,'manual','active',?5,?5)",params![plan,parent,key,title,timestamp])?;}
+    tx.execute("UPDATE learning_knowledge_nodes SET status='split',updated_at=?1 WHERE plan_id=?2 AND node_key=?3",params![timestamp,plan,node_key])?;tx.execute("UPDATE practice_bank_item_nodes SET provisional=1 WHERE target_plan_id=?1 AND node_key=?2",params![plan,node_key])?;
+    let event=Store::event(&tx,"taxonomy.node_split",json!({"planId":format!("plan-{plan}"),"nodeKey":node_key,"children":children}))?;tx.commit()?;emit(app,&event);super::taxonomy::list(state,id)
+}

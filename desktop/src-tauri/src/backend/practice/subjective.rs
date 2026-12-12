@@ -762,6 +762,7 @@ fn grade<R: Runtime>(app: &AppHandle<R>, state: &PracticeState, answer_id: i64) 
                 )?;
             }
         }
+        super::mastery::record_answer(&tx, task.question_id, answer_id)?;
     }
     let answered: u32 = tx.query_row(
         "SELECT COUNT(*) FROM practice_answers WHERE set_id = ?1 AND status = 'done'",

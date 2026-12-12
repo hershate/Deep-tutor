@@ -184,6 +184,7 @@ pub fn finalize<R: Runtime>(
             }
         }
     }
+    super::mastery::record_set(&tx, id)?;
     let score: f64 = tx.query_row(
         "SELECT COALESCE(SUM(score), 0) FROM practice_answers WHERE set_id = ?1 AND status = 'done'",
         params![id],

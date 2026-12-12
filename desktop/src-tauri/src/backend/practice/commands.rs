@@ -244,3 +244,6 @@ pub async fn judge_bank_item_difficulty<R:Runtime+'static>(app:AppHandle<R>,stat
 pub async fn remap_bank_difficulty<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,sourceId:i64,mapping:Value,reason:String)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank_review::remap(&inner,&practice,sourceId,mapping,reason)).await}
 #[tauri::command(async)]
 pub async fn retire_bank_source<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,sourceId:i64)->Result<Value>{let practice=state.practice.shared();let inner=app.clone();background(app,move||super::bank_review::retire_source(&inner,&practice,sourceId)).await}
+
+#[tauri::command(async)]
+pub async fn get_learning_mastery<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,planId:String)->Result<Value>{let practice=state.practice.shared();background(app,move||super::mastery::overview(&practice,&planId)).await}

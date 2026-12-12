@@ -671,8 +671,11 @@ fn reference(table: &str, column: &str) -> Option<&'static str> {
     if column == "agent_session_id" && table == "provider_requests" {
         return Some("agent_sessions");
     }
-    if column == "target_plan_id" {
+    if column == "target_plan_id" || column == "attribution_plan_id" {
         return Some("learning_plans");
+    }
+    if table == "learning_mastery_observations" && column == "answer_id" {
+        return Some("practice_answers");
     }
     if column == "item_id" && ["practice_bank_item_nodes", "practice_bank_difficulty_log", "practice_bank_minhash_bands"].contains(&table) {
         return Some("practice_bank_items");

@@ -249,3 +249,17 @@ pub fn save_study_note<R: Runtime>(
 ) -> Result<serde_json::Value> {
     super::knowledge::save_note(&app, &state.learning, &id, &stage_id, content)
 }
+
+#[tauri::command(async)]
+pub async fn merge_knowledge_nodes<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, id: String, fromKeys: Vec<String>, toKey: String, toTitle: Option<String>) -> Result<serde_json::Value> {
+    let learning = state.learning.shared();
+    let inner = app.clone();
+    background(app, move || super::taxonomy_actions::merge_nodes(&inner, &learning, &id, fromKeys, &toKey, toTitle)).await
+}
+
+#[tauri::command(async)]
+pub async fn split_knowledge_node<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, id: String, nodeKey: String, children: Vec<serde_json::Value>) -> Result<serde_json::Value> {
+    let learning = state.learning.shared();
+    let inner = app.clone();
+    background(app, move || super::taxonomy_actions::split_node(&inner, &learning, &id, &nodeKey, children)).await
+}
