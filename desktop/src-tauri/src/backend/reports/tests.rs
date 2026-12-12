@@ -530,3 +530,47 @@ fn report_csv_percentages_output_integer_percent_not_0_or_1() {
         "不得输出 0 或 1"
     );
 }
+
+#[test]
+fn report_snapshots_are_deduplicated_and_survive_current_taxonomy_changes() {
+    let (_app, learning) = setup();
+    let store = learning.store().unwrap();
+    insert_plan(&store);
+    let state = ReportState::new(&learning);
+    let first = get_report(&state, Some("8w"), None).unwrap();
+    let first_id = first.snapshot_id.unwrap();
+    let second = get_report(&state, Some("8w"), None).unwrap();
+    assert_eq!(
+        second.snapshot_id,
+        Some(first_id),
+        "相同内容不得重复保存快照"
+    );
+    let before = serde_json::to_value(&first).unwrap();
+    crate::backend::learning::taxonomy::migrate(&store.conn).unwrap();
+    store
+        .conn
+        .execute(
+            "UPDATE learning_knowledge_nodes SET title='调整后的标题' WHERE plan_id=1 AND level=3",
+            [],
+        )
+        .unwrap();
+    store.conn.execute("INSERT INTO learning_knowledge_adjustments(plan_id,node_key,field,old_value,new_value,actor,adjustment_version,created_at) VALUES(1,'weak','title','旧标题','调整后的标题','user',2,'now')", []).unwrap();
+    let recalculated = get_report(&state, Some("8w"), None).unwrap();
+    assert!(recalculated.recalculated);
+    assert_ne!(recalculated.snapshot_id, Some(first_id));
+    let restored = get_report(&state, Some("8w"), Some(first_id)).unwrap();
+    assert!(!restored.recalculated);
+    assert_eq!(
+        serde_json::to_value(&restored.masteries).unwrap(),
+        before["masteries"]
+    );
+    let saved: String = store
+        .conn
+        .query_row(
+            "SELECT payload_json FROM learning_report_snapshots WHERE id=?1",
+            [first_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!saved.contains("snapshots"), "快照不得递归嵌入历史列表");
+}

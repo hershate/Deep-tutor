@@ -346,11 +346,17 @@ pub fn list(state: &LearningState, id: &str) -> Result<Value> {
     let adjustments = history_statement.query_map(params![plan], |row| Ok(json!({"id":row.get::<_,i64>(0)?,"nodeKey":row.get::<_,String>(1)?,"field":row.get::<_,String>(2)?,"oldValue":row.get::<_,Option<String>>(3)?,"newValue":row.get::<_,Option<String>>(4)?,"actor":row.get::<_,String>(5)?,"version":row.get::<_,i64>(6)?,"createdAt":row.get::<_,String>(7)?,"revertedAt":row.get::<_,Option<String>>(8)?})))?.collect::<std::result::Result<Vec<_>, _>>()?;
     let mut snapshot_statement = store.conn.prepare("SELECT id,snapshot_version,trigger_reason,created_at FROM learning_knowledge_snapshots WHERE plan_id=?1 ORDER BY id DESC LIMIT 50")?;
     let snapshots = snapshot_statement.query_map(params![plan], |row| Ok(json!({"id":row.get::<_,i64>(0)?,"version":row.get::<_,i64>(1)?,"reason":row.get::<_,String>(2)?,"createdAt":row.get::<_,String>(3)?})))?.collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(json!({"planId":format!("plan-{plan}"),"backfillStatus":"done","taxonomyVersion":1,"nodes":nodes,"edges":edges,"adjustments":adjustments,"snapshots":snapshots}))
+    Ok(
+        json!({"planId":format!("plan-{plan}"),"backfillStatus":"done","taxonomyVersion":1,"nodes":nodes,"edges":edges,"adjustments":adjustments,"snapshots":snapshots}),
+    )
 }
 
 pub fn mark_copy_done(conn: &Connection, plan: i64) -> Result<()> {
-    let count: i64 = conn.query_row("SELECT COUNT(*) FROM learning_knowledge_nodes WHERE plan_id=?1 AND level=3", params![plan], |row| row.get(0))?;
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM learning_knowledge_nodes WHERE plan_id=?1 AND level=3",
+        params![plan],
+        |row| row.get(0),
+    )?;
     marker(conn, plan, "done", count, None)
 }
 

@@ -207,6 +207,8 @@ fn quota_label(resource: &str) -> &'static str {
         "materials" => "资料",
         "threads" => "社区讨论",
         "agent_memory" => "Agent 记忆",
+        "practice_bank_items" => "题库条目",
+        "practice_bank_bytes" => "题库正文字节",
         _ => "资源",
     }
 }
@@ -695,6 +697,16 @@ impl Store {
             "agent_memory" => {
                 conn.query_row("SELECT COUNT(*) FROM agent_memory", [], |row| row.get(0))?
             }
+            "practice_bank_items" => conn.query_row(
+                "SELECT COUNT(*) FROM practice_bank_items",
+                [],
+                |row| row.get(0),
+            )?,
+            "practice_bank_bytes" => conn.query_row(
+                "SELECT COALESCE(SUM(length(prompt)+length(hint)+length(explanation)+length(options_json)+length(answer_json)+length(COALESCE(rubric_json,''))+length(citations_json)),0) FROM practice_bank_items",
+                [],
+                |row| row.get(0),
+            )?,
             _ => return Err(BackendError::new("invalid_quota", "未知的资源配额")),
         };
         let additional = i64::try_from(additional).unwrap_or(i64::MAX);
@@ -2110,5 +2122,33 @@ mod tests {
         assert_eq!(receipt["versions"]["tasks"], 1);
         assert_eq!(receipt["versions"]["notes"], 0);
         assert_eq!(receipt["lastEventId"], next["lastEventId"]);
+    }
+
+    #[test]
+    fn bank_quota_enforces_real_rows_and_content_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("quota.db");
+        let mut store = Store::at(&path).unwrap();
+        store.owner_id = Some(1);
+        store.conn.execute("INSERT INTO local_users(id,display_name,role,created_at,updated_at) VALUES(1,'配额测试','管理员','now','now')", []).unwrap();
+        store.conn.execute("INSERT INTO security_quotas(user_id,resource,item_limit) VALUES(1,'practice_bank_items',1),(1,'practice_bank_bytes',5)", []).unwrap();
+        store
+            .ensure_quota_in_tx(&store.conn, "practice_bank_items", 1)
+            .unwrap();
+        store.conn.execute("INSERT INTO learning_plans(id,status,provider_id,input_json,created_at,updated_at) VALUES(1,'done','p','{}','now','now')", []).unwrap();
+        store.conn.execute("INSERT INTO practice_bank_items(plan_id,subject,stage,kind,prompt,source_type,normalized_hash,created_at,updated_at) VALUES(1,'数学','高中','fill','超过五字节的内容','manual','quota','now','now')", []).unwrap();
+        let count = store
+            .ensure_quota_in_tx(&store.conn, "practice_bank_items", 1)
+            .unwrap_err();
+        assert_eq!(count.code, "quota_exceeded");
+        let bytes = store
+            .ensure_quota_in_tx(&store.conn, "practice_bank_bytes", 1)
+            .unwrap_err();
+        assert_eq!(bytes.code, "quota_exceeded");
+        assert!(bytes.message.contains("题库正文字节"));
+        store.owner_id = Some(2);
+        store
+            .ensure_quota_in_tx(&store.conn, "practice_bank_items", 1)
+            .unwrap();
     }
 }

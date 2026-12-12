@@ -1504,3 +1504,139 @@ fn preview_degrades_when_the_account_store_is_unavailable() {
         "预演须把账户库不可用降级为警告，实际：{warnings}"
     );
 }
+
+fn seed_learning_bank_roundtrip(store: &crate::backend::store::Store) {
+    store.conn.execute("INSERT INTO provider_profiles(id,name,preset,kind,protocol,base_url,default_model,models_json,enabled,created_at,updated_at) VALUES(1,'测试模型','custom','本地模型','OpenAI Chat','http://127.0.0.1:1','test-model','[\"test-model\"]',1,'now','now')",[]).unwrap();
+    for plan in [1, 2] {
+        store.conn.execute("INSERT INTO learning_plans(id,status,provider_id,input_json,created_at,updated_at) VALUES(?1,'done','p1','{\"goal\":\"数学\"}','now','now')",[plan]).unwrap();
+        store.conn.execute("INSERT INTO learning_knowledge_nodes(plan_id,parent_key,level,node_key,title,source,created_at,updated_at) VALUES(?1,NULL,1,'subject','数学','system','now','now'),(?1,'subject',2,'section','代数','system','now','now'),(?1,'section',3,'node','方程','plan','now','now'),(?1,'section',3,'merged','合并节点','plan','now','now')",[plan]).unwrap();
+        crate::backend::learning::taxonomy::mark_copy_done(&store.conn, plan).unwrap();
+    }
+    store.conn.execute("INSERT INTO practice_bank_sources(id,name,license,allowed_use,retrieved_at) VALUES(7,'自建示例','CC0','commercial','now')",[]).unwrap();
+    store.conn.execute("INSERT INTO practice_bank_items(id,plan_id,subject,stage,kind,prompt,options_json,answer_json,citations_json,source_id,source_type,source_ref,source_license,review_status,normalized_hash,created_at,updated_at) VALUES(11,1,'数学','高中','fill','1+1=?','[]','\"2\"','[]',7,'open_bank','自建示例','CC0','reviewed_by_program_only','roundtrip-hash','now','now')",[]).unwrap();
+    store.conn.execute("INSERT INTO practice_bank_item_nodes(item_id,target_plan_id,node_key,weight,raw_weight,weight_basis,rank,role,relation_source,relation_verified,created_at) VALUES(11,2,'node',1,1,'manual',1,'core','manual',1,'now')",[]).unwrap();
+    store.conn.execute("INSERT INTO practice_sets(id,mode,status,plan_id,provider_id,difficulty,feedback_mode,kinds_json,total_questions,max_score,created_at,updated_at) VALUES(9,'plan','ready',1,'p1','basic','immediate','[]',1,1,'now','now')",[]).unwrap();
+    store.conn.execute("INSERT INTO practice_questions(id,set_id,position,kind,prompt,options_json,answer_json,hint,explanation,citations_json,node_ids_json,difficulty) VALUES(9,9,0,'fill','1+1=?','[]','\"2\"','','','[]','[\"node\"]',1)",[]).unwrap();
+    store.conn.execute("INSERT INTO practice_question_nodes(question_id,target_plan_id,node_key,target_path_json,weight,raw_weight,weight_basis,rank,role,relation_source,relation_verified) VALUES(9,2,'node','[\"数学\",\"代数\",\"方程\"]',1,1,'manual',1,'core','manual',1)",[]).unwrap();
+    store.conn.execute("INSERT INTO practice_answers(id,question_id,set_id,response_json,score,max_score,correct,feedback_json,status,created_at) VALUES(5,9,9,'\"2\"',1,1,1,'{}','done','now')",[]).unwrap();
+    store.conn.execute("INSERT INTO learning_mastery_observations(answer_id,target_plan_id,node_key,question_id,weight,g,s,star,score_ratio,correct,before_mastery,after_mastery,model_version,created_at) VALUES(5,2,'node',9,1,0.3,0.05,1,1,1,0.3,0.6,'bkt-weighted-v1','now')",[]).unwrap();
+    store.conn.execute("INSERT INTO learning_node_mastery(plan_id,node_key,mastery,p_init,p_learn,evidence_count,model_version,updated_at) VALUES(2,'node',0.6,0.3,0.2,1,'bkt-weighted-v1','now')",[]).unwrap();
+    store.conn.execute("INSERT INTO learning_knowledge_adjustments(plan_id,node_key,field,old_value,new_value,actor,adjustment_version,created_at) VALUES(2,'node','title','方程','方程（人工）','user',1,'now')",[]).unwrap();
+    store.conn.execute("INSERT INTO learning_knowledge_snapshots(plan_id,snapshot_version,tree_json,trigger_reason,created_at) VALUES(2,1,'{\"nodes\":[],\"edges\":[],\"aliases\":[]}','test','now')",[]).unwrap();
+    store.conn.execute("INSERT INTO learning_knowledge_merges(plan_id,from_node_key,to_node_key,merge_version,created_at) VALUES(2,'node','merged',1,'now')",[]).unwrap();
+    store.conn.execute("INSERT INTO learning_report_snapshots(plan_id,report_kind,period_start,period_end,taxonomy_version,model_version,payload_json,evidence_hash,created_at) VALUES(2,'learning_report','2026-01-01','2026-02-01',1,'learning-score-report-v1',?1,'evidence-hash','now')",[json!({"planId":"plan-2","masteries":[{"planId":"plan-2","nodeId":"node","title":"原节点"}]}).to_string()]).unwrap();
+}
+
+#[test]
+fn taxonomy_bank_mastery_and_report_snapshots_roundtrip_with_id_remapping() {
+    let source = LearningState::for_tests().unwrap();
+    let source_app = setup(&source);
+    let store = source.store().unwrap();
+    seed_learning_bank_roundtrip(&store);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("learning-bank.dtbackup");
+    export(source_app.handle(), &store, &source, &path).unwrap();
+    crate::backend::practice::clear_all(&store.conn).unwrap();
+    crate::backend::learning::clear_all(&store.conn).unwrap();
+    store
+        .conn
+        .execute("DELETE FROM meta WHERE key LIKE 'learning.knowledge_%'", [])
+        .unwrap();
+    import(source_app.handle(), &store, &source, &path).unwrap();
+    assert_eq!(
+        store
+            .conn
+            .query_row(
+                "SELECT target_plan_id FROM practice_bank_item_nodes",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM learning_mastery_observations",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+
+    let target = LearningState::for_tests().unwrap();
+    let target_app = setup(&target);
+    let target_store = target.store().unwrap();
+    for plan in [1, 2] {
+        target_store.conn.execute("INSERT INTO learning_plans(id,status,provider_id,input_json,created_at,updated_at) VALUES(?1,'done','p','{\"goal\":\"已有方案\"}','now','now')",[plan]).unwrap();
+    }
+    import(target_app.handle(), &target_store, &target, &path).unwrap();
+    let mapped_plan: i64 = target_store
+        .conn
+        .query_row(
+            "SELECT target_plan_id FROM practice_bank_item_nodes",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(mapped_plan, 4, "跨方案目标不得残留源侧 ID");
+    let question_plan: i64 = target_store
+        .conn
+        .query_row(
+            "SELECT target_plan_id FROM practice_question_nodes",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(question_plan, 4);
+    let (plan, payload): (i64, String) = target_store
+        .conn
+        .query_row(
+            "SELECT plan_id,payload_json FROM learning_report_snapshots",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(plan, 4);
+    assert!(
+        payload.contains("plan-2"),
+        "历史快照 payload 不得按导入 ID 改写"
+    );
+    assert!(!payload.contains("plan-4"));
+    assert_eq!(
+        target_store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM learning_knowledge_adjustments",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        target_store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM learning_knowledge_snapshots",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        target_store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM learning_knowledge_merges",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    assert_eq!(target_store.conn.query_row("SELECT COUNT(*) FROM learning_mastery_observations WHERE target_plan_id=4 AND answer_id=5", [], |row|row.get::<_,i64>(0)).unwrap(), 1);
+}

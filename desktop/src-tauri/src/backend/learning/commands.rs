@@ -124,38 +124,80 @@ pub async fn list_knowledge_nodes<R: Runtime + 'static>(
 }
 
 #[tauri::command(async)]
-pub async fn adjust_knowledge_node<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, id: String, nodeKey: String, title: Option<String>, summary: Option<String>, parentKey: Option<String>) -> Result<serde_json::Value> {
+pub async fn adjust_knowledge_node<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    id: String,
+    nodeKey: String,
+    title: Option<String>,
+    summary: Option<String>,
+    parentKey: Option<String>,
+) -> Result<serde_json::Value> {
     let learning = state.learning.shared();
     let inner = app.clone();
-    background(app, move || super::taxonomy_actions::adjust(&inner, &learning, &id, &nodeKey, title, summary, parentKey)).await
+    background(app, move || {
+        super::taxonomy_actions::adjust(&inner, &learning, &id, &nodeKey, title, summary, parentKey)
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub async fn undo_knowledge_adjustment<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, id: String, adjustmentId: i64) -> Result<serde_json::Value> {
+pub async fn undo_knowledge_adjustment<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    id: String,
+    adjustmentId: i64,
+) -> Result<serde_json::Value> {
     let learning = state.learning.shared();
     let inner = app.clone();
-    background(app, move || super::taxonomy_actions::undo_adjustment(&inner, &learning, &id, adjustmentId)).await
+    background(app, move || {
+        super::taxonomy_actions::undo_adjustment(&inner, &learning, &id, adjustmentId)
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub async fn rollback_knowledge_tree<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, id: String, snapshotId: i64) -> Result<serde_json::Value> {
+pub async fn rollback_knowledge_tree<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    id: String,
+    snapshotId: i64,
+) -> Result<serde_json::Value> {
     let learning = state.learning.shared();
     let inner = app.clone();
-    background(app, move || super::taxonomy_actions::rollback(&inner, &learning, &id, snapshotId)).await
+    background(app, move || {
+        super::taxonomy_actions::rollback(&inner, &learning, &id, snapshotId)
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub async fn refine_knowledge_taxonomy<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, id: String) -> Result<serde_json::Value> {
+pub async fn refine_knowledge_taxonomy<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    id: String,
+) -> Result<serde_json::Value> {
     let learning = state.learning.shared();
     let inner = app.clone();
-    background(app, move || super::taxonomy_actions::refine(&inner, &learning, &id)).await
+    background(app, move || {
+        super::taxonomy_actions::refine(&inner, &learning, &id)
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub async fn copy_knowledge_tree<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, fromPlanId: String, toPlanId: String) -> Result<serde_json::Value> {
+pub async fn copy_knowledge_tree<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    fromPlanId: String,
+    toPlanId: String,
+) -> Result<serde_json::Value> {
     let learning = state.learning.shared();
     let inner = app.clone();
-    background(app, move || super::taxonomy_actions::copy_tree(&inner, &learning, &fromPlanId, &toPlanId)).await
+    background(app, move || {
+        super::taxonomy_actions::copy_tree(&inner, &learning, &fromPlanId, &toPlanId)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -251,15 +293,34 @@ pub fn save_study_note<R: Runtime>(
 }
 
 #[tauri::command(async)]
-pub async fn merge_knowledge_nodes<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, id: String, fromKeys: Vec<String>, toKey: String, toTitle: Option<String>) -> Result<serde_json::Value> {
+pub async fn merge_knowledge_nodes<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    id: String,
+    fromKeys: Vec<String>,
+    toKey: String,
+    toTitle: Option<String>,
+) -> Result<serde_json::Value> {
     let learning = state.learning.shared();
     let inner = app.clone();
-    background(app, move || super::taxonomy_actions::merge_nodes(&inner, &learning, &id, fromKeys, &toKey, toTitle)).await
+    background(app, move || {
+        super::taxonomy_actions::merge_nodes(&inner, &learning, &id, fromKeys, &toKey, toTitle)
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub async fn split_knowledge_node<R: Runtime + 'static>(app: AppHandle<R>, state: State<'_, BackendState>, id: String, nodeKey: String, children: Vec<serde_json::Value>) -> Result<serde_json::Value> {
+pub async fn split_knowledge_node<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    id: String,
+    nodeKey: String,
+    children: Vec<serde_json::Value>,
+) -> Result<serde_json::Value> {
     let learning = state.learning.shared();
     let inner = app.clone();
-    background(app, move || super::taxonomy_actions::split_node(&inner, &learning, &id, &nodeKey, children)).await
+    background(app, move || {
+        super::taxonomy_actions::split_node(&inner, &learning, &id, &nodeKey, children)
+    })
+    .await
 }

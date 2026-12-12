@@ -1,9 +1,9 @@
 pub mod bank;
 pub mod bank_review;
-pub mod mastery;
-pub mod network;
 pub mod commands;
 pub mod exams;
+pub mod mastery;
+pub mod network;
 pub mod subjective;
 pub mod variants;
 
@@ -2440,7 +2440,7 @@ pub fn mistakes<R: Runtime>(app: &AppHandle<R>, state: &PracticeState) -> Result
             attribution_plan_id: row.get(16)?,
             attribution_node_key: row.get(17)?,
             attribution_confidence: row.get(18)?,
-            error_evidence: serde_json::from_str(&error_evidence).unwrap_or_else(|_|json!({})),
+            error_evidence: serde_json::from_str(&error_evidence).unwrap_or_else(|_| json!({})),
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)

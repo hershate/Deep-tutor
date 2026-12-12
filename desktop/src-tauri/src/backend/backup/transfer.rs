@@ -677,7 +677,14 @@ fn reference(table: &str, column: &str) -> Option<&'static str> {
     if table == "learning_mastery_observations" && column == "answer_id" {
         return Some("practice_answers");
     }
-    if column == "item_id" && ["practice_bank_item_nodes", "practice_bank_difficulty_log", "practice_bank_minhash_bands"].contains(&table) {
+    if column == "item_id"
+        && [
+            "practice_bank_item_nodes",
+            "practice_bank_difficulty_log",
+            "practice_bank_minhash_bands",
+        ]
+        .contains(&table)
+    {
         return Some("practice_bank_items");
     }
     if column == "duplicate_of" || column == "variant_of_item_id" {
@@ -1054,7 +1061,9 @@ fn transform(
     }
     let mut mapped_columns = BTreeSet::new();
     for column in transfer.schemas.get(table).expect("known schema") {
-        if column.name.ends_with("_json") && !(table == "plugins" && column.name == "manifest_json")
+        if column.name.ends_with("_json")
+            && !(table == "plugins" && column.name == "manifest_json")
+            && !(table == "learning_report_snapshots" && column.name == "payload_json")
         {
             rewrite_json_field(row, table, &column.name, &transfer.maps)?;
         }

@@ -13,13 +13,14 @@ pub async fn get_learning_report<R: Runtime + 'static>(
     app: AppHandle<R>,
     state: State<'_, BackendState>,
     period: Option<String>,
+    snapshot_id: Option<i64>,
 ) -> Result<LearningReport> {
     // 23#7：principal 传播（guard 的 thread-local 到不了阻塞线程）
     let principal = super::super::security::session_principal_existing(&app)?;
     let report = ReportState::new(&state.learning);
     tauri::async_runtime::spawn_blocking(move || {
         super::super::security::with_principal(principal, || {
-            super::get_report(&report, period.as_deref())
+            super::get_report(&report, period.as_deref(), snapshot_id)
         })
     })
     .await
@@ -123,6 +124,7 @@ pub async fn export_learning_report<R: Runtime + 'static>(
     app: AppHandle<R>,
     destination: String,
     period: Option<String>,
+    snapshot_id: Option<i64>,
 ) -> Result<ReportDownload> {
     use tauri::Manager;
     super::super::reject_data_root_destination(&app, std::path::Path::new(&destination))?;
@@ -135,6 +137,7 @@ pub async fn export_learning_report<R: Runtime + 'static>(
                 &ReportState::new(&state.learning),
                 std::path::Path::new(&destination),
                 period.as_deref(),
+                snapshot_id,
             )
         })
     })

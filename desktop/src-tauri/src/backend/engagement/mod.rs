@@ -778,6 +778,7 @@ fn notification_overview(state: &EngagementState) -> Result<NotificationOverview
             let report = super::reports::get_report(
                 &super::reports::ReportState::new(&state.learning),
                 Some("4w"),
+                None,
             )?;
             add_notification(
                 &store.conn,

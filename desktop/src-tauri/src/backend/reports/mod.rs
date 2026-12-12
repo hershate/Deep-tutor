@@ -15,7 +15,7 @@ use std::path::Path;
 use tauri::{AppHandle, Runtime};
 use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusSession {
     pub id: i64,
@@ -28,14 +28,14 @@ pub struct FocusSession {
     pub ended_at: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusOverview {
     pub active: Option<FocusSession>,
     pub recent: Vec<FocusSession>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportMetrics {
     pub focus_seconds: u64,
@@ -47,21 +47,21 @@ pub struct ReportMetrics {
     pub goal_detail: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TrendPoint {
     pub label: String,
     pub value: Option<f64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TimeSlice {
     pub kind: String,
     pub seconds: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MasteryRow {
     pub plan_id: String,
@@ -73,7 +73,7 @@ pub struct MasteryRow {
     pub evidence_count: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Recommendation {
     pub id: String,
@@ -84,7 +84,7 @@ pub struct Recommendation {
     pub node_id: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanStats {
     pub id: String,
@@ -97,7 +97,17 @@ pub struct PlanStats {
     pub total_stages: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportSnapshotMeta {
+    pub id: i64,
+    pub created_at: String,
+    pub taxonomy_version: i64,
+    pub model_version: String,
+    pub evidence_hash: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct LearningReport {
     pub period: String,
@@ -108,9 +118,15 @@ pub struct LearningReport {
     pub recommendations: Vec<Recommendation>,
     pub plans: Vec<PlanStats>,
     pub weekly: Vec<TimeSlice>,
+    #[serde(default, skip_serializing)]
+    pub snapshot_id: Option<i64>,
+    #[serde(default, skip_serializing)]
+    pub recalculated: bool,
+    #[serde(default, skip_serializing)]
+    pub snapshots: Vec<ReportSnapshotMeta>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarDay {
     pub date: String,
@@ -119,7 +135,7 @@ pub struct CalendarDay {
     pub source: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarReport {
     pub streak: u32,
@@ -137,14 +153,14 @@ pub struct CheckinInput {
     pub note: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AdoptionResult {
     pub added: u32,
     pub focus: Option<FocusSession>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportDownload {
     pub bytes: usize,
@@ -848,9 +864,102 @@ fn plan_focus(
     Ok((totals, weekly))
 }
 
-fn learning_report(state: &ReportState, period: &str) -> Result<LearningReport> {
+fn report_anchor(store: &Store) -> Result<Option<i64>> {
+    store.conn.query_row(
+        "SELECT COALESCE((SELECT plan_id FROM learning_plan_adoptions ORDER BY created_at DESC,plan_id DESC LIMIT 1),(SELECT id FROM learning_plans ORDER BY id LIMIT 1))",
+        [],
+        |row| row.get(0),
+    ).optional().map_err(Into::into)
+}
+
+fn snapshot_list(
+    conn: &Connection,
+    plan: i64,
+    start: &str,
+    end: &str,
+) -> Result<Vec<ReportSnapshotMeta>> {
+    let mut statement = conn.prepare("SELECT id,created_at,taxonomy_version,model_version,evidence_hash FROM learning_report_snapshots WHERE plan_id=?1 AND report_kind='learning_report' AND period_start=?2 AND period_end=?3 ORDER BY id DESC LIMIT 20")?;
+    let rows = statement.query_map(params![plan, start, end], |row| {
+        Ok(ReportSnapshotMeta {
+            id: row.get(0)?,
+            created_at: row.get(1)?,
+            taxonomy_version: row.get(2)?,
+            model_version: row.get(3)?,
+            evidence_hash: row.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+fn learning_report(
+    state: &ReportState,
+    period: &str,
+    snapshot_id: Option<i64>,
+) -> Result<LearningReport> {
     let store = state.store()?;
-    report_with(&store, period)
+    let Some(plan) = report_anchor(&store)? else {
+        return report_with(&store, period);
+    };
+    let (since, _, _) = period_bounds(period)?;
+    let start = boundary_text(since.to_offset(time::UtcOffset::UTC))?;
+    let local = super::store::now_local();
+    let tomorrow = local
+        .date()
+        .with_time(time::Time::MIDNIGHT)
+        .assume_offset(local.offset())
+        + Duration::days(1);
+    let end = boundary_text(tomorrow.to_offset(time::UtcOffset::UTC))?;
+    let snapshots = snapshot_list(&store.conn, plan, &start, &end)?;
+    if let Some(id) = snapshot_id {
+        let payload: String = store.conn.query_row(
+            "SELECT payload_json FROM learning_report_snapshots WHERE id=?1 AND plan_id=?2 AND report_kind='learning_report' AND period_start=?3 AND period_end=?4",
+            params![id,plan,start,end], |row| row.get(0),
+        ).optional()?.ok_or_else(|| BackendError::new("not_found","该报告快照不存在或不属于当前周期"))?;
+        let mut report: LearningReport = serde_json::from_str(&payload)?;
+        report.snapshot_id = Some(id);
+        report.recalculated = false;
+        report.snapshots = snapshots;
+        return Ok(report);
+    }
+    let mut report = report_with(&store, period)?;
+    let evidence_json: String = store.conn.query_row(
+        "SELECT json_group_array(json_array(id,plan_id,node_id,kind,score,max_score,details_json,created_at)) FROM (SELECT * FROM learning_node_evidence WHERE created_at>=?1 ORDER BY id)",
+        params![start], |row| row.get(0),
+    )?;
+    let evidence_hash = format!("{:x}", Sha256::digest(evidence_json.as_bytes()));
+    let taxonomy_version: i64 = store.conn.query_row(
+        "SELECT max(COALESCE((SELECT MAX(adjustment_version) FROM learning_knowledge_adjustments WHERE plan_id=?1),0),COALESCE((SELECT MAX(snapshot_version) FROM learning_knowledge_snapshots WHERE plan_id=?1),0),COALESCE((SELECT MAX(merge_version) FROM learning_knowledge_merges WHERE plan_id=?1),0),1)",
+        params![plan], |row| row.get(0),
+    )?;
+    let model_version = "learning-score-report-v1";
+    let payload = serde_json::to_string(&report)?;
+    let latest = store.conn.query_row(
+        "SELECT id,payload_json,evidence_hash,taxonomy_version,model_version FROM learning_report_snapshots WHERE plan_id=?1 AND report_kind='learning_report' AND period_start=?2 AND period_end=?3 ORDER BY id DESC LIMIT 1",
+        params![plan,start,end], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,String>(4)?)),
+    ).optional()?;
+    let unchanged =
+        latest
+            .as_ref()
+            .is_some_and(|(_, saved, saved_hash, saved_taxonomy, saved_model)| {
+                saved == &payload
+                    && saved_hash == &evidence_hash
+                    && *saved_taxonomy == taxonomy_version
+                    && saved_model == model_version
+            });
+    let id = if unchanged {
+        latest.expect("已检查存在快照").0
+    } else {
+        let tx = store.conn.unchecked_transaction()?;
+        let created = timestamp(super::store::now_local())?;
+        tx.execute("INSERT INTO learning_report_snapshots(plan_id,report_kind,period_start,period_end,taxonomy_version,model_version,payload_json,evidence_hash,created_at) VALUES (?1,'learning_report',?2,?3,?4,?5,?6,?7,?8)",params![plan,start,end,taxonomy_version,model_version,payload,evidence_hash,created])?;
+        let id = tx.last_insert_rowid();
+        tx.execute("DELETE FROM learning_report_snapshots WHERE plan_id=?1 AND report_kind='learning_report' AND id NOT IN (SELECT id FROM learning_report_snapshots WHERE plan_id=?1 AND report_kind='learning_report' ORDER BY id DESC LIMIT 20)",params![plan])?;
+        tx.commit()?;
+        id
+    };
+    report.snapshot_id = Some(id);
+    report.snapshots = snapshot_list(&store.conn, plan, &start, &end)?;
+    Ok(report)
 }
 
 /// 73#13a：dashboard 等扇出方传入已持有的连接，不再重开
@@ -1061,11 +1170,18 @@ pub(crate) fn report_with(store: &super::store::Store, period: &str) -> Result<L
         recommendations,
         plans,
         weekly,
+        snapshot_id: None,
+        recalculated: true,
+        snapshots: Vec::new(),
     })
 }
 
-pub fn get_report(state: &ReportState, period: Option<&str>) -> Result<LearningReport> {
-    learning_report(state, period.unwrap_or("8w"))
+pub fn get_report(
+    state: &ReportState,
+    period: Option<&str>,
+    snapshot_id: Option<i64>,
+) -> Result<LearningReport> {
+    learning_report(state, period.unwrap_or("8w"), snapshot_id)
 }
 
 pub fn get_calendar(state: &ReportState) -> Result<CalendarReport> {
@@ -1273,7 +1389,7 @@ pub fn adopt_recommendations<R: Runtime>(
             "请选择一至三条不同的建议",
         ));
     }
-    let report = get_report(state, period.as_deref())?;
+    let report = get_report(state, period.as_deref(), None)?;
     let store = state.store()?;
     let (added, focus_id, events) = adopt_in_tx(&store, &report.recommendations, &ids)?;
     for event in &events {
@@ -1370,6 +1486,7 @@ pub fn export_report<R: Runtime>(
     state: &ReportState,
     destination: &Path,
     period: Option<&str>,
+    snapshot_id: Option<i64>,
 ) -> Result<ReportDownload> {
     if !destination
         .extension()
@@ -1381,7 +1498,7 @@ pub fn export_report<R: Runtime>(
             "学习报告必须使用 .csv 扩展名",
         ));
     }
-    let report = get_report(state, period)?;
+    let report = get_report(state, period, snapshot_id)?;
     // 11#6：与前两个 CSV 出口（export/formats.rs、providers/usage.rs）同口径——
     // 用户可控单元格以 =/+/-/@ 开头时前置引号，防表格软件按公式执行
     let escape = |value: String| {

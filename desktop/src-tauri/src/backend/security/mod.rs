@@ -164,7 +164,7 @@ pub(crate) fn workspace_path(root: &Path) -> PathBuf {
     }
 }
 
-const RESOURCES: [(&str, u64); 5] = [
+const RESOURCES: [(&str, u64); 7] = [
     ("sessions", 200),
     ("notes", 500),
     ("materials", 200),
@@ -172,6 +172,8 @@ const RESOURCES: [(&str, u64); 5] = [
     // B-5：agent/tools.rs 的 ensure_quota("agent_memory") 查无种子行即放行，
     // 无本行时记忆配额检查在默认部署下永远 no-op
     ("agent_memory", 500),
+    ("practice_bank_items", 50_000),
+    ("practice_bank_bytes", 200 * 1024 * 1024),
 ];
 
 /// 配额资源的出厂默认上限——备份导入恢复时区分「本机仍是默认上限的行」与
