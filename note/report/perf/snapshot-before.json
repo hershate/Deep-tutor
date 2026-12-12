@@ -1,0 +1,8 @@
+{
+  "medianPayloadBytes": 3632905,
+  "medianUs": 41459,
+  "mode": "legacy_full",
+  "p95Us": 48672,
+  "samples": 60,
+  "totalPayloadBytes": 217974280
+}

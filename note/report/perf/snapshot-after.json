@@ -1,0 +1,8 @@
+{
+  "medianPayloadBytes": 120,
+  "medianUs": 12,
+  "mode": "incremental",
+  "p95Us": 17,
+  "samples": 60,
+  "totalPayloadBytes": 7200
+}

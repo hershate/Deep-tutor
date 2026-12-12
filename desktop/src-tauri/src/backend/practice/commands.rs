@@ -314,14 +314,36 @@ pub async fn resolve_bank_dedup<R: Runtime + 'static>(
     .await
 }
 #[tauri::command(async)]
+pub async fn resolve_bank_dedup_item<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    itemId: i64,
+    keep: bool,
+) -> Result<Value> {
+    let practice = state.practice.shared();
+    let inner = app.clone();
+    background(app, move || {
+        super::bank::resolve_item(&inner, &practice, itemId, keep)
+    })
+    .await
+}
+#[tauri::command(async)]
 pub async fn cleanup_bank_dedup<R: Runtime + 'static>(
     app: AppHandle<R>,
     state: State<'_, BackendState>,
 ) -> Result<Value> {
     let practice = state.practice.shared();
+    let inner = app.clone();
     background(app, move || {
         let store = practice.store()?;
-        super::bank::cleanup_pending(&store.conn)
+        let result = super::bank::cleanup_pending(&store.conn)?;
+        let event = super::super::store::Store::event(
+            &store.conn,
+            "practice.bank_maintenance",
+            result.clone(),
+        )?;
+        super::super::commands::emit(&inner, &event);
+        Ok(result)
     })
     .await
 }
@@ -366,6 +388,20 @@ pub async fn review_bank_item<R: Runtime + 'static>(
     .await
 }
 #[tauri::command(async)]
+pub async fn review_bank_dedup_item<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    itemId: i64,
+    reviewerProvider: String,
+) -> Result<Value> {
+    let practice = state.practice.shared();
+    let inner = app.clone();
+    background(app, move || {
+        super::bank_review::review_dedup(&inner, &practice, itemId, reviewerProvider)
+    })
+    .await
+}
+#[tauri::command(async)]
 pub async fn judge_bank_item_difficulty<R: Runtime + 'static>(
     app: AppHandle<R>,
     state: State<'_, BackendState>,
@@ -403,6 +439,30 @@ pub async fn retire_bank_source<R: Runtime + 'static>(
     let inner = app.clone();
     background(app, move || {
         super::bank_review::retire_source(&inner, &practice, sourceId)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub async fn set_bank_relation_verification<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    state: State<'_, BackendState>,
+    itemId: i64,
+    targetPlanId: String,
+    nodeKey: String,
+    verified: bool,
+) -> Result<Value> {
+    let practice = state.practice.shared();
+    let inner = app.clone();
+    background(app, move || {
+        super::bank::set_relation_verification(
+            &inner,
+            &practice,
+            itemId,
+            &targetPlanId,
+            &nodeKey,
+            verified,
+        )
     })
     .await
 }

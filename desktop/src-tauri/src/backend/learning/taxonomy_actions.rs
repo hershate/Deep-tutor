@@ -78,8 +78,21 @@ pub(super) fn record_adjustment(
     new: Value,
     timestamp: &str,
 ) -> Result<()> {
+    record_adjustment_actor(conn, plan, node, field, old, new, timestamp, "user")
+}
+
+pub(super) fn record_adjustment_actor(
+    conn: &Connection,
+    plan: i64,
+    node: &str,
+    field: &str,
+    old: Value,
+    new: Value,
+    timestamp: &str,
+    actor: &str,
+) -> Result<()> {
     let version:i64=conn.query_row("SELECT COALESCE(MAX(adjustment_version),0)+1 FROM learning_knowledge_adjustments WHERE plan_id=?1",params![plan],|row|row.get(0))?;
-    conn.execute("INSERT INTO learning_knowledge_adjustments(plan_id,node_key,field,old_value,new_value,actor,adjustment_version,created_at) VALUES (?1,?2,?3,?4,?5,'user',?6,?7)",params![plan,node,field,old.to_string(),new.to_string(),version,timestamp])?;
+    conn.execute("INSERT INTO learning_knowledge_adjustments(plan_id,node_key,field,old_value,new_value,actor,adjustment_version,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",params![plan,node,field,old.to_string(),new.to_string(),actor,version,timestamp])?;
     Ok(())
 }
 
@@ -98,7 +111,7 @@ pub(super) fn ensure_tree_relations(
     Ok(())
 }
 
-pub(super) fn capture_snapshot(conn: &Connection, plan: i64, reason: &str) -> Result<i64> {
+pub(crate) fn capture_snapshot(conn: &Connection, plan: i64, reason: &str) -> Result<i64> {
     let version: i64 = conn.query_row("SELECT COALESCE(MAX(snapshot_version),0)+1 FROM learning_knowledge_snapshots WHERE plan_id=?1", params![plan], |row| row.get(0))?;
     let tree = tree_json(conn, plan)?;
     conn.execute("INSERT INTO learning_knowledge_snapshots(plan_id,snapshot_version,tree_json,trigger_reason,created_at) VALUES (?1,?2,?3,?4,?5)", params![plan,version,tree,reason,now()?])?;
@@ -127,7 +140,7 @@ pub(super) fn ensure_snapshot(conn: &Connection, plan: i64, reason: &str) -> Res
         let cutoff_day = (OffsetDateTime::now_utc() - time::Duration::days(1)).format(&Rfc3339)?;
         let cutoff_week = (OffsetDateTime::now_utc() - time::Duration::days(7)).format(&Rfc3339)?;
         let reversal = |cutoff: &str| -> Result<f64> {
-            conn.query_row("SELECT COALESCE(SUM(actor='user')*1.0/NULLIF(COUNT(*),0),0) FROM learning_knowledge_adjustments WHERE plan_id=?1 AND created_at>=?2",params![plan,cutoff],|row|row.get(0)).map_err(Into::into)
+            conn.query_row("SELECT COALESCE(SUM(actor='user' AND field='parent_key')*1.0/NULLIF(SUM(actor='auto'),0),0) FROM learning_knowledge_adjustments WHERE plan_id=?1 AND created_at>=?2",params![plan,cutoff],|row|row.get(0)).map_err(Into::into)
         };
         let auto:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM learning_knowledge_adjustments WHERE plan_id=?1 AND actor='auto')",params![plan],|row|row.get(0))?;
         if auto && reversal(&cutoff_day)? >= 0.30 && reversal(&cutoff_week)? >= 0.30 {
@@ -375,15 +388,50 @@ pub fn refine<R: Runtime>(app: &AppHandle<R>, state: &LearningState, id: &str) -
                 continue;
             };
             let confidence = node["confidence"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
-            tx.execute("UPDATE learning_knowledge_nodes SET parent_key=CASE WHEN source='manual' OR EXISTS(SELECT 1 FROM json_each(adjusted_fields_json) WHERE value='parent_key') THEN parent_key ELSE ?1 END,source_url=CASE WHEN source='manual' THEN source_url ELSE ?2 END,source_quote=CASE WHEN source='manual' THEN source_quote ELSE ?3 END,confidence=CASE WHEN source='manual' THEN confidence ELSE ?4 END,status=CASE WHEN source='manual' THEN status ELSE 'active' END,needs_attention=CASE WHEN source='manual' THEN 1 ELSE ?5 END,updated_at=?6 WHERE plan_id=?7 AND node_key=?8 AND level=3", params![key,if verified {Some(url)} else {None},if verified {Some(quote)} else {None},confidence,if verified && confidence >= 0.75 {0} else {1},timestamp,plan,node_key])?;
+            let previous:Option<String>=tx.query_row("SELECT parent_key FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2",params![plan,node_key],|row|row.get(0)).optional()?.flatten();
+            let changed=tx.execute("UPDATE learning_knowledge_nodes SET parent_key=CASE WHEN source='manual' OR EXISTS(SELECT 1 FROM json_each(adjusted_fields_json) WHERE value='parent_key') THEN parent_key ELSE ?1 END,source_url=CASE WHEN source='manual' THEN source_url ELSE ?2 END,source_quote=CASE WHEN source='manual' THEN source_quote ELSE ?3 END,confidence=CASE WHEN source='manual' THEN confidence ELSE ?4 END,status=CASE WHEN source='manual' THEN status ELSE 'active' END,needs_attention=CASE WHEN source='manual' THEN 1 ELSE ?5 END,updated_at=?6 WHERE plan_id=?7 AND node_key=?8 AND level=3", params![key,if verified {Some(url)} else {None},if verified {Some(quote)} else {None},confidence,if verified && confidence >= 0.75 {0} else {1},timestamp,plan,node_key])?;
+            if changed > 0 {
+                record_adjustment_actor(
+                    &tx,
+                    plan,
+                    node_key,
+                    "auto_classify",
+                    json!(previous),
+                    json!(key),
+                    &timestamp,
+                    "auto",
+                )?;
+            }
             tx.execute("DELETE FROM learning_knowledge_edges WHERE plan_id=?1 AND to_key=?2 AND kind='contains' AND source!='manual'", params![plan,node_key])?;
             tx.execute("INSERT OR IGNORE INTO learning_knowledge_edges(plan_id,from_key,to_key,kind,source,created_at) VALUES (?1,?2,?3,'contains','web',?4)", params![plan,key,node_key,timestamp])?;
-            assigned.insert(node_key.to_string());
-            refined += 1;
+            if changed > 0 {
+                assigned.insert(node_key.to_string());
+                refined += 1;
+            }
         }
     }
     for node_key in valid_keys.iter().filter(|key| !assigned.contains(*key)) {
-        tx.execute("UPDATE learning_knowledge_nodes SET parent_key=CASE WHEN source='manual' OR EXISTS(SELECT 1 FROM json_each(adjusted_fields_json) WHERE value='parent_key') THEN parent_key ELSE ?1 END,status=CASE WHEN source='manual' THEN status ELSE 'pending_review' END,needs_attention=1,updated_at=?2 WHERE plan_id=?3 AND node_key=?4", params![uncategorized,timestamp,plan,node_key])?;
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT parent_key FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2",
+                params![plan, node_key],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let changed=tx.execute("UPDATE learning_knowledge_nodes SET parent_key=CASE WHEN source='manual' OR EXISTS(SELECT 1 FROM json_each(adjusted_fields_json) WHERE value='parent_key') THEN parent_key ELSE ?1 END,status=CASE WHEN source='manual' THEN status ELSE 'pending_review' END,needs_attention=1,updated_at=?2 WHERE plan_id=?3 AND node_key=?4", params![uncategorized,timestamp,plan,node_key])?;
+        if changed > 0 {
+            record_adjustment_actor(
+                &tx,
+                plan,
+                node_key,
+                "auto_classify",
+                json!(previous),
+                json!(uncategorized),
+                &timestamp,
+                "auto",
+            )?;
+        }
     }
     tx.execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![format!("learning.knowledge_refine.{plan}"),json!({"queryHash":format!("{:x}",Sha256::digest(query.as_bytes())),"sources":results,"refinedAt":timestamp}).to_string()])?;
     let event = Store::event(
@@ -472,6 +520,23 @@ pub fn undo_adjustment<R: Runtime>(
     }
     ensure_snapshot(&tx, plan, "before_undo")?;
     let column = row.1.as_str();
+    let current_value: Option<String> = tx.query_row(
+        &format!("SELECT {column} FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2"),
+        params![plan, row.0],
+        |row| row.get(0),
+    )?;
+    if current_value != row.3 {
+        return Err(BackendError::new(
+            "adjustment_conflict",
+            "节点已被后续修改，不能用过期调整覆盖当前值",
+        ));
+    }
+    if column == "parent_key" {
+        tx.execute("DELETE FROM learning_knowledge_edges WHERE plan_id=?1 AND to_key=?2 AND kind='contains'",params![plan,row.0])?;
+        if let Some(parent) = row.2.as_deref() {
+            tx.execute("INSERT INTO learning_knowledge_edges(plan_id,from_key,to_key,kind,source,created_at) VALUES (?1,?2,?3,'contains','manual',?4)",params![plan,parent,row.0,now()?])?;
+        }
+    }
     tx.execute(&format!("UPDATE learning_knowledge_nodes SET {column}=?1,source='plan',needs_attention=0,updated_at=?2 WHERE plan_id=?3 AND node_key=?4"), params![row.2,now()?,plan,row.0])?;
     let current: String = tx.query_row("SELECT adjusted_fields_json FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2", params![plan,row.0], |row| row.get(0))?;
     let adjusted: Vec<String> = serde_json::from_str::<Vec<String>>(&current)
@@ -599,7 +664,7 @@ pub fn rollback<R: Runtime>(
 mod tests {
     use super::*;
 
-    fn seeded() -> (LearningState, tauri::App<tauri::test::MockRuntime>) {
+    pub(super) fn seeded() -> (LearningState, tauri::App<tauri::test::MockRuntime>) {
         let state = LearningState::for_tests().unwrap();
         let store = state.store().unwrap();
         for plan in [1, 2] {
@@ -716,3 +781,47 @@ mod tests {
 }
 
 pub(super) use super::taxonomy_mutation::{merge_nodes, split_node};
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    #[test]
+    fn reversal_windows_create_one_safety_snapshot_without_reverting_tree() {
+        let (state, _app) = tests::seeded();
+        let store = state.store().unwrap();
+        ensure_snapshot(&store.conn, 1, "initial").unwrap();
+        let timestamp = now().unwrap();
+        for index in 0..10 {
+            record_adjustment_actor(
+                &store.conn,
+                1,
+                "node",
+                "auto_classify",
+                json!(index),
+                json!(index + 1),
+                &timestamp,
+                "auto",
+            )
+            .unwrap();
+        }
+        for index in 0..4 {
+            record_adjustment(
+                &store.conn,
+                1,
+                "node",
+                "parent_key",
+                json!(index),
+                json!(index + 1),
+                &timestamp,
+            )
+            .unwrap();
+        }
+        ensure_snapshot(&store.conn, 1, "after_reversal").unwrap();
+        ensure_snapshot(&store.conn, 1, "after_reversal_again").unwrap();
+        let (reason,count,title):(String,i64,String)=store.conn.query_row("SELECT trigger_reason,(SELECT COUNT(*) FROM learning_knowledge_snapshots WHERE plan_id=1),(SELECT title FROM learning_knowledge_nodes WHERE plan_id=1 AND node_key='node') FROM learning_knowledge_snapshots WHERE plan_id=1 ORDER BY id DESC LIMIT 1",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+        assert_eq!(reason, "quality_review");
+        assert_eq!(count, 2);
+        assert_eq!(title, "方程", "异常快照不得自动回滚现行分类");
+    }
+}

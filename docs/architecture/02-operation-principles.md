@@ -48,7 +48,7 @@ sequenceDiagram
 1. 解析根库或 `users/{user_id}/` 工作区库路径。
 2. 首次打开路径时持有全局打开锁；同路径后续打开通过进程内登记跳过该锁。首位用户旧库迁移仍在首开临界区内完成。
 3. 启用 WAL、`foreign_keys=ON`、`busy_timeout=10000`、`synchronous=NORMAL`。
-4. 读取 `PRAGMA user_version` 和 `meta.schema_version`，两者最大值高于 `SCHEMA_VERSION=19` 时返回 `unsupported_schema`。
+4. 读取 `PRAGMA user_version` 和 `meta.schema_version`，两者最大值高于 `SCHEMA_VERSION=20` 时返回 `unsupported_schema`。
 5. 建立 `kv`、`meta`、`revisions`、`events` 及事件表达式索引。
 6. 对 `sqlite_master` 计算完整 schema 指纹。指纹与记录不同，或记录版本低于代码版本时，执行 16 个模块的幂等 `migrate`，再写入新指纹和版本。
 7. `PRAGMA user_version` 按兼容惯例写 1；实际代码版本保存在 `meta.schema_version`。
@@ -57,10 +57,10 @@ sequenceDiagram
 flowchart TD
     A[Store::open] --> B[解析 root / owner 路径]
     B --> C[配置 WAL / 外键 / busy_timeout / synchronous]
-    C --> D{数据库版本高于 19?}
+    C --> D{数据库版本高于 20?}
     D -->|是| E[unsupported_schema]
     D -->|否| F[建立通用表并计算指纹]
-    F --> G{指纹一致且版本不低于 19?}
+    F --> G{指纹一致且版本不低于 20?}
     G -->|是| H[直接使用]
     G -->|否| I[执行 16 项幂等迁移]
     I --> J[写入指纹和 schema_version]
@@ -101,7 +101,7 @@ flowchart TD
 
 | 步骤 | 名称 | 实现与约束 |
 |---:|---|---|
-| 0 | 解析资料 | 读取 parsed/degraded 材料；文本合计不超过 192 KiB；空列表产生空快照 |
+| 0 | 解析资料 | 读取 parsed/degraded 材料；文本合计不超过 202 KiB；空列表产生空快照 |
 | 1 | 澄清意图 | 本地规范化输入，不调用模型 |
 | 2 | 构建知识图谱 | 1–100 个节点，Kahn 算法检查拓扑；有资料时逐字校验引用，无资料时引用必须为空 |
 | 3 | 设计渐进阶段 | 结构校验允许 1–20 个阶段、每阶段 1–100 个节点；认知负载要求 3–6 个阶段、每阶段 3–6 个节点。覆盖 required 节点，前置不得逆序，难度不得下降且相邻跳级不超过 2 |
@@ -154,7 +154,7 @@ flowchart TD
 
 ### 5.3 路由、预算与熔断
 
-路由模式为 direct、routing、aggregate。首个启用的供应商档案在保存事务内成为 active，后续新增不覆盖已有选择；routing 模式只有显式任务路由时也可执行对应请求。
+路由模式为 direct、routing、aggregate。首个启用的供应商档案在保存事务内成为 active，后续新增不覆盖已有选择；routing 模式只有显式任务路由时也可执行对应请求。路由收尾先读运行状态再写终态，使用 IMMEDIATE 事务与状态校准串行，避免过期快照升级造成 database_busy。
 
 1. 按任务选择档案与模型。
 2. 检查会话和每日美元预算；已有完成 attempt 时直接复用。
@@ -167,7 +167,7 @@ flowchart TD
 
 ### 6.1 导入
 
-`validate_source` 依次检查规范路径、普通文件、非空、50 MiB 上限、500 字节文件名、19 种扩展名和文件签名，再计算 SHA-256。
+`validate_source` 依次检查规范路径、普通文件、非空、50 MiB 上限、500 字节文件名、20 种扩展名和文件签名，再计算 SHA-256。
 
 - 同哈希资料复用已有记录，不重复占配额；原件缺失时按已有记录的类型回补。
 - 新资料在写事务内复查配额，原件以哈希命名，经临时文件、rename 和 `sync_all` 落位，再创建 staged 记录和事件。
@@ -365,3 +365,11 @@ stateDiagram-v2
 - 主题、大字号、高对比度和减弱动态效果写入 preferences，并同步到根元素；系统减弱动态效果通过 `matchMedia` 跟随。
 - 媒体播放器先读取信息和哈希，再循环读取二进制分块、拼接 Blob、复核完整性并创建 object URL；卸载时撤销 URL。
 - 专注计时由后端保存状态。暂停冻结实际秒数，恢复时重写起始时间以保持墙钟连续；开始和收尾分别使用 IMMEDIATE 事务和活跃状态条件 UPDATE。
+
+## 14. 知识分类、题库与报告快照
+
+- 知识节点以 `learning_knowledge_nodes` 为真源，逐方案回填标记区分未完成、失败和合法空树；合并与拆分在 `learning/taxonomy_mutation.rs` 执行。新版分类快照保存节点、关系、别名、合并映射和现行题库关联，回滚不修改不可变作答证据。
+- 题库正本与题组快照分离。`practice_bank_item_nodes` 以 `(target_plan_id,node_key)` 引用节点唯一键，外键删除保护现行关联；`practice_question_nodes` 不硬引用目标节点，保存历史路径与难度来源，供作答、网络和重放使用。
+- `learning_mastery_observations` 以作答—目标节点去重，保存权重、实际 guess/slip、星级、模型版本和 `details_json` 参数版本；合并、拆分和归档源节点不再获得新估计。跨方案低置信关系只展示，不更新目标方案。
+- 题库条数与正文字节同时受全局硬上限和账户配额约束；近似去重候选不自动删除，只有到期未明确保留的候选按批清理，最近 20 批清理记录保存在工作区 `meta`。
+- 报告实时重算与不可变快照并存。报告页按内容变化保存分类版本、得分率模型版本和证据哈希，可按 ID 回看与导出；每方案最多 20 份。备份导入只映射报告外层方案归属，不改写历史 payload；可执行的分类快照则按本机题目与方案 ID 重映射，以维持回滚语义。

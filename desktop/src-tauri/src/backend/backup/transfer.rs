@@ -733,6 +733,7 @@ fn foreign_keys(conn: &Connection, table: &str) -> Result<Vec<(String, &'static 
         .collect::<std::result::Result<Vec<_>, _>>()?;
     drop(statement);
     rows.into_iter()
+        .filter(|(column, _)| !(table == "practice_bank_item_nodes" && column == "node_key"))
         .map(|(column, target)| {
             let target = TABLES
                 .iter()
@@ -803,7 +804,25 @@ fn rewrite_json(value: &mut Value, table: &str, maps: &IdMap) -> Result<()> {
             for name in keys {
                 let target = match name.as_str() {
                     "materialId" | "materialIds" => Some("materials"),
-                    "planId" => Some("learning_plans"),
+                    "planId" | "targetPlanId" | "originPlanId" => Some("learning_plans"),
+                    "itemId" if table == "learning_knowledge_snapshots" => {
+                        Some("practice_bank_items")
+                    }
+                    "itemId" | "itemIds" | "bankItemId" | "bankItemIds"
+                        if table.starts_with("event:practice.bank_") =>
+                    {
+                        Some("practice_bank_items")
+                    }
+                    "sourceId" if table.starts_with("event:practice.bank_") => {
+                        Some("practice_bank_sources")
+                    }
+                    "fromPlanId" if table.starts_with("event:taxonomy.") => Some("learning_plans"),
+                    "adjustmentId" if table.starts_with("event:taxonomy.") => {
+                        Some("learning_knowledge_adjustments")
+                    }
+                    "snapshotId" if table.starts_with("event:taxonomy.") => {
+                        Some("learning_knowledge_snapshots")
+                    }
                     "providerId"
                     | "aggregateProviderIds"
                     | "aggregateDefault"
@@ -1158,6 +1177,36 @@ fn transform(
                 return Err(BackendError::new("pruned_backup_reference", &error.message));
             }
             Err(error) => return Err(error),
+        }
+    }
+    if table == "learning_mastery_observations" {
+        let raw = row
+            .get("details_json")
+            .and_then(Value::as_str)
+            .unwrap_or("{}");
+        let mut details: Value = serde_json::from_str(raw)?;
+        if details["snapshotKey"]
+            .as_str()
+            .is_some_and(|key| key.starts_with("practice_question_nodes:"))
+        {
+            let question = row
+                .get("question_id")
+                .and_then(Value::as_i64)
+                .ok_or_else(invalid_record)?;
+            let plan = row
+                .get("target_plan_id")
+                .and_then(Value::as_i64)
+                .ok_or_else(invalid_record)?;
+            let node = row
+                .get("node_key")
+                .and_then(Value::as_str)
+                .ok_or_else(invalid_record)?;
+            details["snapshotKey"] =
+                Value::String(format!("practice_question_nodes:{question}:{plan}:{node}"));
+            row.insert(
+                "details_json".into(),
+                Value::String(serde_json::to_string(&details)?),
+            );
         }
     }
     Ok(())

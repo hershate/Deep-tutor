@@ -303,7 +303,7 @@ mod tests {
     use super::*;
     use crate::backend::practice::PracticeState;
 
-    fn fixture() -> PracticeState {
+    pub(super) fn fixture() -> PracticeState {
         let state = PracticeState::for_tests().unwrap();
         let store = state.store().unwrap();
         for plan in [1, 2, 3] {
@@ -378,5 +378,18 @@ mod tests {
         assert!(result["edges"].as_array().unwrap().len() <= 400);
         assert!(result["nextCursor"].as_i64().is_some());
         assert!(result["truncated"].as_bool().unwrap());
+    }
+}
+
+#[cfg(test)]
+mod smoke_fixture {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn network_smoke_fixture() {
+        let state = tests::fixture();
+        let dto = question_network(&state, Some(1), None, None, None, None, None).unwrap();
+        println!("NETWORK_FIXTURE={}", serde_json::to_string(&dto).unwrap());
     }
 }

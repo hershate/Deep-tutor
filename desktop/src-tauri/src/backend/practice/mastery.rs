@@ -3,9 +3,10 @@ use crate::backend::error::Result;
 use crate::backend::learning;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const MODEL_VERSION: &str = "bkt-weighted-v1";
+pub const PARAMETER_VERSION: &str = "bkt-gs-table-v1";
 pub const MASTERY_THRESHOLD: f64 = 0.95;
 
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -21,9 +22,15 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         node_key TEXT NOT NULL,question_id INTEGER NOT NULL REFERENCES practice_questions(id) ON DELETE CASCADE,
         weight REAL NOT NULL,g REAL NOT NULL,s REAL NOT NULL,star INTEGER NOT NULL,score_ratio REAL NOT NULL,
         correct INTEGER NOT NULL CHECK(correct IN (0,1)),before_mastery REAL NOT NULL,after_mastery REAL NOT NULL,
-        model_version TEXT NOT NULL,created_at TEXT NOT NULL,
+        model_version TEXT NOT NULL,details_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,
         PRIMARY KEY(answer_id,target_plan_id,node_key));
         CREATE INDEX IF NOT EXISTS learning_mastery_observations_node ON learning_mastery_observations(target_plan_id,node_key,answer_id);")?;
+    crate::backend::store::ensure_column(
+        conn,
+        "learning_mastery_observations",
+        "details_json",
+        "details_json TEXT NOT NULL DEFAULT '{}'",
+    )?;
     for (name, declaration) in [
         ("error_type", "error_type TEXT NOT NULL DEFAULT 'unknown'"),
         ("attribution_plan_id", "attribution_plan_id INTEGER"),
@@ -70,9 +77,12 @@ struct Mapping {
     weight: f64,
     verified: bool,
     source: String,
+    weight_basis: String,
+    difficulty_source: String,
+    archived: bool,
 }
 fn mappings(tx: &Connection, question_id: i64) -> Result<Vec<Mapping>> {
-    let mut statement=tx.prepare("SELECT target_plan_id,node_key,weight,relation_verified,relation_source FROM practice_question_nodes WHERE question_id=?1 ORDER BY rank")?;
+    let mut statement=tx.prepare("SELECT target_plan_id,node_key,weight,relation_verified,relation_source,weight_basis,difficulty_p_source,target_archived FROM practice_question_nodes WHERE question_id=?1 ORDER BY rank")?;
     let rows = statement
         .query_map(params![question_id], |row| {
             Ok(Mapping {
@@ -81,6 +91,9 @@ fn mappings(tx: &Connection, question_id: i64) -> Result<Vec<Mapping>> {
                 weight: row.get(2)?,
                 verified: row.get::<_, i64>(3)? != 0,
                 source: row.get(4)?,
+                weight_basis: row.get(5)?,
+                difficulty_source: row.get(6)?,
+                archived: row.get::<_, i64>(7)? != 0,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -107,6 +120,9 @@ fn mappings(tx: &Connection, question_id: i64) -> Result<Vec<Mapping>> {
             weight,
             verified: false,
             source: "legacy".into(),
+            weight_basis: "legacy_equal".into(),
+            difficulty_source: "agent_judged".into(),
+            archived: false,
         })
         .collect())
 }
@@ -147,7 +163,8 @@ pub fn record_answer(tx: &Connection, question_id: i64, answer_id: i64) -> Resul
         params![answer_id],
         |row| row.get(0),
     )?;
-    if response == "null" {
+    let abandoned:bool=tx.query_row("SELECT COALESCE(json_extract(feedback_json,'$.abandoned'),0) FROM practice_answers WHERE id=?1",params![answer_id],|row|row.get(0))?;
+    if response == "null" || abandoned {
         return Ok(());
     }
     let score_ratio = if max_score > 0.0 {
@@ -172,14 +189,23 @@ pub fn record_answer(tx: &Connection, question_id: i64, answer_id: i64) -> Resul
         if set_plan != Some(mapping.plan) && mapping.source != "legacy" && !mapping.verified {
             continue;
         }
+        if mapping.archived {
+            continue;
+        }
+        let target_active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2 AND level=3 AND status IN ('active','pending_review'))",params![mapping.plan,mapping.node],|row|row.get(0))?;
+        if !target_active {
+            continue;
+        }
+        let taxonomy_version = learning::taxonomy::version(tx, mapping.plan)?;
         let current=tx.query_row("SELECT mastery,p_init,evidence_count FROM learning_node_mastery WHERE plan_id=?1 AND node_key=?2",params![mapping.plan,mapping.node],|row|Ok((row.get::<_,f64>(0)?,row.get::<_,f64>(1)?,row.get::<_,i64>(2)?))).optional()?;
         let (before, p_init, evidence_count) = current.unwrap_or((0.30, 0.30, 0));
         let after = updated_mastery(before, mapping.weight, g, s, correct);
-        let inserted=tx.execute("INSERT INTO learning_mastery_observations(answer_id,target_plan_id,node_key,question_id,weight,g,s,star,score_ratio,correct,before_mastery,after_mastery,model_version,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) ON CONFLICT(answer_id,target_plan_id,node_key) DO NOTHING",params![answer_id,mapping.plan,mapping.node,question_id,mapping.weight,g,s,star,score_ratio,correct,before,after,MODEL_VERSION,timestamp])?;
+        let details = json!({"questionId":question_id,"snapshotKey":format!("practice_question_nodes:{question_id}:{}:{}",mapping.plan,mapping.node),"originPlanId":set_plan,"difficultySource":mapping.difficulty_source,"parameterVersion":PARAMETER_VERSION,"weightBasis":mapping.weight_basis,"relationSource":mapping.source,"relationVerified":mapping.verified,"taxonomyVersion":taxonomy_version});
+        let inserted=tx.execute("INSERT INTO learning_mastery_observations(answer_id,target_plan_id,node_key,question_id,weight,g,s,star,score_ratio,correct,before_mastery,after_mastery,model_version,details_json,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) ON CONFLICT(answer_id,target_plan_id,node_key) DO NOTHING",params![answer_id,mapping.plan,mapping.node,question_id,mapping.weight,g,s,star,score_ratio,correct,before,after,MODEL_VERSION,serde_json::to_string(&details)?,timestamp])?;
         if inserted == 0 {
             continue;
         }
-        tx.execute("INSERT INTO learning_node_mastery(plan_id,node_key,mastery,p_init,p_learn,evidence_count,last_evidence_at,model_version,taxonomy_version,updated_at) VALUES (?1,?2,?3,?4,0.20,1,?5,?6,1,?5) ON CONFLICT(plan_id,node_key) DO UPDATE SET mastery=excluded.mastery,evidence_count=evidence_count+1,last_evidence_at=excluded.last_evidence_at,model_version=excluded.model_version,updated_at=excluded.updated_at",params![mapping.plan,mapping.node,after,p_init,timestamp,MODEL_VERSION])?;
+        tx.execute("INSERT INTO learning_node_mastery(plan_id,node_key,mastery,p_init,p_learn,evidence_count,last_evidence_at,model_version,taxonomy_version,updated_at) VALUES (?1,?2,?3,?4,0.20,1,?5,?6,?7,?5) ON CONFLICT(plan_id,node_key) DO UPDATE SET mastery=excluded.mastery,evidence_count=evidence_count+1,last_evidence_at=excluded.last_evidence_at,model_version=excluded.model_version,taxonomy_version=excluded.taxonomy_version,updated_at=excluded.updated_at",params![mapping.plan,mapping.node,after,p_init,timestamp,MODEL_VERSION,taxonomy_version])?;
         let score = mapping.weight * (1.0 - before) * (1.0 + (star - 1) as f64 / 4.0);
         attribution.push((mapping.plan, mapping.node, score, before, evidence_count));
     }
@@ -227,7 +253,22 @@ pub fn overview(state: &PracticeState, plan_id: &str) -> Result<Value> {
     let store = state.store()?;
     let taxonomy = learning::taxonomy::list(&state.learning, plan_id)?;
     let nodes = taxonomy["nodes"].as_array().cloned().unwrap_or_default();
-    let mut values = HashMap::<String, (f64, i64, i64)>::new();
+    let mut values = HashMap::<String, (f64, i64)>::new();
+    let mut evidence_sets = HashMap::<String, HashSet<i64>>::new();
+    let mut observation_statement=store.conn.prepare("SELECT answer_id,target_plan_id,node_key FROM learning_mastery_observations WHERE target_plan_id=?1")?;
+    let observations = observation_statement
+        .query_map(params![plan], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (answer, target, node) in observations {
+        let current = current_key(&store.conn, target, &node)?;
+        evidence_sets.entry(current).or_default().insert(answer);
+    }
     let mut statement = store.conn.prepare(
         "SELECT node_key,mastery,evidence_count FROM learning_node_mastery WHERE plan_id=?1",
     )?;
@@ -240,12 +281,11 @@ pub fn overview(state: &PracticeState, plan_id: &str) -> Result<Value> {
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    for (key, mastery, count) in rows {
+    for (key, mastery, _count) in rows {
         let current = current_key(&store.conn, plan, &key)?;
-        let entry = values.entry(current).or_insert((0.0, 0, 0));
+        let entry = values.entry(current).or_insert((0.0, 0));
         entry.0 += mastery;
         entry.1 += 1;
-        entry.2 += count;
     }
     let mut output_nodes = Vec::new();
     for node in &nodes {
@@ -254,7 +294,7 @@ pub fn overview(state: &PracticeState, plan_id: &str) -> Result<Value> {
         }
         let key = node["nodeKey"].as_str().unwrap_or("");
         let value = values.get(key);
-        let evidence = value.map(|value| value.2).unwrap_or(0);
+        let evidence = evidence_sets.get(key).map_or(0, HashSet::len) as i64;
         let mastery = value
             .filter(|value| value.1 > 0)
             .map(|value| value.0 / value.1 as f64);
@@ -265,7 +305,7 @@ pub fn overview(state: &PracticeState, plan_id: &str) -> Result<Value> {
         } else {
             "learning"
         };
-        output_nodes.push(json!({"nodeKey":key,"parentKey":node["parentKey"],"title":node["title"],"mastery":mastery,"rawMastery":mastery,"evidenceCount":evidence,"status":state,"pending":node["status"]=="pending_review"}));
+        output_nodes.push(json!({"nodeKey":key,"parentKey":node["parentKey"],"title":node["title"],"mastery":mastery,"rawMastery":mastery,"evidenceCount":evidence,"status":state,"pending":node["status"]=="pending_review","required":node["required"],"historical":matches!(node["status"].as_str(),Some("merged")|Some("split")|Some("rejected"))}));
     }
     let mut sections = HashMap::<String, Vec<&Value>>::new();
     for node in &output_nodes {
@@ -286,7 +326,16 @@ pub fn overview(state: &PracticeState, plan_id: &str) -> Result<Value> {
             continue;
         }
         let children = sections.get(key).cloned().unwrap_or_default();
-        let measured = children
+        let eligible = children
+            .iter()
+            .filter(|node| {
+                node["required"].as_bool() == Some(true)
+                    && node["historical"].as_bool() != Some(true)
+                    && node["pending"].as_bool() != Some(true)
+            })
+            .copied()
+            .collect::<Vec<_>>();
+        let measured = eligible
             .iter()
             .filter_map(|node| node["mastery"].as_f64())
             .collect::<Vec<_>>();
@@ -295,7 +344,7 @@ pub fn overview(state: &PracticeState, plan_id: &str) -> Result<Value> {
         } else {
             Some((measured.iter().sum::<f64>() / measured.len() as f64 * 100.0).round() as i64)
         };
-        section_values.push(json!({"nodeKey":key,"title":section["title"],"masteryPercent":percent,"measuredCount":measured.len(),"totalCount":children.len(),"pendingCount":0}));
+        section_values.push(json!({"nodeKey":key,"title":section["title"],"masteryPercent":percent,"measuredCount":measured.len(),"totalCount":eligible.len(),"pendingCount":0}));
     }
     Ok(
         json!({"planId":format!("plan-{plan}"),"modelVersion":MODEL_VERSION,"threshold":MASTERY_THRESHOLD,"nodes":output_nodes,"sections":section_values}),
@@ -326,7 +375,7 @@ mod integration_tests {
     use super::*;
     use crate::backend::practice::PracticeState;
 
-    fn fixture() -> PracticeState {
+    pub(super) fn fixture() -> PracticeState {
         let state = PracticeState::for_tests().unwrap();
         let store = state.store().unwrap();
         for plan in [1, 2] {
@@ -367,6 +416,21 @@ mod integration_tests {
             )
             .unwrap();
         assert_eq!(count, 1);
+        let details: Value = tx
+            .query_row(
+                "SELECT details_json FROM learning_mastery_observations WHERE answer_id=1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .map(|raw| serde_json::from_str(&raw))
+            .unwrap()
+            .unwrap();
+        assert_eq!(details["parameterVersion"], PARAMETER_VERSION);
+        assert_eq!(details["difficultySource"], "agent_judged");
+        assert!(details["snapshotKey"]
+            .as_str()
+            .unwrap()
+            .starts_with("practice_question_nodes:1:2:"));
         let mastery: f64 = tx
             .query_row(
                 "SELECT mastery FROM learning_node_mastery WHERE plan_id=2 AND node_key='node'",
@@ -386,5 +450,86 @@ mod integration_tests {
             .unwrap();
         assert!(merged["mastery"].as_f64().unwrap() <= 1.0);
         assert!(merged["mastery"].as_f64().unwrap() > 0.3);
+    }
+
+    #[test]
+    fn archived_targets_do_not_gain_new_mastery() {
+        let state = fixture();
+        let store = state.store().unwrap();
+        let tx = store.conn.unchecked_transaction().unwrap();
+        tx.execute("UPDATE practice_question_nodes SET relation_verified=1", [])
+            .unwrap();
+        tx.execute("UPDATE learning_knowledge_nodes SET status='merged' WHERE plan_id=2 AND node_key='node'",[]).unwrap();
+        record_answer(&tx, 1, 1).unwrap();
+        let count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM learning_mastery_observations",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn abandoned_answers_do_not_update_mastery() {
+        let state = fixture();
+        let store = state.store().unwrap();
+        let tx = store.conn.unchecked_transaction().unwrap();
+        tx.execute("UPDATE practice_question_nodes SET relation_verified=1", [])
+            .unwrap();
+        tx.execute(
+            "UPDATE practice_answers SET feedback_json='{\"abandoned\":true}' WHERE id=1",
+            [],
+        )
+        .unwrap();
+        record_answer(&tx, 1, 1).unwrap();
+        let count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM learning_mastery_observations",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+}
+
+#[cfg(test)]
+mod aggregate_tests {
+    use super::integration_tests::fixture;
+    use super::*;
+
+    #[test]
+    fn aggregation_excludes_optional_pending_and_duplicate_answers() {
+        let state = fixture();
+        let store = state.store().unwrap();
+        let tx = store.conn.unchecked_transaction().unwrap();
+        tx.execute("UPDATE practice_question_nodes SET relation_verified=1", [])
+            .unwrap();
+        record_answer(&tx, 1, 1).unwrap();
+        tx.execute("INSERT INTO learning_knowledge_merges(id,plan_id,from_node_key,to_node_key,merge_version,created_at) VALUES(1,2,'node','merged',1,'now')",[]).unwrap();
+        tx.execute("UPDATE learning_knowledge_nodes SET status='merged' WHERE plan_id=2 AND node_key='node'",[]).unwrap();
+        tx.execute("INSERT INTO learning_knowledge_nodes(plan_id,parent_key,level,node_key,title,required,source,created_at,updated_at) VALUES(2,'section',3,'optional','选修',0,'plan','now','now'),(2,'section',3,'pending','待归位',1,'plan','now','now'),(2,'section',3,'other','第二源',1,'plan','now','now')",[]).unwrap();
+        tx.execute("UPDATE learning_knowledge_nodes SET status='pending_review' WHERE plan_id=2 AND node_key='pending'",[]).unwrap();
+        for key in ["optional", "pending"] {
+            tx.execute("INSERT INTO learning_node_mastery(plan_id,node_key,mastery,p_init,p_learn,evidence_count,model_version,updated_at) VALUES(2,?1,0.99,0.3,0.2,3,'bkt-weighted-v1','now')",params![key]).unwrap();
+        }
+        tx.execute("INSERT INTO learning_node_mastery(plan_id,node_key,mastery,p_init,p_learn,evidence_count,model_version,updated_at) VALUES(2,'other',0.3,0.3,0.2,1,'bkt-weighted-v1','now')",[]).unwrap();
+        tx.execute("INSERT INTO learning_mastery_observations(answer_id,target_plan_id,node_key,question_id,weight,g,s,star,score_ratio,correct,before_mastery,after_mastery,model_version,created_at) VALUES(1,2,'other',1,1,0.3,0.05,1,1,1,0.3,0.3,'bkt-weighted-v1','now')",[]).unwrap();
+        tx.execute("INSERT INTO learning_knowledge_merges(id,plan_id,from_node_key,to_node_key,merge_version,created_at) VALUES(2,2,'other','merged',2,'now')",[]).unwrap();
+        tx.execute("UPDATE learning_knowledge_nodes SET status='merged' WHERE plan_id=2 AND node_key='other'",[]).unwrap();
+        tx.commit().unwrap();
+        let result = overview(&state, "plan-2").unwrap();
+        let merged = result["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["nodeKey"] == "merged")
+            .unwrap();
+        assert_eq!(merged["evidenceCount"], 1, "同一作答合并后不得重复计数");
+        assert_eq!(result["sections"][0]["measuredCount"], 1);
+        assert_eq!(result["sections"][0]["totalCount"], 1);
+        assert_ne!(result["sections"][0]["masteryPercent"], 95);
     }
 }

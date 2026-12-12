@@ -42,6 +42,9 @@ export default function QuestionNetworkView({ target, onTargetConsumed }: { targ
   } | null>(null)
   const [network, setNetwork] = useState<QuestionNetwork | null>(null)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [relationBusy, setRelationBusy] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0)
   const [selectedId, setSelectedId] = useState('')
   const [query, setQuery] = useState('')
   const [listMode, setListMode] = useState(false)
@@ -77,7 +80,7 @@ export default function QuestionNetworkView({ target, onTargetConsumed }: { targ
       onTargetConsumed?.()
     }).catch(cause => { if (alive) setError(backendErrorMessage(cause)) })
     return () => { alive = false }
-  }, [target?.nonce, target?.questionId, target?.bankItemId, target?.planId, target?.nodeId])
+  }, [target?.nonce, target?.questionId, target?.bankItemId, target?.planId, target?.nodeId, refreshKey])
 
   useEffect(() => {
     if (!network || !host.current || listMode) return
@@ -256,15 +259,27 @@ export default function QuestionNetworkView({ target, onTargetConsumed }: { targ
     } catch (cause) { setError(backendErrorMessage(cause)) } finally { setLoadingMore(false) }
   }
 
+  const updateRelation = async (verified: boolean) => {
+    if (!network?.center.bankItemId || !selected || !selectedEdge || relationBusy) return
+    setRelationBusy(true); setError(''); setNotice('')
+    try {
+      await practiceBankBackend.setRelationVerification(network.center.bankItemId, selected.planId, selected.nodeKey, verified)
+      setNotice(verified ? '已确认题库关联；历史作答快照不变。' : '已移除题库关联；历史作答快照不变。')
+      if (!verified) setSelectedId('')
+      setRefreshKey(key => key + 1)
+    } catch (cause) { setError(backendErrorMessage(cause)) } finally { setRelationBusy(false) }
+  }
+
   return <section className="surface question-network-surface">
     <div className="knowledge-tree-toolbar"><div><h2>题目知识网络</h2><p>{network?.totalRelations ?? 0} 条关联 · 题目只显示题干与关系，不公开答案或解析。</p></div><div className="heading-actions"><label className="graph-search">搜索节点<input value={query} onChange={event => setQuery(event.target.value)} placeholder="标题或节点标识" /></label><Button variant="secondary" size="sm" onClick={resetCamera}>复位视角</Button><Button variant="ghost" size="sm" onClick={() => setListMode(current => !current)}>{listMode ? '尝试三维' : '关系列表'}</Button></div></div>
     {query && <div className="graph-search-results">{matches.length ? matches.map(node => <button key={node.id} onClick={() => setSelectedId(node.id)}><span>{node.level === 1 ? '学科' : node.level === 2 ? '板块' : '知识点'}</span><strong>{node.title}</strong><small>{node.path?.join(' / ') || node.id}</small></button>) : <p>没有匹配节点，当前视角未改变。</p>}</div>}
     {error && <div className="form-error" role="alert">{error}<Button variant="ghost" size="sm" onClick={() => setError('')}>关闭</Button></div>}
+    {notice && <p className="form-help" role="status">{notice}</p>}
     {!network && !error && <p className="form-help" role="status">正在读取真实题目关系…</p>}
     {network && <div className="knowledge-tree-legend"><span>金色：题目</span><span>蓝色：学科/板块</span><span>亮色：已掌握</span><span>实心灰：已测未掌握</span><span>空心：未测</span><span>虚线：低置信，仅展示</span></div>}
     {network && !listMode && <div className="question-network-canvas" ref={host} />}
     {network && listMode && <div className="network-fallback-list">{network.nodes.map(node => <button key={node.id} className={selectedId === node.id ? 'active' : ''} onClick={() => setSelectedId(node.id)}><span className={`node-dot ${node.status}`} /><strong>{node.title}</strong><small>{node.planId} · {node.status}</small></button>)}</div>}
-    {network && selected && <aside className="knowledge-node-drawer"><div className="node-detail-top"><Badge tone={selected.status === 'mastered' ? 'green' : selected.status === 'learning' ? 'amber' : 'neutral'}>{selected.status === 'mastered' ? '已掌握' : selected.status === 'learning' ? '已测未掌握' : selected.status === 'untested' ? '未测' : selected.status === 'archived' ? '历史节点' : selected.status}</Badge><Button variant="ghost" size="sm" onClick={() => setSelectedId('')}>关闭</Button></div><h2>{selected.title}</h2><p className="tree-node-path">{selected.path?.join(' / ') || `${selected.planId} / ${selected.nodeKey}`}</p>{selected.summary && <p>{selected.summary}</p>}<div className="node-evidence-grid"><span>掌握估计<strong>{selected.mastery == null ? '未测' : selected.mastery < 0.95 && Math.round(selected.mastery * 100) >= 95 ? '约 95% · 尚未达到掌握判据' : `${Math.round(selected.mastery * 100)}%`}</strong></span><span>有效证据<strong>{selected.evidenceCount ?? 0} 条</strong></span>{selectedEdge && <span>关联权重<strong>{Math.round(selectedEdge.weight * 100)}%</strong></span>}</div>{selectedEdge?.relationSource && <p className="form-help">关系来源：{selectedEdge.relationSource}{selectedEdge.verified === false ? ' · 低置信，仅展示' : ''}</p>}</aside>}
+    {network && selected && <aside className="knowledge-node-drawer"><div className="node-detail-top"><Badge tone={selected.status === 'mastered' ? 'green' : selected.status === 'learning' ? 'amber' : 'neutral'}>{selected.status === 'mastered' ? '已掌握' : selected.status === 'learning' ? '已测未掌握' : selected.status === 'untested' ? '未测' : selected.status === 'archived' ? '历史节点' : selected.status}</Badge><Button variant="ghost" size="sm" onClick={() => setSelectedId('')}>关闭</Button></div><h2>{selected.title}</h2><p className="tree-node-path">{selected.path?.join(' / ') || `${selected.planId} / ${selected.nodeKey}`}</p>{selected.summary && <p>{selected.summary}</p>}<div className="node-evidence-grid"><span>掌握估计<strong>{selected.mastery == null ? '未测' : selected.mastery < 0.95 && Math.round(selected.mastery * 100) >= 95 ? '约 95% · 尚未达到掌握判据' : `${Math.round(selected.mastery * 100)}%`}</strong></span><span>有效证据<strong>{selected.evidenceCount ?? 0} 条</strong></span>{selectedEdge && <span>关联权重<strong>{Math.round(selectedEdge.weight * 100)}%</strong></span>}</div>{selectedEdge?.relationSource && <p className="form-help">关系来源：{selectedEdge.relationSource}{selectedEdge.verified === false ? ' · 低置信，仅展示' : ''}</p>}{network.center.bankItemId && selectedEdge?.kind === 'assesses' && <div className="data-actions">{selectedEdge.verified === false && <Button variant="secondary" size="sm" disabled={relationBusy} onClick={() => void updateRelation(true)}>确认关联</Button>}<Button variant="ghost" size="sm" disabled={relationBusy} onClick={() => void updateRelation(false)}>移除关联</Button></div>}</aside>}
     {network && selectedCenter && <aside className="knowledge-node-drawer"><div className="node-detail-top"><Badge tone="green">{network.center.snapshot ? '题组关系快照' : '题库正本关系'}</Badge><Button variant="ghost" size="sm" onClick={() => setSelectedId('')}>关闭</Button></div><h2>{network.center.prompt}</h2><div className="node-evidence-grid"><span>题型<strong>{network.center.kind}</strong></span><span>难度<strong>{network.center.difficultyStar ? `${network.center.difficultyStar} 星` : '未标定'}</strong></span><span>难度来源<strong>{network.center.difficultySource ?? '题目快照'}</strong></span></div>{network.center.sourceRef && <p>来源：{network.center.sourceRef}</p>}{network.center.sourceLicense && <p>许可：{network.center.sourceLicense}</p>}<p className="form-help">这里只展示题干与关系，不公开答案或解析。{network.center.reviewStatus ? `复核状态：${network.center.reviewStatus}` : ''}</p></aside>}
     {network && selected && selected.level < 3 && network.edges.filter(edge => edge.kind === 'contains' && edge.from === selectedId).length > (childLimits[selectedId] ?? 24) && <Button variant="ghost" size="sm" onClick={() => setChildLimits(current => ({ ...current, [selectedId]: (current[selectedId] ?? 24) + 24 }))}>展开下级 +{network.edges.filter(edge => edge.kind === 'contains' && edge.from === selectedId).length - (childLimits[selectedId] ?? 24)}</Button>}
     {network && !selected && !selectedCenter && <div className="network-empty-hint"><Badge tone="neutral">点击节点查看详情</Badge><p className="form-help">搜索后放大目标并展开祖先与一层子节点；跨学科节点用完整方案 ID 区分。</p></div>}

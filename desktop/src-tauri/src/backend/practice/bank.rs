@@ -93,7 +93,8 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             relation_evidence_json TEXT NOT NULL DEFAULT '{}',
             relation_verified INTEGER NOT NULL DEFAULT 0 CHECK(relation_verified IN (0,1)),
             created_at TEXT NOT NULL,
-            PRIMARY KEY(item_id,target_plan_id,node_key)
+            PRIMARY KEY(item_id,target_plan_id,node_key),
+            FOREIGN KEY(target_plan_id,node_key) REFERENCES learning_knowledge_nodes(plan_id,node_key) ON DELETE RESTRICT
         );
         CREATE INDEX IF NOT EXISTS practice_bank_item_nodes_target ON practice_bank_item_nodes(target_plan_id,node_key);
         CREATE TABLE IF NOT EXISTS practice_question_nodes (
@@ -106,6 +107,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             rank INTEGER NOT NULL,role TEXT NOT NULL,provisional INTEGER NOT NULL DEFAULT 0,
             relation_source TEXT NOT NULL DEFAULT 'legacy',relation_confidence REAL,
             relation_evidence_json TEXT NOT NULL DEFAULT '{}',relation_verified INTEGER NOT NULL DEFAULT 0,
+            difficulty_p_source TEXT NOT NULL DEFAULT 'agent_judged',
             PRIMARY KEY(question_id,target_plan_id,node_key)
         );
         CREATE INDEX IF NOT EXISTS practice_question_nodes_target ON practice_question_nodes(target_plan_id,node_key);
@@ -122,6 +124,61 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS practice_bank_minhash_lookup ON practice_bank_minhash_bands(band_index,band_hash);",
     )?;
+    crate::backend::store::ensure_column(
+        conn,
+        "practice_question_nodes",
+        "difficulty_p_source",
+        "difficulty_p_source TEXT NOT NULL DEFAULT 'agent_judged'",
+    )?;
+    migrate_relation_constraints(conn)
+}
+
+fn migrate_relation_constraints(conn: &Connection) -> Result<()> {
+    let current: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='practice_bank_item_nodes'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let legacy:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='practice_bank_item_nodes_legacy')",[],|row|row.get(0))?;
+    if !legacy
+        && !current.as_deref().is_some_and(|sql| {
+            sql.contains(
+                "target_plan_id INTEGER NOT NULL REFERENCES learning_plans(id) ON DELETE CASCADE",
+            )
+        })
+    {
+        return Ok(());
+    }
+    if !legacy {
+        conn.execute(
+            "ALTER TABLE practice_bank_item_nodes RENAME TO practice_bank_item_nodes_legacy",
+            [],
+        )?;
+    }
+    conn.execute_batch("DROP TABLE IF EXISTS practice_bank_item_nodes;
+        CREATE TABLE practice_bank_item_nodes (
+            item_id INTEGER NOT NULL REFERENCES practice_bank_items(id) ON DELETE CASCADE,
+            target_plan_id INTEGER NOT NULL,
+            node_key TEXT NOT NULL,
+            weight REAL NOT NULL CHECK(weight>0 AND weight<=1),
+            raw_weight REAL NOT NULL,
+            weight_basis TEXT NOT NULL,
+            rank INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('core','support')),
+            provisional INTEGER NOT NULL DEFAULT 0 CHECK(provisional IN (0,1)),
+            relation_source TEXT NOT NULL DEFAULT 'model',
+            relation_confidence REAL,
+            relation_evidence_json TEXT NOT NULL DEFAULT '{}',
+            relation_verified INTEGER NOT NULL DEFAULT 0 CHECK(relation_verified IN (0,1)),
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(item_id,target_plan_id,node_key),
+            FOREIGN KEY(target_plan_id,node_key) REFERENCES learning_knowledge_nodes(plan_id,node_key) ON DELETE RESTRICT
+        );
+        INSERT INTO practice_bank_item_nodes SELECT * FROM practice_bank_item_nodes_legacy;
+        DROP TABLE practice_bank_item_nodes_legacy;
+        CREATE INDEX IF NOT EXISTS practice_bank_item_nodes_target ON practice_bank_item_nodes(target_plan_id,node_key);")?;
     Ok(())
 }
 
@@ -168,10 +225,52 @@ pub struct BankItemInput {
     pub review_cycle_days: Option<i64>,
 }
 
+#[cfg(windows)]
+fn normalize_nfkc(value: &str) -> String {
+    #[link(name = "normaliz")]
+    unsafe extern "system" {
+        fn NormalizeString(
+            form: i32,
+            source: *const u16,
+            source_len: i32,
+            destination: *mut u16,
+            destination_len: i32,
+        ) -> i32;
+    }
+    let source = value.encode_utf16().collect::<Vec<_>>();
+    let Ok(length) = i32::try_from(source.len()) else {
+        return value.to_string();
+    };
+    // 输入显式不带终止符；输出容量包含估算值与一个额外单元，只读取实际返回长度。
+    let needed = unsafe { NormalizeString(5, source.as_ptr(), length, std::ptr::null_mut(), 0) };
+    if needed <= 0 {
+        return value.to_string();
+    }
+    let mut output = vec![0u16; needed as usize + 1];
+    let written = unsafe {
+        NormalizeString(
+            5,
+            source.as_ptr(),
+            length,
+            output.as_mut_ptr(),
+            output.len() as i32,
+        )
+    };
+    if written <= 0 || written as usize > output.len() {
+        return value.to_string();
+    }
+    String::from_utf16(&output[..written as usize]).unwrap_or_else(|_| value.to_string())
+}
+
+#[cfg(not(windows))]
+fn normalize_nfkc(value: &str) -> String {
+    value.to_string()
+}
+
 fn normalized(value: &str) -> String {
     let mut output = String::new();
     let mut spacing = false;
-    for character in value.chars().flat_map(char::to_lowercase) {
+    for character in normalize_nfkc(value).chars().flat_map(char::to_lowercase) {
         let character = if ('\u{FF01}'..='\u{FF5E}').contains(&character) {
             char::from_u32(character as u32 - 0xFEE0).unwrap_or(character)
         } else {
@@ -236,16 +335,34 @@ fn jaccard(left: &HashSet<String>, right: &HashSet<String>) -> f64 {
     }
 }
 
-fn validate_item(input: &BankItemInput) -> Result<()> {
+fn validate_item(conn: &Connection, input: &BankItemInput, source_id: Option<i64>) -> Result<()> {
+    let valid_text = |text: &str| {
+        text.chars()
+            .all(|character| !character.is_control() || matches!(character, '\n' | '\r' | '\t'))
+    };
     if input.prompt.trim().is_empty()
         || input.prompt.len() > 30_000
         || !["choice", "fill", "short", "essay"].contains(&input.kind.as_str())
+        || input.subject.trim().is_empty()
         || input.subject.len() > 100
+        || input.stage.trim().is_empty()
         || input.stage.len() > 100
+        || !valid_text(&input.prompt)
+        || !valid_text(input.hint.as_deref().unwrap_or(""))
+        || !valid_text(input.explanation.as_deref().unwrap_or(""))
+        || input
+            .hint
+            .as_deref()
+            .is_some_and(|text| text.len() > 100_000)
+        || input
+            .explanation
+            .as_deref()
+            .is_some_and(|text| text.len() > 100_000)
+        || serde_json::to_vec(input)?.len() > 1024 * 1024
     {
         return Err(BackendError::new(
             "invalid_bank_item",
-            "题库题干、题型或学科字段无效",
+            "题干、题型、学科或题目内容超出允许范围",
         ));
     }
     if input.nodes.is_empty() {
@@ -254,7 +371,58 @@ fn validate_item(input: &BankItemInput) -> Result<()> {
             "题库题必须关联至少一个知识点",
         ));
     }
+    if input
+        .source_type
+        .as_deref()
+        .is_some_and(|kind| !["ai_generated", "open_bank", "material", "manual"].contains(&kind))
+        || input
+            .difficulty_star
+            .is_some_and(|star| !(1..=5).contains(&star))
+        || input
+            .difficulty_p
+            .is_some_and(|p| !p.is_finite() || !(0.0..=1.0).contains(&p))
+        || input
+            .difficulty_p_source
+            .as_deref()
+            .is_some_and(|source| !["external_label", "agent_judged", "manual"].contains(&source))
+        || input
+            .review_cycle_days
+            .is_some_and(|days| !(1..=3650).contains(&days))
+    {
+        return Err(BackendError::new(
+            "invalid_bank_item",
+            "题目来源、难度或复审周期无效",
+        ));
+    }
+    if input.source_type.as_deref() == Some("open_bank")
+        && (source_id.is_none()
+            || input
+                .source_ref
+                .as_deref()
+                .is_none_or(|value| value.trim().is_empty())
+            || input
+                .source_license
+                .as_deref()
+                .is_none_or(|value| value.trim().is_empty()))
+    {
+        return Err(BackendError::new(
+            "bank_source_required",
+            "外部题库必须先登记来源与许可",
+        ));
+    }
+    if let Some(value) = &input.valid_until {
+        let timestamp = OffsetDateTime::parse(value, &Rfc3339).is_ok();
+        let date =
+            time::Date::parse(value, &time::format_description::well_known::Iso8601::DATE).is_ok();
+        if !timestamp && !date {
+            return Err(BackendError::new(
+                "invalid_bank_validity",
+                "题目有效期须为 ISO 日期或时间",
+            ));
+        }
+    }
     let options = input.options.clone().unwrap_or_else(|| json!([]));
+    let answer = input.answer.clone().unwrap_or(Value::Null);
     if input.kind == "choice" {
         let options = options
             .as_array()
@@ -267,10 +435,67 @@ fn validate_item(input: &BankItemInput) -> Result<()> {
         if !(2..=6).contains(&options.len())
             || unique.len() != options.len()
             || unique.iter().any(|value| value.is_empty())
+            || options.iter().any(|option| {
+                option
+                    .as_str()
+                    .is_none_or(|text| text.len() > 5000 || !valid_text(text))
+            })
         {
             return Err(BackendError::new(
                 "invalid_bank_options",
-                "选择题须含 2–6 个互不相同选项",
+                "选择题须含 2–6 个互不相同且合法的选项",
+            ));
+        }
+        if answer
+            .as_i64()
+            .is_none_or(|answer| answer < 0 || answer >= options.len() as i64)
+        {
+            return Err(BackendError::new(
+                "invalid_bank_answer",
+                "选择题答案必须是有效的选项下标",
+            ));
+        }
+    }
+    if input.kind == "fill"
+        && !((answer
+            .as_str()
+            .is_some_and(|answer| !answer.trim().is_empty() && answer.len() <= 5000))
+            || answer.is_number())
+    {
+        return Err(BackendError::new(
+            "invalid_bank_answer",
+            "填空题答案必须是非空、可核对的文字或数值",
+        ));
+    }
+    if matches!(input.kind.as_str(), "short" | "essay") {
+        let rubric: Vec<super::RubricCriterion> =
+            serde_json::from_value(input.rubric.clone().unwrap_or_else(|| json!([])))
+                .map_err(|_| BackendError::new("invalid_rubric", "主观题量规格式无效"))?;
+        super::subjective::validate_rubric(&rubric)?;
+    }
+    let citations = input.citations.clone().unwrap_or_else(|| json!([]));
+    let citations = citations
+        .as_array()
+        .ok_or_else(|| BackendError::new("invalid_citation", "题目引文必须是数组"))?;
+    for citation in citations {
+        let material = citation["materialId"]
+            .as_i64()
+            .ok_or_else(|| BackendError::new("invalid_citation", "题目引文缺少资料标识"))?;
+        let quote = citation["quote"]
+            .as_str()
+            .filter(|quote| !quote.is_empty() && quote.len() <= 20_000)
+            .ok_or_else(|| BackendError::new("invalid_citation", "题目引文为空或超过长度限制"))?;
+        let content: Option<String> = conn
+            .query_row(
+                "SELECT content FROM material_text WHERE material_id=?1",
+                params![material],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if !content.is_some_and(|content| content.contains(quote)) {
+            return Err(BackendError::new(
+                "invalid_citation",
+                "题目引文未在所选资料正文中逐字命中",
             ));
         }
     }
@@ -335,7 +560,7 @@ pub fn add_item(
     input: &BankItemInput,
     source_id: Option<i64>,
 ) -> Result<Value> {
-    validate_item(input)?;
+    validate_item(conn, input, source_id)?;
     let plan = learning::plan_id(&input.plan_id)?;
     let nodes = normalized_nodes(conn, plan, input)?;
     let hash = format!(
@@ -425,7 +650,7 @@ pub fn add_item(
         "draft"
     };
     conn.execute("INSERT INTO practice_bank_items(plan_id,subject,stage,kind,prompt,hint,explanation,options_json,answer_json,rubric_json,citations_json,difficulty_star,difficulty_p,difficulty_p_source,external_label,source_id,source_type,source_ref,source_license,source_hash,review_status,duplicate_of,dedup_score,pending_since,normalized_hash,minhash_json,valid_until,review_cycle_days,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?29)",
-        params![plan,input.subject,input.stage,input.kind,input.prompt,input.hint.clone().unwrap_or_default(),input.explanation.clone().unwrap_or_default(),serde_json::to_string(&input.options.clone().unwrap_or_else(||json!([])))?,serde_json::to_string(&input.answer.clone().unwrap_or(Value::Null))?,input.rubric.as_ref().map(serde_json::to_string).transpose()?,serde_json::to_string(&input.citations.clone().unwrap_or_else(||json!([])))?,input.difficulty_star.unwrap_or(3),input.difficulty_p,input.difficulty_p_source.clone().unwrap_or_else(||"agent_judged".into()),input.external_label,source_id,input.source_type.clone().unwrap_or_else(||"manual".into()),input.source_ref,input.source_license,input.source_ref.as_ref().map(|value|format!("{:x}",Sha256::digest(value.as_bytes()))),review_status,candidate.map(|value|value.0),candidate.map(|value|value.1),if pending{Some(timestamp.clone())}else{None},hash,serde_json::to_string(&signature)?,input.valid_until,input.review_cycle_days,timestamp])?;
+        params![plan,input.subject,input.stage,input.kind,input.prompt,input.hint.clone().unwrap_or_default(),input.explanation.clone().unwrap_or_default(),serde_json::to_string(&input.options.clone().unwrap_or_else(||json!([])))?,serde_json::to_string(&input.answer.clone().unwrap_or(Value::Null))?,input.rubric.as_ref().map(serde_json::to_string).transpose()?,serde_json::to_string(&input.citations.clone().unwrap_or_else(||json!([])))?,input.difficulty_star.unwrap_or(3),input.difficulty_p,input.difficulty_p_source.clone().unwrap_or_else(||"agent_judged".into()),input.external_label,source_id,input.source_type.clone().unwrap_or_else(||"manual".into()),input.source_ref,input.source_license,format!("{:x}",Sha256::digest(serde_json::to_vec(&json!({"kind":input.kind,"prompt":input.prompt,"options":input.options,"answer":input.answer,"rubric":input.rubric,"citations":input.citations}))?)),review_status,candidate.map(|value|value.0),candidate.map(|value|value.1),if pending{Some(timestamp.clone())}else{None},hash,serde_json::to_string(&signature)?,input.valid_until,input.review_cycle_days,timestamp])?;
     let id = conn.last_insert_rowid();
     for (rank, node) in nodes.iter().enumerate() {
         conn.execute("INSERT INTO practice_bank_item_nodes(item_id,target_plan_id,node_key,weight,raw_weight,weight_basis,rank,role,provisional,relation_source,relation_confidence,relation_verified,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",params![id,learning::plan_id(node.target_plan_id.as_deref().unwrap())?,node.node_key,node.weight,node.raw_weight.unwrap_or(node.weight),node.weight_basis.clone().unwrap_or_else(||"model".into()),rank as i64+1,node.role.clone().unwrap_or_else(||if rank==0{"core".into()}else{"support".into()}),node.provisional.unwrap_or(false),node.relation_source.clone().unwrap_or_else(||"model".into()),node.relation_confidence,node.relation_verified.unwrap_or(false),timestamp])?;
@@ -463,66 +688,146 @@ pub fn list(
 ) -> Result<Value> {
     let store = state.store()?;
     let limit = limit.unwrap_or(50).clamp(1, 200);
-    let sql="SELECT id,plan_id,subject,stage,kind,prompt,difficulty_star,difficulty_p,difficulty_p_source,source_type,source_ref,source_license,review_status,duplicate_of,dedup_score,valid_until FROM practice_bank_items WHERE (?1 IS NULL OR subject=?1) AND (?2 IS NULL OR stage=?2) AND (?3 IS NULL OR difficulty_star=?3) AND (?4 IS NULL OR id>?4) AND (?5 IS NULL OR EXISTS(SELECT 1 FROM practice_bank_item_nodes WHERE item_id=practice_bank_items.id AND target_plan_id=?5 AND node_key=?6)) ORDER BY id LIMIT ?7".to_string();
+    let sql="SELECT id,plan_id,subject,stage,kind,prompt,difficulty_star,difficulty_p,difficulty_p_source,source_type,source_ref,source_license,review_status,duplicate_of,dedup_score,valid_until,difficulty_ci,(SELECT json_object('reason',reason_text,'changedAt',changed_at,'reasonCode',reason_code,'sourceRef',source_ref) FROM practice_bank_difficulty_log WHERE item_id=practice_bank_items.id ORDER BY id DESC LIMIT 1),(SELECT value FROM meta WHERE key='practice.bank_dedup_review.'||practice_bank_items.id) FROM practice_bank_items WHERE (?1 IS NULL OR subject=?1) AND (?2 IS NULL OR stage=?2) AND (?3 IS NULL OR difficulty_star=?3) AND (?4 IS NULL OR id>?4) AND (?5 IS NULL OR EXISTS(SELECT 1 FROM practice_bank_item_nodes WHERE item_id=practice_bank_items.id AND target_plan_id=?5 AND node_key=?6)) ORDER BY id LIMIT ?7".to_string();
     let target = target_plan_id
         .as_deref()
         .map(learning::plan_id)
         .transpose()?;
+    let total:i64=store.conn.query_row("SELECT COUNT(*) FROM practice_bank_items WHERE (?1 IS NULL OR subject=?1) AND (?2 IS NULL OR stage=?2) AND (?3 IS NULL OR difficulty_star=?3) AND (?4 IS NULL OR EXISTS(SELECT 1 FROM practice_bank_item_nodes WHERE item_id=practice_bank_items.id AND target_plan_id=?4 AND node_key=?5))",params![subject,stage,difficulty,target,node_key],|row|row.get(0))?;
+    let pending: i64 = store.conn.query_row(
+        "SELECT COUNT(*) FROM practice_bank_items WHERE review_status='pending_dedup'",
+        [],
+        |row| row.get(0),
+    )?;
+    let expiring = expiring_soon(&store.conn, retention_days(&store.conn)?)?;
     let mut statement = store.conn.prepare(&sql)?;
-    let rows=statement.query_map(params![subject,stage,difficulty,cursor,target,node_key,limit+1],|row|Ok(json!({"id":row.get::<_,i64>(0)?,"planId":format!("plan-{}",row.get::<_,i64>(1)?),"subject":row.get::<_,String>(2)?,"stage":row.get::<_,String>(3)?,"kind":row.get::<_,String>(4)?,"prompt":row.get::<_,String>(5)?,"difficultyStar":row.get::<_,i64>(6)?,"difficultyP":row.get::<_,Option<f64>>(7)?,"difficultySource":row.get::<_,String>(8)?,"sourceType":row.get::<_,String>(9)?,"sourceRef":row.get::<_,Option<String>>(10)?,"sourceLicense":row.get::<_,Option<String>>(11)?,"reviewStatus":row.get::<_,String>(12)?,"duplicateOf":row.get::<_,Option<i64>>(13)?,"dedupScore":row.get::<_,Option<f64>>(14)?,"validUntil":row.get::<_,Option<String>>(15)?})))?;
+    let rows=statement.query_map(params![subject,stage,difficulty,cursor,target,node_key,limit+1],|row|Ok(json!({"id":row.get::<_,i64>(0)?,"planId":format!("plan-{}",row.get::<_,i64>(1)?),"subject":row.get::<_,String>(2)?,"stage":row.get::<_,String>(3)?,"kind":row.get::<_,String>(4)?,"prompt":row.get::<_,String>(5)?,"difficultyStar":row.get::<_,i64>(6)?,"difficultyP":row.get::<_,Option<f64>>(7)?,"difficultySource":row.get::<_,String>(8)?,"sourceType":row.get::<_,String>(9)?,"sourceRef":row.get::<_,Option<String>>(10)?,"sourceLicense":row.get::<_,Option<String>>(11)?,"reviewStatus":row.get::<_,String>(12)?,"duplicateOf":row.get::<_,Option<i64>>(13)?,"dedupScore":row.get::<_,Option<f64>>(14)?,"validUntil":row.get::<_,Option<String>>(15)?,"difficultyCi":row.get::<_,Option<f64>>(16)?,"difficultyChange":row.get::<_,Option<String>>(17)?.and_then(|raw|serde_json::from_str::<Value>(&raw).ok()).unwrap_or(Value::Null),"dedupAdvice":row.get::<_,Option<String>>(18)?.and_then(|raw|serde_json::from_str::<Value>(&raw).ok()).unwrap_or(Value::Null)})))?;
     let mut items = rows.collect::<std::result::Result<Vec<_>, _>>()?;
     let next = if items.len() > limit as usize {
         items.pop().and_then(|item| item["id"].as_i64())
     } else {
         None
     };
-    Ok(json!({"items":items,"nextCursor":next}))
+    Ok(
+        json!({"items":items,"nextCursor":next,"total":total,"pendingDedup":pending,"expiringSoon":expiring}),
+    )
 }
 
-pub fn cleanup_pending(conn: &Connection) -> Result<Value> {
-    let retention: Option<String> = conn
+fn retention_days(conn: &Connection) -> Result<i64> {
+    let value: Option<String> = conn
         .query_row(
             "SELECT value FROM meta WHERE key='practice.dedup_retention_days'",
             [],
             |row| row.get(0),
         )
         .optional()?;
-    let days = retention
+    Ok(value
         .and_then(|value| value.parse::<i64>().ok())
         .filter(|days| [7, 30, 90].contains(days))
-        .unwrap_or(30);
-    let cutoff = OffsetDateTime::now_utc() - Duration::days(days);
-    let cutoff = cutoff.format(&Rfc3339)?;
-    let mut statement=conn.prepare("SELECT id,length(prompt)+length(options_json)+length(answer_json) FROM practice_bank_items WHERE review_status='pending_dedup' AND pending_since<?1 ORDER BY pending_since LIMIT 500")?;
+        .unwrap_or(30))
+}
+
+fn expiring_soon(conn: &Connection, days: i64) -> Result<i64> {
+    let cutoff = (OffsetDateTime::now_utc() - Duration::days(days - 7)).format(&Rfc3339)?;
+    Ok(conn.query_row("SELECT COUNT(*) FROM practice_bank_items WHERE review_status='pending_dedup' AND pending_since<=?1",params![cutoff],|row|row.get(0))?)
+}
+
+pub fn cleanup_pending(conn: &Connection) -> Result<Value> {
+    let transaction = if conn.is_autocommit() {
+        Some(conn.unchecked_transaction()?)
+    } else {
+        None
+    };
+    let connection: &Connection = match &transaction {
+        Some(tx) => tx,
+        None => conn,
+    };
+    let days = retention_days(connection)?;
+    let cutoff = (OffsetDateTime::now_utc() - Duration::days(days)).format(&Rfc3339)?;
+    let mut statement=connection.prepare("SELECT id,length(prompt)+length(hint)+length(explanation)+length(options_json)+length(answer_json)+length(COALESCE(rubric_json,''))+length(citations_json) FROM practice_bank_items WHERE review_status='pending_dedup' AND pending_since<?1 ORDER BY pending_since LIMIT 500")?;
     let rows = statement.query_map(params![cutoff], |row| {
         Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
     })?;
     let items = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(statement);
     let mut bytes = 0i64;
     for (id, size) in &items {
-        conn.execute(
+        connection.execute(
             "DELETE FROM practice_bank_items WHERE id=?1 AND review_status='pending_dedup'",
             params![id],
         )?;
         bytes += size;
     }
-    Ok(json!({"deleted":items.len(),"freedBytes":bytes,"remaining":items.len()==500}))
+    let remaining = items.len() == 500;
+    let expiring = expiring_soon(connection, days)?;
+    if expiring > 0 {
+        let day = crate::backend::store::now_local().date().to_string();
+        crate::backend::engagement::add_notification(
+            connection,
+            &format!("bank-dedup-expiring-{day}"),
+            "practice",
+            "题库候选即将到期",
+            &format!("有 {expiring} 条待去重候选将在 7 天内到期；明确保留后不再自动清理。"),
+            "settings",
+        )?;
+    }
+    let old: Option<String> = connection
+        .query_row(
+            "SELECT value FROM meta WHERE key='practice.dedup_cleanup_log'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut history = old
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default();
+    history.insert(0,json!({"deleted":items.len(),"freedBytes":bytes,"remaining":remaining,"failed":0,"createdAt":now()?}));
+    history.truncate(20);
+    connection.execute("INSERT INTO meta(key,value) VALUES('practice.dedup_cleanup_log',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![serde_json::to_string(&history)?])?;
+    if let Some(tx) = transaction {
+        tx.commit()?;
+    }
+    Ok(
+        json!({"deleted":items.len(),"freedBytes":bytes,"remaining":remaining,"expiringSoon":expiring}),
+    )
 }
 
-pub fn resolve_all<R: Runtime>(
+fn resolve_candidates<R: Runtime>(
     app: &AppHandle<R>,
     state: &PracticeState,
     keep: bool,
+    item_id: Option<i64>,
 ) -> Result<Value> {
     let store = state.store()?;
-    let tx = store.conn.unchecked_transaction()?;
-    let count: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM practice_bank_items WHERE review_status='pending_dedup'",
-        [],
-        |row| row.get(0),
-    )?;
+    let tx = store.write_transaction()?;
+    let count: i64 = if let Some(id) = item_id {
+        tx.query_row(
+            "SELECT COUNT(*) FROM practice_bank_items WHERE id=?1 AND review_status='pending_dedup'",
+            params![id],
+            |row| row.get(0),
+        )?
+    } else {
+        tx.query_row(
+            "SELECT COUNT(*) FROM practice_bank_items WHERE review_status='pending_dedup'",
+            [],
+            |row| row.get(0),
+        )?
+    };
+    if item_id.is_some() && count == 0 {
+        return Err(BackendError::new("not_found", "待去重候选不存在或已处理"));
+    }
     if keep {
-        tx.execute("UPDATE practice_bank_items SET review_status='reviewed_by_program_only',pending_since=NULL,updated_at=?1 WHERE review_status='pending_dedup'",params![now()?])?;
+        if let Some(id) = item_id {
+            tx.execute("UPDATE practice_bank_items SET review_status=CASE WHEN kind IN ('choice','fill') THEN 'reviewed_by_program_only' ELSE 'draft' END,duplicate_of=NULL,dedup_score=NULL,pending_since=NULL,updated_at=?1 WHERE id=?2 AND review_status='pending_dedup'",params![now()?,id])?;
+        } else {
+            tx.execute("UPDATE practice_bank_items SET review_status=CASE WHEN kind IN ('choice','fill') THEN 'reviewed_by_program_only' ELSE 'draft' END,duplicate_of=NULL,dedup_score=NULL,pending_since=NULL,updated_at=?1 WHERE review_status='pending_dedup'",params![now()?])?;
+        }
+    } else if let Some(id) = item_id {
+        tx.execute(
+            "DELETE FROM practice_bank_items WHERE id=?1 AND review_status='pending_dedup'",
+            params![id],
+        )?;
     } else {
         tx.execute(
             "DELETE FROM practice_bank_items WHERE review_status='pending_dedup'",
@@ -532,11 +837,81 @@ pub fn resolve_all<R: Runtime>(
     let event = Store::event(
         &tx,
         "practice.bank_dedup_resolved",
-        json!({"count":count,"keep":keep}),
+        json!({"count":count,"keep":keep,"itemId":item_id}),
     )?;
     tx.commit()?;
     emit(app, &event);
-    Ok(json!({"count":count,"keep":keep}))
+    Ok(json!({"count":count,"keep":keep,"itemId":item_id}))
+}
+
+pub fn resolve_all<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &PracticeState,
+    keep: bool,
+) -> Result<Value> {
+    resolve_candidates(app, state, keep, None)
+}
+
+pub fn resolve_item<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &PracticeState,
+    item_id: i64,
+    keep: bool,
+) -> Result<Value> {
+    resolve_candidates(app, state, keep, Some(item_id))
+}
+
+pub fn set_relation_verification<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &PracticeState,
+    item_id: i64,
+    target_plan_id: &str,
+    node_key: &str,
+    verified: bool,
+) -> Result<Value> {
+    let target = learning::plan_id(target_plan_id)?;
+    let store = state.store()?;
+    let tx = store.conn.unchecked_transaction()?;
+    let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM practice_bank_item_nodes WHERE item_id=?1 AND target_plan_id=?2 AND node_key=?3)",params![item_id,target,node_key],|row|row.get(0))?;
+    if !exists {
+        return Err(BackendError::new("not_found", "题库与知识节点的关联不存在"));
+    }
+    if verified {
+        let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2 AND level=3 AND status IN ('active','pending_review'))",params![target,node_key],|row|row.get(0))?;
+        if !active {
+            return Err(BackendError::new(
+                "invalid_knowledge_target",
+                "目标节点已归档，不能确认新的掌握影响",
+            ));
+        }
+        let changed=tx.execute("UPDATE practice_bank_item_nodes SET relation_source='manual',relation_confidence=NULL,relation_verified=1 WHERE item_id=?1 AND target_plan_id=?2 AND node_key=?3 AND relation_verified=0",params![item_id,target,node_key])?;
+        if changed == 0 {
+            return Ok(
+                json!({"itemId":item_id,"targetPlanId":target_plan_id,"nodeKey":node_key,"verified":true,"changed":0}),
+            );
+        }
+    } else {
+        let remaining:i64=tx.query_row("SELECT COUNT(*) FROM practice_bank_item_nodes WHERE item_id=?1 AND NOT (target_plan_id=?2 AND node_key=?3)",params![item_id,target,node_key],|row|row.get(0))?;
+        if remaining == 0 {
+            return Err(BackendError::new(
+                "knowledge_mapping_required",
+                "题库题必须至少保留一个知识点关联",
+            ));
+        }
+        tx.execute("DELETE FROM practice_bank_item_nodes WHERE item_id=?1 AND target_plan_id=?2 AND node_key=?3",params![item_id,target,node_key])?;
+        tx.execute("UPDATE practice_bank_item_nodes SET weight=weight/(SELECT SUM(weight) FROM practice_bank_item_nodes WHERE item_id=?1),weight_basis='normalized' WHERE item_id=?1",params![item_id])?;
+        tx.execute("UPDATE practice_bank_item_nodes SET role='core' WHERE item_id=?1 AND rank=(SELECT MIN(rank) FROM practice_bank_item_nodes WHERE item_id=?1) AND NOT EXISTS(SELECT 1 FROM practice_bank_item_nodes other WHERE other.item_id=?1 AND other.role='core')",params![item_id])?;
+    }
+    let event = Store::event(
+        &tx,
+        "practice.bank_relation_updated",
+        json!({"itemId":item_id,"targetPlanId":target_plan_id,"nodeKey":node_key,"verified":verified}),
+    )?;
+    tx.commit()?;
+    emit(app, &event);
+    Ok(
+        json!({"itemId":item_id,"targetPlanId":target_plan_id,"nodeKey":node_key,"verified":verified,"changed":1}),
+    )
 }
 
 pub fn create_set<R: Runtime>(
@@ -603,9 +978,14 @@ pub fn create_set<R: Runtime>(
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        let difficulty_source: String = tx.query_row(
+            "SELECT difficulty_p_source FROM practice_bank_items WHERE id=?1",
+            params![item],
+            |row| row.get(0),
+        )?;
         for node in mappings {
             let path:Option<String>=tx.query_row("SELECT json_group_array(title) FROM learning_knowledge_nodes WHERE plan_id=?1 AND (node_key=?2 OR node_key=(SELECT parent_key FROM learning_knowledge_nodes WHERE plan_id=?1 AND node_key=?2) OR level=1)",params![node.0,node.1],|row|row.get(0)).optional()?.flatten();
-            tx.execute("INSERT INTO practice_question_nodes(question_id,target_plan_id,node_key,target_path_json,weight,raw_weight,weight_basis,rank,role,provisional,relation_source,relation_confidence,relation_verified) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",params![question_id,node.0,node.1,path.unwrap_or_else(||json!([node.1.clone()]).to_string()),node.2,node.3,node.4,node.5,node.6,node.7,node.8,node.9,node.10])?;
+            tx.execute("INSERT INTO practice_question_nodes(question_id,target_plan_id,node_key,target_path_json,weight,raw_weight,weight_basis,rank,role,provisional,relation_source,relation_confidence,relation_verified,difficulty_p_source) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",params![question_id,node.0,node.1,path.unwrap_or_else(||json!([node.1.clone()]).to_string()),node.2,node.3,node.4,node.5,node.6,node.7,node.8,node.9,node.10,difficulty_source])?;
         }
     }
     let event = Store::event(
@@ -635,14 +1015,14 @@ mod tests {
         assert_eq!(signature(&left).len(), 128);
     }
 
-    fn fixture() -> (PracticeState, tauri::App<tauri::test::MockRuntime>) {
+    pub(super) fn fixture() -> (PracticeState, tauri::App<tauri::test::MockRuntime>) {
         let state = PracticeState::for_tests().unwrap();
         let store = state.store().unwrap();
         store.conn.execute("INSERT INTO learning_plans(id,status,provider_id,input_json,created_at,updated_at) VALUES(1,'done','p','{\"goal\":\"数学\"}','now','now')",[]).unwrap();
         store.conn.execute("INSERT INTO learning_knowledge_nodes(plan_id,parent_key,level,node_key,title,source,created_at,updated_at) VALUES(1,NULL,1,'subject','数学','system','now','now'),(1,'subject',2,'section','代数','system','now','now'),(1,'section',3,'node','方程','plan','now','now')",[]).unwrap();
         (state, tauri::test::mock_app())
     }
-    fn input() -> BankItemInput {
+    pub(super) fn input() -> BankItemInput {
         BankItemInput {
             plan_id: "plan-1".into(),
             subject: "数学".into(),
@@ -764,7 +1144,9 @@ pub fn sources(state: &PracticeState) -> Result<Value> {
     let store = state.store()?;
     let mut statement=store.conn.prepare("SELECT id,name,url,license,license_url,allowed_use,retrieved_at,sha256,notes,mapping_json FROM practice_bank_sources ORDER BY id DESC")?;
     let rows=statement.query_map([],|row|Ok(json!({"id":row.get::<_,i64>(0)?,"name":row.get::<_,String>(1)?,"url":row.get::<_,Option<String>>(2)?,"license":row.get::<_,String>(3)?,"licenseUrl":row.get::<_,Option<String>>(4)?,"allowedUse":row.get::<_,String>(5)?,"retrievedAt":row.get::<_,String>(6)?,"sha256":row.get::<_,Option<String>>(7)?,"notes":row.get::<_,String>(8)?,"mapping":serde_json::from_str::<Value>(&row.get::<_,String>(9)?).unwrap_or(json!({}))})))?;
-    Ok(json!({"sources":rows.collect::<std::result::Result<Vec<_>,_>>()?}))
+    Ok(
+        json!({"sources":rows.collect::<std::result::Result<Vec<_>,_>>()?,"dedupRetentionDays":retention_days(&store.conn)?}),
+    )
 }
 
 fn parse_import(raw: &str) -> Result<Vec<BankItemInput>> {
@@ -816,13 +1198,25 @@ pub fn import<R: Runtime>(
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let mut archive_bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(50 * 1024 * 1024 + 1)
+        .read_to_end(&mut archive_bytes)?;
+    if archive_bytes.len() > 50 * 1024 * 1024 {
+        return Err(BackendError::new(
+            "invalid_bank_import",
+            "题库文件须为不超过 50 MB 的 JSON 或 ZIP",
+        ));
+    }
+    let archive_hash = format!("{:x}", Sha256::digest(&archive_bytes));
     let mut documents = Vec::new();
     if extension == "json" {
-        let raw = std::fs::read_to_string(path)?;
+        let raw = std::str::from_utf8(&archive_bytes)
+            .map_err(|_| BackendError::new("invalid_bank_import", "题库文件必须使用 UTF-8 编码"))?
+            .to_string();
         documents.push(raw);
     } else if extension == "zip" {
-        let file = std::fs::File::open(path)?;
-        let mut archive = zip::ZipArchive::new(file)?;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&archive_bytes))?;
         if archive.len() > 64 {
             return Err(BackendError::new(
                 "invalid_bank_import",
@@ -873,6 +1267,12 @@ pub fn import<R: Runtime>(
             "仅支持 JSON 或 ZIP 题库",
         ));
     }
+    if documents.is_empty() {
+        return Err(BackendError::new(
+            "invalid_bank_import",
+            "压缩包中没有可导入的题库 JSON",
+        ));
+    }
     let mut items = Vec::new();
     for raw in documents {
         items.extend(parse_import(&raw)?);
@@ -898,11 +1298,7 @@ pub fn import<R: Runtime>(
     }
     tx.execute(
         "UPDATE practice_bank_sources SET sha256=?1,retrieved_at=?2 WHERE id=?3",
-        params![
-            format!("{:x}", Sha256::digest(std::fs::read(path)?)),
-            now()?,
-            source_id
-        ],
+        params![archive_hash, now()?, source_id],
     )?;
     let event = Store::event(
         &tx,
@@ -1062,4 +1458,311 @@ pub fn set_retention(state: &PracticeState, days: i64) -> Result<Value> {
     let store = state.store()?;
     store.conn.execute("INSERT INTO meta(key,value) VALUES('practice.dedup_retention_days',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![days.to_string()])?;
     Ok(json!({"days":days}))
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_bank_relations_migrate_idempotently_and_protect_targets() {
+        let state = PracticeState::for_tests().unwrap();
+        let store = state.store().unwrap();
+        store.conn.execute("INSERT INTO learning_plans(id,status,provider_id,input_json,created_at,updated_at) VALUES(1,'done','p','{\"goal\":\"数学\"}','now','now')",[]).unwrap();
+        store.conn.execute("INSERT INTO learning_knowledge_nodes(plan_id,parent_key,level,node_key,title,source,created_at,updated_at) VALUES(1,NULL,1,'subject','数学','system','now','now'),(1,'subject',2,'section','代数','system','now','now'),(1,'section',3,'node','方程','plan','now','now')",[]).unwrap();
+        store.conn.execute_batch("DROP TABLE practice_bank_item_nodes;
+            CREATE TABLE practice_bank_item_nodes(
+                item_id INTEGER NOT NULL REFERENCES practice_bank_items(id) ON DELETE CASCADE,
+                target_plan_id INTEGER NOT NULL REFERENCES learning_plans(id) ON DELETE CASCADE,
+                node_key TEXT NOT NULL,weight REAL NOT NULL,raw_weight REAL NOT NULL,weight_basis TEXT NOT NULL,
+                rank INTEGER NOT NULL,role TEXT NOT NULL,provisional INTEGER NOT NULL DEFAULT 0,
+                relation_source TEXT NOT NULL DEFAULT 'model',relation_confidence REAL,
+                relation_evidence_json TEXT NOT NULL DEFAULT '{}',relation_verified INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,PRIMARY KEY(item_id,target_plan_id,node_key));").unwrap();
+        let input:BankItemInput=serde_json::from_value(json!({"planId":"plan-1","subject":"数学","stage":"高中","kind":"fill","prompt":"1+1=?","answer":"2","difficultyStar":1,"difficultyPSource":"manual","sourceType":"manual","nodes":[{"nodeKey":"node","weight":1.0,"relationSource":"manual","relationVerified":true}]})).unwrap();
+        add_item(&store, &store.conn, &input, None).unwrap();
+        migrate_relation_constraints(&store.conn).unwrap();
+        migrate_relation_constraints(&store.conn).unwrap();
+        let parent:String=store.conn.query_row("SELECT DISTINCT \"table\" FROM pragma_foreign_key_list('practice_bank_item_nodes')",[],|row|row.get(0)).unwrap();
+        assert_eq!(parent, "learning_knowledge_nodes");
+        assert!(store
+            .conn
+            .execute(
+                "DELETE FROM learning_knowledge_nodes WHERE plan_id=1 AND node_key='node'",
+                []
+            )
+            .is_err());
+        store
+            .conn
+            .execute("DELETE FROM practice_bank_item_nodes", [])
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "DELETE FROM learning_knowledge_nodes WHERE plan_id=1 AND node_key='node'",
+                [],
+            )
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::tests::{fixture, input};
+    use super::*;
+
+    #[test]
+    fn kept_candidates_are_not_cleaned_and_cleanup_is_audited() {
+        let (state, app) = fixture();
+        let store = state.store().unwrap();
+        let item = add_item(&store, &store.conn, &input(), None).unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        store.conn.execute("UPDATE practice_bank_items SET review_status='pending_dedup',duplicate_of=?,dedup_score=0.8,pending_since='2000-01-01T00:00:00Z' WHERE id=?2",params![item,item]).unwrap();
+        resolve_all(app.handle(), &state, true).unwrap();
+        let status: String = store
+            .conn
+            .query_row(
+                "SELECT review_status FROM practice_bank_items WHERE id=?1",
+                params![item],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "reviewed_by_program_only");
+        assert!(store.conn.query_row("SELECT duplicate_of IS NULL AND dedup_score IS NULL AND pending_since IS NULL FROM practice_bank_items WHERE id=?1",params![item],|row|row.get::<_,bool>(0)).unwrap());
+        assert_eq!(cleanup_pending(&store.conn).unwrap()["deleted"], 0);
+        let log: String = store
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key='practice.dedup_cleanup_log'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(log.contains("freedBytes"));
+        store.conn.execute("UPDATE practice_bank_items SET review_status='pending_dedup',pending_since='2000-01-01T00:00:00Z' WHERE id=?1",params![item]).unwrap();
+        assert_eq!(cleanup_pending(&store.conn).unwrap()["deleted"], 1);
+    }
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::tests::{fixture, input};
+    use super::*;
+
+    #[test]
+    fn expiring_candidates_warn_once_without_deletion_and_restore_retention() {
+        let (state, _app) = fixture();
+        let store = state.store().unwrap();
+        let item = add_item(&store, &store.conn, &input(), None).unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let pending = (OffsetDateTime::now_utc() - Duration::days(1))
+            .format(&Rfc3339)
+            .unwrap();
+        store.conn.execute("UPDATE practice_bank_items SET review_status='pending_dedup',pending_since=?1 WHERE id=?2",params![pending,item]).unwrap();
+        set_retention(&state, 7).unwrap();
+        assert_eq!(cleanup_pending(&store.conn).unwrap()["deleted"], 0);
+        cleanup_pending(&store.conn).unwrap();
+        let notifications: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM notifications WHERE id LIKE 'bank-dedup-expiring-%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(notifications, 1);
+        assert_eq!(sources(&state).unwrap()["dedupRetentionDays"], 7);
+        let page = list(&state, None, None, None, None, None, None, None).unwrap();
+        assert_eq!(page["pendingDedup"], 1);
+        assert_eq!(page["expiringSoon"], 1);
+        assert_eq!(page["total"], 1);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod unicode_tests {
+    use super::*;
+
+    #[test]
+    fn nfkc_normalizes_compatibility_without_changing_math_meaning() {
+        assert_eq!(normalized("ﬁ Ｘ＋１"), "fi x+1");
+        assert_eq!(normalized("① + ②"), "1 + 2");
+        assert_eq!(normalized("e\u{301}"), "é");
+        assert_ne!(normalized("x+1"), normalized("x-1"));
+    }
+}
+
+#[cfg(test)]
+mod relation_tests {
+    use super::tests::{fixture, input};
+    use super::*;
+
+    #[test]
+    fn relation_confirmation_and_removal_preserve_question_snapshots() {
+        let (state, app) = fixture();
+        let store = state.store().unwrap();
+        store.conn.execute("INSERT INTO learning_knowledge_nodes(plan_id,parent_key,level,node_key,title,source,created_at,updated_at) VALUES(1,'section',3,'second','二次方程','plan','now','now')",[]).unwrap();
+        let mut input = input();
+        input.nodes.push(BankNodeInput {
+            target_plan_id: None,
+            node_key: "second".into(),
+            weight: 1.0,
+            role: Some("support".into()),
+            provisional: None,
+            relation_source: Some("model".into()),
+            relation_confidence: Some(0.3),
+            relation_verified: Some(false),
+            raw_weight: None,
+            weight_basis: None,
+        });
+        let item = add_item(&store, &store.conn, &input, None).unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        set_relation_verification(app.handle(), &state, item, "plan-1", "second", true).unwrap();
+        let detail = create_set(app.handle(), &state, "plan-1", vec![item], None).unwrap();
+        let question = detail.questions[0].id;
+        set_relation_verification(app.handle(), &state, item, "plan-1", "second", false).unwrap();
+        let (weight,raw_weight,verified):(f64,f64,i64)=store.conn.query_row("SELECT weight,raw_weight,relation_verified FROM practice_question_nodes WHERE question_id=?1 AND node_key='second'",params![question],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+        assert!((weight - 1.0 / 3.0).abs() < 1e-12);
+        assert_eq!(raw_weight, 1.0);
+        assert_eq!(verified, 1);
+        let remaining: f64 = store
+            .conn
+            .query_row(
+                "SELECT weight FROM practice_bank_item_nodes WHERE item_id=?1",
+                params![item],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 1.0);
+        let error = set_relation_verification(app.handle(), &state, item, "plan-1", "node", false)
+            .unwrap_err();
+        assert_eq!(error.code, "knowledge_mapping_required");
+        let events: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE kind='practice.bank_relation_updated'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(events, 2);
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::tests::fixture;
+    use super::*;
+
+    fn entry(prompt: &str, answer: &str) -> Value {
+        json!({"planId":"plan-1","subject":"数学","stage":"高中","kind":"fill","prompt":prompt,"answer":answer,"difficultyStar":1,"difficultyPSource":"external_label","nodes":[{"nodeKey":"node","weight":1.0,"relationVerified":true}]})
+    }
+
+    #[test]
+    fn json_import_is_atomic_and_hashes_the_same_bytes_it_parses() {
+        let (state, app) = fixture();
+        let store = state.store().unwrap();
+        let source = register_source(
+            &state,
+            json!({"name":"公开示例","license":"CC0","allowedUse":"commercial"}),
+        )
+        .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bank.json");
+        let invalid = json!([entry("1+1=?","2"),{"planId":"plan-1","subject":"数学","stage":"高中","kind":"fill","prompt":"缺少关联","answer":"x","nodes":[]}]);
+        std::fs::write(&path, invalid.to_string()).unwrap();
+        let error = import(app.handle(), &state, path.to_str().unwrap(), source).unwrap_err();
+        assert_eq!(error.code, "knowledge_mapping_required");
+        let count: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM practice_bank_items", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0, "失败批次不得留下第一道题");
+        let valid = json!([entry("1+1=?", "2"), entry("2+2=?", "4")]);
+        std::fs::write(&path, valid.to_string()).unwrap();
+        let result = import(app.handle(), &state, path.to_str().unwrap(), source).unwrap();
+        assert_eq!(result["count"], 2);
+        let expected = format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap()));
+        let stored: String = store
+            .conn
+            .query_row(
+                "SELECT sha256 FROM practice_bank_sources WHERE id=?1",
+                params![source],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, expected);
+        let licenses:i64=store.conn.query_row("SELECT COUNT(*) FROM practice_bank_items WHERE source_license='CC0' AND source_id=?1",params![source],|row|row.get(0)).unwrap();
+        assert_eq!(licenses, 2);
+    }
+}
+
+#[cfg(test)]
+mod dedup_item_tests {
+    use super::tests::{fixture, input};
+    use super::*;
+
+    #[test]
+    fn individual_candidate_resolution_does_not_touch_other_items() {
+        let (state, app) = fixture();
+        let store = state.store().unwrap();
+        let first = add_item(&store, &store.conn, &input(), None).unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let mut other = input();
+        other.prompt = "2+2=?".into();
+        let second = add_item(&store, &store.conn, &other, None).unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE practice_bank_items SET review_status='pending_dedup',pending_since='now'",
+                [],
+            )
+            .unwrap();
+        let kept = resolve_item(app.handle(), &state, first, true).unwrap();
+        assert_eq!(kept["count"], 1);
+        assert_eq!(kept["itemId"], first);
+        let states: Vec<(i64, String)> = store
+            .conn
+            .prepare("SELECT id,review_status FROM practice_bank_items ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            states,
+            vec![
+                (first, "reviewed_by_program_only".into()),
+                (second, "pending_dedup".into()),
+            ]
+        );
+        let error = resolve_item(app.handle(), &state, first, true).unwrap_err();
+        assert_eq!(error.code, "not_found");
+        resolve_item(app.handle(), &state, second, false).unwrap();
+        let remaining: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM practice_bank_items WHERE id=?1",
+                params![first],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 1);
+        let events: i64 = store.conn.query_row(
+            "SELECT COUNT(*) FROM events WHERE kind='practice.bank_dedup_resolved' AND json_extract(payload,'$.itemId') IS NOT NULL",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(events, 2);
+    }
 }

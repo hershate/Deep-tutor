@@ -1,0 +1,42 @@
+{
+  "scenario": "真实 Rust DTO + 派生 200/400 压力夹具 + 实际 QuestionNetwork 组件 + 无界面 Edge/SwiftShader",
+  "focusMs": 20,
+  "nodes": 3,
+  "edges": 3,
+  "largeScene": {
+    "nodes": 200,
+    "edges": 400,
+    "focusMs": 19,
+    "initialFrames": {
+      "samples": 3,
+      "medianMs": 8.200000002980232,
+      "p95Ms": 8.200000002980232,
+      "maxMs": 59.1000000089407
+    },
+    "focusFrames": {
+      "samples": 46,
+      "medianMs": 1.1000000089406967,
+      "p95Ms": 1.7000000029802322,
+      "maxMs": 1.7999999970197678
+    },
+    "restoredDisposals": {
+      "geometry": 605,
+      "material": 605,
+      "texture": 4
+    }
+  },
+  "initialDraws": 15,
+  "idleRaf": 0,
+  "hiddenDraws": 1183,
+  "hiddenRaf": 0,
+  "fallbackButtons": 3,
+  "unmountedRaf": 0,
+  "contextsLost": 1,
+  "visibilityListenersAfterUnmount": 0,
+  "boundaries": [
+    "仅验证真实绘制与生命周期，不验证视觉美观、人工可读性或交互安装",
+    "浏览器 IPC 使用真实后端响应夹具，不替代原生端到端命令验收",
+    "200/400 夹具按真实 DTO 结构派生，不替代后端分页游标与大数据库实测",
+    "rAF 回调含 JS 与 WebGL 命令提交耗时，不包含完整 GPU 管线或人工流畅度评价"
+  ]
+}

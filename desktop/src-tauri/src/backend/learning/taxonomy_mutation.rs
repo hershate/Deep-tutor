@@ -216,7 +216,7 @@ mod tests {
     use super::*;
     use crate::backend::learning::taxonomy_actions::{adjust, rollback};
 
-    fn fixture() -> (LearningState, tauri::App<tauri::test::MockRuntime>) {
+    pub(super) fn fixture() -> (LearningState, tauri::App<tauri::test::MockRuntime>) {
         let state = LearningState::for_tests().unwrap();
         let store = state.store().unwrap();
         store.conn.execute("INSERT INTO learning_plans(id,status,provider_id,input_json,created_at,updated_at) VALUES(1,'done','p','{\"goal\":\"数学\"}','now','now'),(2,'done','p','{\"goal\":\"物理\"}','now','now')",[]).unwrap();
@@ -312,5 +312,63 @@ mod tests {
         assert_eq!(error.code, "invalid_taxonomy_level");
         let parent:String=store.conn.query_row("SELECT parent_key FROM learning_knowledge_nodes WHERE plan_id=1 AND node_key='section'",[],|row|row.get(0)).unwrap();
         assert_eq!(parent, "subject");
+    }
+}
+
+#[cfg(test)]
+mod undo_tests {
+    use super::super::taxonomy_actions::{adjust, undo_adjustment};
+    use super::tests::fixture;
+
+    #[test]
+    fn parent_undo_restores_edges_and_stale_undo_is_rejected() {
+        let (state, app) = fixture();
+        let changed = adjust(
+            app.handle(),
+            &state,
+            "plan-1",
+            "a",
+            None,
+            None,
+            Some("other".into()),
+        )
+        .unwrap();
+        let id = changed["adjustments"][0]["id"].as_i64().unwrap();
+        undo_adjustment(app.handle(), &state, "plan-1", id).unwrap();
+        let store = state.store().unwrap();
+        let (parent,edge):(String,String)=store.conn.query_row("SELECT n.parent_key,e.from_key FROM learning_knowledge_nodes n JOIN learning_knowledge_edges e ON e.plan_id=n.plan_id AND e.to_key=n.node_key AND e.kind='contains' WHERE n.plan_id=1 AND n.node_key='a'",[],|row|Ok((row.get(0)?,row.get(1)?))).unwrap();
+        assert_eq!((parent, edge), ("section".into(), "section".into()));
+        let first = adjust(
+            app.handle(),
+            &state,
+            "plan-1",
+            "a",
+            Some("第一次修改".into()),
+            None,
+            None,
+        )
+        .unwrap();
+        let first_id = first["adjustments"][0]["id"].as_i64().unwrap();
+        adjust(
+            app.handle(),
+            &state,
+            "plan-1",
+            "a",
+            Some("第二次修改".into()),
+            None,
+            None,
+        )
+        .unwrap();
+        let error = undo_adjustment(app.handle(), &state, "plan-1", first_id).unwrap_err();
+        assert_eq!(error.code, "adjustment_conflict");
+        let title: String = store
+            .conn
+            .query_row(
+                "SELECT title FROM learning_knowledge_nodes WHERE plan_id=1 AND node_key='a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(title, "第二次修改");
     }
 }

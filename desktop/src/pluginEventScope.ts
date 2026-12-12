@@ -6,7 +6,7 @@
 // 取值与 Node 回归测试共用同一份实现。
 //
 // 投递口径与后端 plugins::matches 一致：
-// - 内部事件命名空间（state/draft/application）不对插件开放，通配订阅 `*`
+// - 内部事件命名空间（state/draft/application/taxonomy）不对插件开放，通配订阅 `*`
 //   也不命中（后端 plugins::INTERNAL_EVENT_NAMESPACES）；
 // - 其余事件按 `*` 或 `<命名空间>.*` 判定，与后端的 prefix + '.' 判定等价。
 

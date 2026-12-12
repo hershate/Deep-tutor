@@ -58,6 +58,8 @@ test:
 	node desktop/scripts/build-test.mjs
 	# 串行执行：多个测试共享进程级全局（如 sync DEFER 标志），并行会互相污染
 	cd desktop/src-tauri && $(CARGO) test --release --locked -- --test-threads=1
+	# 真实后端 DTO + 无界面浏览器：实际绘制、隐藏暂停、上下文丢失降级与释放
+	node desktop/scripts/network-webgl-test.mjs
 
 check: lint test dev-smoke
 

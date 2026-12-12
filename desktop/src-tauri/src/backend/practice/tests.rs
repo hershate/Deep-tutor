@@ -395,7 +395,7 @@ fn practice_generation_metrics_are_migrated_and_included_in_backups() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "16");
+    assert_eq!(version, "20");
     let table_exists: bool = store.conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'practice_generation_metrics')", [], |row| row.get(0)).unwrap();
     assert!(table_exists);
     assert!(crate::backend::backup::TABLES.contains(&"practice_generation_metrics"));

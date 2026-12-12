@@ -2220,3 +2220,76 @@ fn provider_read_write_commands_are_declared_async() {
         );
     }
 }
+
+#[test]
+fn route_terminal_writes_wait_for_concurrent_calibration() {
+    for failed in [false, true] {
+        let (app, state) = setup();
+        let id = if failed {
+            "route-race-error"
+        } else {
+            "route-race-done"
+        };
+        let store = state.store().unwrap();
+        store.conn.execute(
+            "INSERT INTO provider_route_runs(request_id,task,mode,status,provider_id,model,created_at,updated_at) VALUES(?1,'practice','direct','running',1,'test-model','now','now')",
+            params![id],
+        ).unwrap();
+        store.conn.execute(
+            "INSERT INTO provider_requests(request_id,provider_id,model,status,output,created_at,updated_at) VALUES(?1,1,'test-model','done','真实输出','now','now')",
+            params![id],
+        ).unwrap();
+        let mut result = routing::latest_chat(&state, id).unwrap();
+        result.status = if failed {
+            "failed".into()
+        } else {
+            "done".into()
+        };
+        let (read_tx, read_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        *routing::FINISH_TEST_GATE.lock().unwrap() = Some((read_tx, resume_rx));
+        let worker_app = app.handle().clone();
+        let worker_state = state.shared();
+        let worker_id = id.to_string();
+        let worker = std::thread::spawn(move || -> Result<String> {
+            if failed {
+                routing::finish_error(
+                    &worker_app,
+                    &worker_state,
+                    &worker_id,
+                    &BackendError::new("provider_unavailable", "测试收尾失败"),
+                )?;
+            } else {
+                routing::finish(&worker_app, &worker_state, &worker_id, &result)?;
+            }
+            routing::latest_chat(&worker_state, &worker_id).map(|request| request.status)
+        });
+        read_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (writer_done_tx, writer_done_rx) = std::sync::mpsc::channel();
+        let writer_store = state.store().unwrap();
+        let writer = std::thread::spawn(move || {
+            let tx = writer_store.write_transaction().unwrap();
+            tx.execute(
+                "INSERT INTO meta(key,value) VALUES('test.route_race_writer','done')",
+                [],
+            )
+            .unwrap();
+            Store::event(&tx, "plan.proactive_updated", json!({"status":"running"})).unwrap();
+            tx.commit().unwrap();
+            writer_done_tx.send(()).unwrap();
+        });
+        let _ = writer_done_rx.recv_timeout(Duration::from_secs(1));
+        resume_tx.send(()).unwrap();
+        let result = worker.join().unwrap();
+        writer.join().unwrap();
+        assert_eq!(result.unwrap(), if failed { "failed" } else { "done" });
+        assert!(store
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM meta WHERE key='test.route_race_writer')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap());
+    }
+}

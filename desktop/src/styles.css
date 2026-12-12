@@ -362,6 +362,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; bac
 .upcoming-date small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
 .upcoming-item strong { font-size: 13px; }
 .upcoming-item p { font-size: 12px; margin: 3px 0 0; }
+.upcoming-compact { margin-top: 14px; border-top: 1px solid var(--border); }
+.upcoming-compact .upcoming-item { padding: 10px 0; }
 
 @media (min-width: 640px) {
   .page { padding: 30px 24px 96px; }
@@ -1033,6 +1035,9 @@ td strong { color: var(--text); }
 .keyboard-help strong { font-size: 12px; }
 .keyboard-help p { margin: 3px 0 0; font-size: 12px; }
 .data-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+.bank-dedup-candidate { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); }
+.bank-dedup-candidate p { min-width: 0; overflow-wrap: anywhere; }
+.bank-dedup-candidate .data-actions { flex-shrink: 0; margin-top: 0; }
 .privacy-line { display: flex; align-items: center; gap: 6px; margin-top: 16px; color: var(--muted); font-size: 12px; }
 .confirm-dialog > p { font-size: 14px; }
 .confirm-dialog > div { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }

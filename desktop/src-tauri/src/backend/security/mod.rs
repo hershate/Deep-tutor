@@ -884,38 +884,7 @@ fn overview_from(state: &SecurityState) -> Result<SecurityOverview> {
             params![current_user.id, resource],
             |row| row.get(0),
         )?;
-        let used: i64 = match resource {
-            "sessions" => {
-                workspace
-                    .conn
-                    .query_row("SELECT COUNT(*) FROM agent_sessions", [], |row| row.get(0))?
-            }
-            "notes" => workspace.conn.query_row(
-                "SELECT COUNT(*) FROM kv WHERE namespace = 'notes'",
-                [],
-                |row| row.get(0),
-            )?,
-            "materials" => {
-                workspace
-                    .conn
-                    .query_row("SELECT COUNT(*) FROM materials", [], |row| row.get(0))?
-            }
-            // 03#10：总览与 ensure_quota 同口径——帖子 + 回复
-            "threads" => {
-                workspace.conn.query_row(
-                    "SELECT (SELECT COUNT(*) FROM community_posts) + (SELECT COUNT(*) FROM community_replies)",
-                    [],
-                    |row| row.get(0),
-                )?
-            }
-            // B-5：与 ensure_quota 同口径——agent_memory 按记忆条数计
-            "agent_memory" => {
-                workspace
-                    .conn
-                    .query_row("SELECT COUNT(*) FROM agent_memory", [], |row| row.get(0))?
-            }
-            _ => return Err(BackendError::new("invalid_quota", "未知的资源配额")),
-        };
+        let used = super::store::quota_usage(&workspace.conn, resource)?;
         quotas.push(QuotaView {
             resource: resource.to_string(),
             used: used as u64,
@@ -1443,10 +1412,15 @@ pub fn set_quota<R: Runtime>(
     let (current, _) = current(&store.conn, state)?;
     require_admin(&store.conn, current.id)?;
     active_user(&store.conn, user_id)?;
-    if !RESOURCES.iter().any(|(name, _)| name == &resource) || !(1..=100_000).contains(&limit) {
+    let maximum = match resource.as_str() {
+        "practice_bank_bytes" => super::practice::bank::MAX_BANK_BYTES,
+        "practice_bank_items" => super::practice::bank::MAX_BANK_ITEMS as u64,
+        _ => 100_000,
+    };
+    if !RESOURCES.iter().any(|(name, _)| name == &resource) || limit == 0 || limit > maximum {
         return Err(BackendError::new(
             "invalid_quota",
-            "配额资源无效或上限须为 1 到 100000",
+            &format!("配额资源无效或上限须为 1 到 {maximum}"),
         ));
     }
     let tx = store.conn.unchecked_transaction()?;

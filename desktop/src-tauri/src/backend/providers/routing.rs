@@ -13,6 +13,20 @@ use tauri::{AppHandle, Runtime};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
+#[cfg(test)]
+pub(super) static FINISH_TEST_GATE: Mutex<
+    Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+> = Mutex::new(None);
+
+#[cfg(test)]
+fn finish_read_gate() {
+    let gate = FINISH_TEST_GATE.lock().unwrap().take();
+    if let Some((read, resume)) = gate {
+        read.send(()).unwrap();
+        resume.recv().unwrap();
+    }
+}
+
 // resources/embedding 只保留旧配置兼容与历史日志读取；实际模型任务为前五项。
 pub const TASKS: [&str; 7] = [
     "agent",
@@ -24,6 +38,7 @@ pub const TASKS: [&str; 7] = [
     "embedding",
 ];
 const SETTINGS_KEY: &str = "routing_settings";
+const INTERNAL_DIRECT_TASKS: [&str; 3] = ["bank_review", "bank_difficulty", "taxonomy"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -455,10 +470,14 @@ fn select(
     requested_model: Option<&str>,
     pinned: bool,
 ) -> Result<(ProviderProfile, String, String)> {
-    if !TASKS.contains(&task) {
+    if !TASKS.contains(&task) && !INTERNAL_DIRECT_TASKS.contains(&task) {
         return Err(BackendError::new("invalid_route_task", "任务类型不受支持"));
     }
-    let settings = settings(state)?;
+    let settings = if INTERNAL_DIRECT_TASKS.contains(&task) {
+        RoutingSettings::default()
+    } else {
+        settings(state)?
+    };
     let route = assignment(&settings, task).filter(|route| {
         !pinned || route.provider_id.is_none() || route.provider_id.as_deref() == preferred_provider
     });
@@ -889,7 +908,7 @@ pub(crate) fn finish<R: Runtime>(
     } else {
         Some(profile_id(&result.provider_id)?)
     };
-    let tx = store.conn.unchecked_transaction()?;
+    let tx = store.write_transaction()?;
     let current: Option<String> = tx
         .query_row(
             "SELECT status FROM provider_route_runs WHERE request_id = ?1",
@@ -897,6 +916,8 @@ pub(crate) fn finish<R: Runtime>(
             |row| row.get(0),
         )
         .optional()?;
+    #[cfg(test)]
+    finish_read_gate();
     if !matches!(current.as_deref(), Some("running") | Some("cancelling")) {
         drop(tx);
         drop(store);
@@ -952,7 +973,7 @@ pub(crate) fn finish_error<R: Runtime>(
     error: &BackendError,
 ) -> Result<()> {
     let store = state.store()?;
-    let tx = store.conn.unchecked_transaction()?;
+    let tx = store.write_transaction()?;
     // P-019：只翻仍处 running/cancelling 的行——原先无条件 UPDATE，迟到
     // 的失败会把已落终态（done/cancelled）的路由行覆写为 failed 并重复
     // 发事件；守卫同时让本函数可重复调用（收尾兜底幂等）
@@ -966,6 +987,8 @@ pub(crate) fn finish_error<R: Runtime>(
             |row| row.get(0),
         )
         .optional()?;
+    #[cfg(test)]
+    finish_read_gate();
     let cancelled = current.as_deref() == Some("cancelling");
     let cancelled_error = BackendError::new("cancelled", "路由请求已取消");
     let (status, payload) = if cancelled {

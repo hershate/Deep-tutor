@@ -164,7 +164,7 @@ fn cleanup_preserves_valid_data_and_vacuum_reports_actual_results() {
     // v14：降难重试标记（reward_halved，S8）+ level CHECK 放宽到 100（S6/⑭）
     // v15：逐题生成指标（practice_generation_metrics，M6）
     // v16：提前生成任务（proactive_jobs，M6）
-    assert_eq!(report["database"]["schemaVersion"], 16);
+    assert_eq!(report["database"]["schemaVersion"], 20);
     assert_eq!(report["orphans"]["originals"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["scratch"].as_array().unwrap().len(), 1);
     assert_eq!(report["orphans"]["plugins"].as_array().unwrap().len(), 2);

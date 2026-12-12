@@ -33,7 +33,8 @@ pub(crate) const MAX_RECORD_BYTES: usize = 1024 * 1024;
 /// v17（知识体系）：新增知识层级、关系、别名与逐方案回填标记
 /// v18（题库）：新增题库正本、关系快照、来源许可、难度日志与去重索引
 /// v19（掌握估计）：新增加权 BKT 估计、不可变观测与错因归因列
-const SCHEMA_VERSION: i64 = 19;
+/// v20（关系追溯）：题库复合外键、难度来源快照与观测参数版本
+const SCHEMA_VERSION: i64 = 20;
 static STORE_OPEN_LOCK: Mutex<()> = Mutex::new(());
 // 107#5：每路径一次性的「schema 已就绪」登记——首开（迁移/schema 建立/
 // user1 整库迁移段）持全局锁，同路径后续打开跳锁；原实现无条件持锁，
@@ -211,6 +212,19 @@ fn quota_label(resource: &str) -> &'static str {
         "practice_bank_bytes" => "题库正文字节",
         _ => "资源",
     }
+}
+
+pub(crate) fn quota_usage(conn: &Connection, resource: &str) -> Result<i64> {
+    Ok(match resource {
+        "notes" => conn.query_row("SELECT COUNT(*) FROM kv WHERE namespace='notes'",[],|row|row.get(0))?,
+        "materials" => conn.query_row("SELECT COUNT(*) FROM materials",[],|row|row.get(0))?,
+        "sessions" => conn.query_row("SELECT COUNT(*) FROM agent_sessions",[],|row|row.get(0))?,
+        "threads" => conn.query_row("SELECT (SELECT COUNT(*) FROM community_posts)+(SELECT COUNT(*) FROM community_replies)",[],|row|row.get(0))?,
+        "agent_memory" => conn.query_row("SELECT COUNT(*) FROM agent_memory",[],|row|row.get(0))?,
+        "practice_bank_items" => conn.query_row("SELECT COUNT(*) FROM practice_bank_items",[],|row|row.get(0))?,
+        "practice_bank_bytes" => conn.query_row("SELECT COALESCE(SUM(length(prompt)+length(hint)+length(explanation)+length(options_json)+length(answer_json)+length(COALESCE(rubric_json,''))+length(citations_json)),0) FROM practice_bank_items",[],|row|row.get(0))?,
+        _ => return Err(BackendError::new("invalid_quota","未知的资源配额")),
+    })
 }
 
 impl Store {
@@ -574,6 +588,8 @@ impl Store {
             "largeText": false,
             "gameUIEnabled": false,
             "proactiveGeneration": false,
+            "subjectiveIndependentReview": true,
+            "semanticDedupReview": false,
             "theme": "light",
             "language": "zh-CN",
             "weeklyHours": 15,
@@ -676,39 +692,7 @@ impl Store {
         let Some(limit) = limit else {
             return Ok(());
         };
-        let used: i64 = match resource {
-            "notes" => conn.query_row(
-                "SELECT COUNT(*) FROM kv WHERE namespace = 'notes'",
-                [],
-                |row| row.get(0),
-            )?,
-            "materials" => {
-                conn.query_row("SELECT COUNT(*) FROM materials", [], |row| row.get(0))?
-            }
-            "sessions" => {
-                conn.query_row("SELECT COUNT(*) FROM agent_sessions", [], |row| row.get(0))?
-            }
-            // 03#10：threads 配额按帖子与回复总数计，回复不再无限突破上限
-            "threads" => conn.query_row(
-                "SELECT (SELECT COUNT(*) FROM community_posts) + (SELECT COUNT(*) FROM community_replies)",
-                [],
-                |row| row.get(0),
-            )?,
-            "agent_memory" => {
-                conn.query_row("SELECT COUNT(*) FROM agent_memory", [], |row| row.get(0))?
-            }
-            "practice_bank_items" => conn.query_row(
-                "SELECT COUNT(*) FROM practice_bank_items",
-                [],
-                |row| row.get(0),
-            )?,
-            "practice_bank_bytes" => conn.query_row(
-                "SELECT COALESCE(SUM(length(prompt)+length(hint)+length(explanation)+length(options_json)+length(answer_json)+length(COALESCE(rubric_json,''))+length(citations_json)),0) FROM practice_bank_items",
-                [],
-                |row| row.get(0),
-            )?,
-            _ => return Err(BackendError::new("invalid_quota", "未知的资源配额")),
-        };
+        let used = quota_usage(conn, resource)?;
         let additional = i64::try_from(additional).unwrap_or(i64::MAX);
         if used.saturating_add(additional) > limit {
             return Err(BackendError::new(
@@ -1570,6 +1554,8 @@ pub(crate) fn validate_preferences(value: &Value) -> Result<()> {
             "largeText",
             "gameUIEnabled",
             "proactiveGeneration",
+            "subjectiveIndependentReview",
+            "semanticDedupReview",
             "theme",
             "language",
             "weeklyHours",
@@ -1604,6 +1590,12 @@ pub(crate) fn validate_preferences(value: &Value) -> Result<()> {
     }
     if object.contains_key("proactiveGeneration") {
         boolean(object, "proactiveGeneration")?;
+    }
+    if object.contains_key("subjectiveIndependentReview") {
+        boolean(object, "subjectiveIndependentReview")?;
+    }
+    if object.contains_key("semanticDedupReview") {
+        boolean(object, "semanticDedupReview")?;
     }
     if object.contains_key("weeklyHours")
         && !(1..=80).contains(&field(object, "weeklyHours")?.as_u64().unwrap_or_default())
@@ -1729,6 +1721,11 @@ mod tests {
         assert!(validate_preferences(&legacy).is_ok());
         assert_eq!(Store::defaults()["gameUIEnabled"], json!(false));
         assert_eq!(Store::defaults()["proactiveGeneration"], json!(false));
+        assert_eq!(
+            Store::defaults()["subjectiveIndependentReview"],
+            json!(true)
+        );
+        assert_eq!(Store::defaults()["semanticDedupReview"], json!(false));
         legacy["gameUIEnabled"] = json!(true);
         assert!(validate_preferences(&legacy).is_ok());
         legacy["gameUIEnabled"] = json!("yes");
@@ -2019,7 +2016,7 @@ mod tests {
         // v14：降难重试标记（reward_halved，S8）+ level CHECK 放宽到 100（S6/⑭）
         // v15：逐题生成指标（practice_generation_metrics，M6）
         // v16：提前生成任务（proactive_jobs，M6）
-        assert_eq!(version, "16");
+        assert_eq!(version, "20");
     }
 
     /// P-094：项目删除后社区互评帖的 project_id 悬挂——帖子正文与回复是
@@ -2150,5 +2147,74 @@ mod tests {
         store
             .ensure_quota_in_tx(&store.conn, "practice_bank_items", 1)
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod snapshot_perf {
+    use super::*;
+    use std::collections::HashMap;
+    use std::time::Instant;
+
+    fn fixture() -> Store {
+        let store = Store::in_memory().unwrap();
+        store.bootstrap().unwrap();
+        let tasks=(1..=200).map(|id|json!({"id":id,"title":format!("学习任务 {id}"),"subject":"数学","duration":20,"done":false,"kind":"学习"})).collect::<Vec<_>>();
+        let notes=(1..=100).map(|id|json!({"id":id,"title":format!("掌握证据 {id}"),"excerpt":"摘要","tag":"复盘","updated":"now","content":"掌握".repeat(6000)})).collect::<Vec<_>>();
+        let projects=(1..=20).map(|id|json!({"id":id,"title":format!("项目 {id}"),"description":"真实项目记录","due":"2099-01-01","progress":20,"tag":"项目","milestones":[]})).collect::<Vec<_>>();
+        store.replace_collection("tasks", 0, &json!(tasks)).unwrap();
+        store.replace_collection("notes", 0, &json!(notes)).unwrap();
+        store
+            .replace_collection("projects", 0, &json!(projects))
+            .unwrap();
+        store.app_state().unwrap();
+        store
+    }
+
+    fn report(mode: &str, mut timings: Vec<u128>, mut payloads: Vec<usize>) -> String {
+        timings.sort_unstable();
+        payloads.sort_unstable();
+        let median = timings.len() / 2;
+        let p95 = (timings.len() * 95 / 100).min(timings.len() - 1);
+        serde_json::json!({"mode":mode,"samples":timings.len(),"medianUs":timings[median],"p95Us":timings[p95],"medianPayloadBytes":payloads[median],"totalPayloadBytes":payloads.iter().sum::<usize>()}).to_string()
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_perf_incremental() {
+        if std::env::var("DEEPTUTOR_PERF_PROBE").ok().as_deref() != Some("1") {
+            return;
+        }
+        let store = fixture();
+        let mut timings = Vec::new();
+        let mut payloads = Vec::new();
+        let mut revisions = HashMap::from([("tasks", 1i64), ("notes", 1i64)]);
+        for index in 0..60 {
+            let namespace = if index % 20 == 0 { "notes" } else { "tasks" };
+            if index % 10 == 0 {
+                let revision = revisions[namespace];
+                let mut value = store.collection(namespace).unwrap().value;
+                if namespace == "tasks" {
+                    value[0]["done"] = json!(index % 20 == 0);
+                } else {
+                    value[0]["updated"] = json!(format!("refresh-{index}"));
+                }
+                store
+                    .replace_collection(namespace, revision, &value)
+                    .unwrap();
+                revisions.insert(namespace, revision + 1);
+            }
+            let before = store.state_versions().unwrap();
+            let started = Instant::now();
+            let versions = store.state_versions().unwrap();
+            let mut bytes = serde_json::to_vec(&versions).unwrap().len();
+            if before["versions"][namespace] != versions["versions"][namespace] {
+                let collection = store.collection(namespace).unwrap();
+                bytes += serde_json::to_vec(&collection.value).unwrap().len();
+            }
+            timings.push(started.elapsed().as_micros());
+            payloads.push(bytes);
+        }
+        println!("SNAPSHOT_PERF={}", report("incremental", timings, payloads));
     }
 }

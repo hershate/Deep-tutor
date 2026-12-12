@@ -347,7 +347,7 @@ fn quotas_count_real_resources_and_backup_excludes_authentication_material() {
         // 未写记忆，为 0）；其余资源各 1
         let expected = match quota["resource"].as_str().unwrap() {
             "threads" => 2,
-            "agent_memory" => 0,
+            "agent_memory" | "practice_bank_items" | "practice_bank_bytes" => 0,
             _ => 1,
         };
         assert_eq!(quota["used"], expected);

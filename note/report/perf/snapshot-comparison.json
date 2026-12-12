@@ -1,0 +1,16 @@
+{
+  "fixture": "200 个任务、100 篇笔记、20 个项目，60 次刷新中 6 次修改（任务与笔记各 3 次）",
+  "baselineRevision": "5d5bdcbafacf53a649ca5eaf071282532c8d1daa",
+  "currentRevision": "当前工作树",
+  "medianTimeRatio": 0.000289,
+  "p95TimeRatio": 0.000349,
+  "medianPayloadRatio": 0.000033,
+  "totalPayloadRatio": 0.000033,
+  "medianTimeReductionPercent": 99.9711,
+  "totalPayloadReductionPercent": 99.9967,
+  "boundaries": [
+    "测量同一 Rust/SQLite 数据层与 JSON 序列化，不包含真实 WebView IPC、React commit 或用户点击耗时",
+    "性能结果受本机调度与数据布局影响；保留原始 before/after JSON，不用单次比值证明所有场景",
+    "真实三维搜索聚焦与 RAF 生命周期见 webgl-network.json，人工视觉与交互安装另行验收"
+  ]
+}

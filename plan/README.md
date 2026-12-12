@@ -16,7 +16,7 @@ make build
 ```
 
 - `make lint`：Rust 格式、六处版本校验（check-versions.mjs）、架构文档规模指标核对（check-doc-metrics.mjs）、TypeScript/Vite 生产构建与 npm audit（runtime 严格零漏洞 + dev 例外感知脚本，联网）。
-- `make test`：完整 Rust 测试，真实 SQLite、MockRuntime、临时文件与本机回环协议服务，串行执行。
+- `make test`：完整 Rust 测试，真实 SQLite、MockRuntime、临时文件与本机回环协议服务，串行执行；另以真实后端 DTO 及派生 200 节点／400 边夹具驱动无界面 Edge，验证 `drawElements`、搜索聚焦、rAF 回调耗时、隐藏暂停、WebGL 降级与几何体／材质／纹理／监听器释放，不读取截图。
 - `make check`：上述检查全部通过，另含 dev server 冒烟（端口预检——43198 被占即败；起 vite 于 43198 strictPort，断言 index 含应用挂载标记后树杀自身进程树、按端口兜底清理孤儿；检出 vite 配置破坏 dev 工作流而其余门禁仍绿的回归）。
 - `make build`：先收集第三方许可再生成 Tauri 2 NSIS 安装包，最终文件统一输出到根目录 `dist/` 并校验复制哈希，不运行安装器或打开应用。配置测试锁定中文品牌 `知舟` 的安装目录、开始菜单目录和安装包名称，安装器固定为简体中文，同时保持应用标识与学习数据位置不变。
 
@@ -35,7 +35,7 @@ make build
 
 真实供应商、真实媒体编码播放、静默安装/运行/卸载和交互操作分别在对应环境验收。缺少这些证据时必须明确保留边界，不得将构建成功、协议夹具或单元测试写成全部环境已经通过。
 
-原生安装验证使用独立绝对数据目录：`DEEPTUTOR_VERIFY_DATA_DIR=F:/Github/repo/Deep-tutor/TEMP/<独立目录> <安装后的可执行文件> --verify-native`。该入口清空窗口配置，完成真实业务装配和 SQLite 初始化后退出事件循环，不打开界面或事件驱动测试窗口。
+原生安装验证使用独立绝对数据目录：`DEEPTUTOR_VERIFY_DATA_DIR=D:/金种子/Deep-tutor/TEMP/<独立目录> <安装后的可执行文件> --verify-native`。该入口清空窗口配置，完成真实业务装配和 SQLite 初始化后退出事件循环，不打开界面或事件驱动测试窗口。
 
 默认目录创建、自定义目录持久化、无效路径与损坏配置使用纯目录决策和临时文件测试。MockRuntime 必须执行真实的初始化、目录修改、重试与恢复命令，验证保存目录后内存中的 root 同步更新、重试使用新目录，且不搬移或删除旧数据。主窗口始终显示，启动错误页与设置页共用目录面板；目录选择器和立即重启只由用户主动操作，自动测试不调用真实窗口或对话框。
 

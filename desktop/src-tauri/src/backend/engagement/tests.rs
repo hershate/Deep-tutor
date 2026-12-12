@@ -250,7 +250,10 @@ fn proactive_generation_completes_real_jobs_once_and_tracks_usage() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let overview = loop {
         let current = ipc(&app, "get_proactive_generation_overview", json!({})).unwrap();
-        if current["usedLectureUnits"] == 1 && current["usedPracticeQuestions"] == 5 {
+        if current["usedLectureUnits"] == 1
+            && current["usedPracticeQuestions"] == 5
+            && current["jobs"].as_array().is_some_and(Vec::is_empty)
+        {
             break current;
         }
         assert!(

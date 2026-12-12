@@ -865,11 +865,12 @@ fn plan_focus(
 }
 
 fn report_anchor(store: &Store) -> Result<Option<i64>> {
-    store.conn.query_row(
+    let plan=store.conn.query_row(
         "SELECT COALESCE((SELECT plan_id FROM learning_plan_adoptions ORDER BY created_at DESC,plan_id DESC LIMIT 1),(SELECT id FROM learning_plans ORDER BY id LIMIT 1))",
         [],
-        |row| row.get(0),
-    ).optional().map_err(Into::into)
+        |row| row.get::<_,Option<i64>>(0),
+    ).optional()?;
+    Ok(plan.flatten())
 }
 
 fn snapshot_list(
@@ -909,6 +910,7 @@ fn learning_report(
         .assume_offset(local.offset())
         + Duration::days(1);
     let end = boundary_text(tomorrow.to_offset(time::UtcOffset::UTC))?;
+
     let snapshots = snapshot_list(&store.conn, plan, &start, &end)?;
     if let Some(id) = snapshot_id {
         let payload: String = store.conn.query_row(
@@ -921,15 +923,20 @@ fn learning_report(
         report.snapshots = snapshots;
         return Ok(report);
     }
+
     let mut report = report_with(&store, period)?;
+
     let evidence_json: String = store.conn.query_row(
         "SELECT json_group_array(json_array(id,plan_id,node_id,kind,score,max_score,details_json,created_at)) FROM (SELECT * FROM learning_node_evidence WHERE created_at>=?1 ORDER BY id)",
         params![start], |row| row.get(0),
     )?;
     let evidence_hash = format!("{:x}", Sha256::digest(evidence_json.as_bytes()));
+
     let taxonomy_version = super::learning::taxonomy::version(&store.conn, plan)?;
     let model_version = "learning-score-report-v1";
+
     let payload = serde_json::to_string(&report)?;
+
     let latest = store.conn.query_row(
         "SELECT id,payload_json,evidence_hash,taxonomy_version,model_version FROM learning_report_snapshots WHERE plan_id=?1 AND report_kind='learning_report' AND period_start=?2 AND period_end=?3 ORDER BY id DESC LIMIT 1",
         params![plan,start,end], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,String>(4)?)),
@@ -1024,6 +1031,7 @@ pub(crate) fn report_with(store: &super::store::Store, period: &str) -> Result<L
                 "先创建真实学习方案，再评估目标节奏。".into(),
             )
         });
+
     let evidence = evidence(&store, &since_text)?;
     let mut trend_groups: BTreeMap<String, (f64, u64)> = BTreeMap::new();
     let mut node_groups: BTreeMap<(i64, String), (f64, u64, f64, u64, f64, u64)> = BTreeMap::new();
@@ -1090,6 +1098,7 @@ pub(crate) fn report_with(store: &super::store::Store, period: &str) -> Result<L
             },
         )
         .collect::<Vec<_>>();
+
     let recommendations = report_recommendations(&masteries);
     let local = super::store::now_local();
     let week = timestamp(

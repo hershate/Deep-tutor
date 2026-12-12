@@ -1519,7 +1519,7 @@ fn seed_learning_bank_roundtrip(store: &crate::backend::store::Store) {
     store.conn.execute("INSERT INTO practice_questions(id,set_id,position,kind,prompt,options_json,answer_json,hint,explanation,citations_json,node_ids_json,difficulty) VALUES(9,9,0,'fill','1+1=?','[]','\"2\"','','','[]','[\"node\"]',1)",[]).unwrap();
     store.conn.execute("INSERT INTO practice_question_nodes(question_id,target_plan_id,node_key,target_path_json,weight,raw_weight,weight_basis,rank,role,relation_source,relation_verified) VALUES(9,2,'node','[\"数学\",\"代数\",\"方程\"]',1,1,'manual',1,'core','manual',1)",[]).unwrap();
     store.conn.execute("INSERT INTO practice_answers(id,question_id,set_id,response_json,score,max_score,correct,feedback_json,status,created_at) VALUES(5,9,9,'\"2\"',1,1,1,'{}','done','now')",[]).unwrap();
-    store.conn.execute("INSERT INTO learning_mastery_observations(answer_id,target_plan_id,node_key,question_id,weight,g,s,star,score_ratio,correct,before_mastery,after_mastery,model_version,created_at) VALUES(5,2,'node',9,1,0.3,0.05,1,1,1,0.3,0.6,'bkt-weighted-v1','now')",[]).unwrap();
+    store.conn.execute("INSERT INTO learning_mastery_observations(answer_id,target_plan_id,node_key,question_id,weight,g,s,star,score_ratio,correct,before_mastery,after_mastery,model_version,details_json,created_at) VALUES(5,2,'node',9,1,0.3,0.05,1,1,1,0.3,0.6,'bkt-weighted-v1',?1,'now')",[json!({"questionId":9,"originPlanId":1,"snapshotKey":"practice_question_nodes:9:2:node","parameterVersion":"bkt-gs-table-v1"}).to_string()]).unwrap();
     store.conn.execute("INSERT INTO learning_node_mastery(plan_id,node_key,mastery,p_init,p_learn,evidence_count,model_version,updated_at) VALUES(2,'node',0.6,0.3,0.2,1,'bkt-weighted-v1','now')",[]).unwrap();
     store.conn.execute("INSERT INTO learning_knowledge_adjustments(plan_id,node_key,field,old_value,new_value,actor,adjustment_version,created_at) VALUES(2,'node','title','方程','方程（人工）','user',1,'now')",[]).unwrap();
     store.conn.execute("INSERT INTO learning_knowledge_snapshots(plan_id,snapshot_version,tree_json,trigger_reason,created_at) VALUES(2,1,'{\"nodes\":[],\"edges\":[],\"aliases\":[]}','test','now')",[]).unwrap();
@@ -1533,6 +1533,32 @@ fn taxonomy_bank_mastery_and_report_snapshots_roundtrip_with_id_remapping() {
     let source_app = setup(&source);
     let store = source.store().unwrap();
     seed_learning_bank_roundtrip(&store);
+    store
+        .conn
+        .execute(
+            "UPDATE practice_bank_item_nodes SET relation_verified=0",
+            [],
+        )
+        .unwrap();
+    crate::backend::practice::bank::set_relation_verification(
+        source_app.handle(),
+        &crate::backend::practice::PracticeState::new(
+            source.database_path(),
+            &source.provider_state(),
+            &source,
+        ),
+        11,
+        "plan-2",
+        "node",
+        true,
+    )
+    .unwrap();
+    crate::backend::learning::taxonomy_actions::capture_snapshot(
+        &store.conn,
+        2,
+        "before_roundtrip",
+    )
+    .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("learning-bank.dtbackup");
     export(source_app.handle(), &store, &source, &path).unwrap();
@@ -1572,6 +1598,11 @@ fn taxonomy_bank_mastery_and_report_snapshots_roundtrip_with_id_remapping() {
     for plan in [1, 2] {
         target_store.conn.execute("INSERT INTO learning_plans(id,status,provider_id,input_json,created_at,updated_at) VALUES(?1,'done','p','{\"goal\":\"已有方案\"}','now','now')",[plan]).unwrap();
     }
+    target_store.conn.execute("INSERT INTO practice_bank_sources(id,name,license,allowed_use,retrieved_at) VALUES(7,'目标已有来源','CC0','commercial','now')",[]).unwrap();
+    target_store.conn.execute("INSERT INTO practice_bank_items(id,plan_id,subject,stage,kind,prompt,source_type,normalized_hash,created_at,updated_at) VALUES(11,1,'已有','高中','fill','已有题','manual','existing-bank','now','now')",[]).unwrap();
+    target_store.conn.execute("INSERT INTO practice_sets(id,mode,status,plan_id,provider_id,difficulty,feedback_mode,kinds_json,total_questions,max_score,created_at,updated_at) VALUES(9,'plan','ready',1,'p','basic','immediate','[]',1,1,'now','now')",[]).unwrap();
+    target_store.conn.execute("INSERT INTO practice_questions(id,set_id,position,kind,prompt,options_json,answer_json,hint,explanation,citations_json,node_ids_json,difficulty) VALUES(9,9,0,'fill','已有题','[]','\"2\"','','','[]','[]',1)",[]).unwrap();
+    target_store.conn.execute("INSERT INTO practice_answers(id,question_id,set_id,response_json,score,max_score,correct,feedback_json,status,created_at) VALUES(5,9,9,'\"2\"',1,1,1,'{}','done','now')",[]).unwrap();
     import(target_app.handle(), &target_store, &target, &path).unwrap();
     let mapped_plan: i64 = target_store
         .conn
@@ -1625,7 +1656,7 @@ fn taxonomy_bank_mastery_and_report_snapshots_roundtrip_with_id_remapping() {
                 |row| row.get::<_, i64>(0)
             )
             .unwrap(),
-        1
+        2
     );
     assert_eq!(
         target_store
@@ -1638,5 +1669,49 @@ fn taxonomy_bank_mastery_and_report_snapshots_roundtrip_with_id_remapping() {
             .unwrap(),
         1
     );
-    assert_eq!(target_store.conn.query_row("SELECT COUNT(*) FROM learning_mastery_observations WHERE target_plan_id=4 AND answer_id=5", [], |row|row.get::<_,i64>(0)).unwrap(), 1);
+    assert_eq!(target_store.conn.query_row("SELECT COUNT(*) FROM learning_mastery_observations WHERE target_plan_id=4 AND answer_id=6 AND question_id=10", [], |row|row.get::<_,i64>(0)).unwrap(), 1);
+    assert_eq!(
+        target_store
+            .conn
+            .query_row("SELECT item_id FROM practice_bank_item_nodes", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap(),
+        12
+    );
+    let tree:String=target_store.conn.query_row("SELECT tree_json FROM learning_knowledge_snapshots WHERE plan_id=4 ORDER BY id DESC LIMIT 1",[],|row|row.get(0)).unwrap();
+    assert!(
+        tree.contains("\"itemId\":12"),
+        "分类快照题目 ID 必须随本机映射：{tree}"
+    );
+    assert!(
+        tree.contains("\"targetPlanId\":4"),
+        "分类快照目标方案必须随本机映射：{tree}"
+    );
+    let observation: String = target_store
+        .conn
+        .query_row(
+            "SELECT details_json FROM learning_mastery_observations WHERE answer_id=6",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        observation.contains("practice_question_nodes:10:4:node"),
+        "观测快照标识必须随题目和方案重映射：{observation}"
+    );
+    assert!(observation.contains("\"originPlanId\":3"));
+    let event_payload: String = target_store
+        .conn
+        .query_row(
+            "SELECT payload FROM events WHERE kind='practice.bank_relation_updated'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        event_payload.contains("\"itemId\":12"),
+        "题库事件必须映射到本机题目：{event_payload}"
+    );
+    assert!(event_payload.contains("\"targetPlanId\":\"plan-4\""));
 }
