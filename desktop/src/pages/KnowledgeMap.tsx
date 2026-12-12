@@ -3,7 +3,10 @@ import { ArrowRight, BookOpen, Check, CircleDashed, GitBranch, List, LoaderCircl
 import type { PageId } from '../data'
 import { Badge, Button, ProgressBar, SectionHeader } from '../components/UI'
 import { backend, backendErrorMessage, onBackendEvent, reportBackendError } from '../backend/client'
-import type { KnowledgeOverview, LearningGraph, LearningPlan } from '../backend/client'
+import type { KnowledgeOverview, KnowledgeTaxonomy, LearningGraph, LearningPlan } from '../backend/client'
+import { practiceBankBackend, type MasteryOverview } from '../backend/practiceBank'
+import KnowledgeTree, { type KnowledgeFocus } from '../components/KnowledgeTree'
+import QuestionNetworkView from '../components/QuestionNetwork'
 
 type Position = { x: number; y: number; depth: number }
 
@@ -57,13 +60,16 @@ function graphLayout(graph: LearningGraph) {
   return { positions, width, height }
 }
 
-export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, initialPlanId, focusTarget, onFocusConsumed }: { onNavigate: (page: PageId) => void; notify: (message: string) => void; onStudy?: (planId: string, stageId: string) => void; onPractice?: (planId: string, stageId: string, nodeId: string) => void; initialPlanId?: string | null; focusTarget?: { planId: string; nodeId: string; nonce: number } | null; onFocusConsumed?: () => void }) {
+export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, initialPlanId, focusTarget, onFocusConsumed }: { onNavigate: (page: PageId) => void; notify: (message: string) => void; onStudy?: (planId: string, stageId: string) => void; onPractice?: (planId: string, stageId: string, nodeId: string) => void; initialPlanId?: string | null; focusTarget?: KnowledgeFocus | null; onFocusConsumed?: () => void }) {
   const [plans, setPlans] = useState<LearningPlan[]>([])
   const [plan, setPlan] = useState<LearningPlan | null>(null)
   // P-136：方案列表首次拉取完成前不渲染「尚未采用学习方案」假空态——
   // 挂载时 plans 为空、plan 为 null，早退分支会把加载中误报为没有方案
   const [plansLoaded, setPlansLoaded] = useState(false)
   const [overview, setOverview] = useState<KnowledgeOverview | null>(null)
+  const [taxonomy, setTaxonomy] = useState<KnowledgeTaxonomy | null>(null)
+  const [mastery, setMastery] = useState<MasteryOverview | null>(null)
+  const [networkTarget, setNetworkTarget] = useState<KnowledgeFocus | null>(null)
   const [selected, setSelected] = useState('')
   const [target, setTarget] = useState('')
   const [path, setPath] = useState<string[] | null>(null)
@@ -75,6 +81,7 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
   // 150#3：错误码——path_not_found 需与「换个起终点就能重试」的错误区分
   const [errorCode, setErrorCode] = useState('')
   const [busy, setBusy] = useState(false)
+  const [refineBusy, setRefineBusy] = useState(false)
   const planRef = useRef<LearningPlan | null>(null)
   useEffect(() => { planRef.current = plan }, [plan])
 
@@ -82,14 +89,16 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
   // 失败晚到会在 B 成功清错后重设错误横幅
   const overviewSeq = useRef(0)
   const refreshOverview = useCallback(async () => {
-    if (!plan) { setOverview(null); return }
+    if (!plan) { setOverview(null); setTaxonomy(null); setMastery(null); return }
     // 32#7：方案 A→B 快速切换时，A 的响应后到不得覆盖 B 的掌握度概览
     const requestedPlanId = plan.id
     const ticket = ++overviewSeq.current
     try {
-      const next = await backend.getKnowledgeOverview(plan.id)
+      const [next, nextTaxonomy, nextMastery] = await Promise.all([backend.getKnowledgeOverview(plan.id), backend.listKnowledgeNodes(plan.id), practiceBankBackend.mastery(plan.id)])
       if (planRef.current?.id !== requestedPlanId || ticket !== overviewSeq.current) return
       setOverview(next)
+      setTaxonomy(nextTaxonomy)
+      setMastery(nextMastery)
     } catch (cause) { if (ticket === overviewSeq.current) { setError(backendErrorMessage(cause)); setErrorCode(errorCodeOf(cause)); setErrorSource('overview') } }
   }, [plan])
   // 76#8：序号守卫——他处采用方案触发 plan.adopted 与本页刷新并发时旧列表后到不回写
@@ -146,7 +155,11 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
   // [plan?.id] 重置保护）；消费即过期（不匹配也一并清除，App 侧状态归零）
   useEffect(() => {
     if (!focusTarget || !graph || !plan) return
-    if (focusTarget.planId === plan.id && graph.nodes.some(item => item.id === focusTarget.nodeId)) {
+    if (focusTarget.planId !== plan.id) return
+    if (focusTarget.view === 'network' || focusTarget.questionId || focusTarget.bankItemId) {
+      setNetworkTarget(focusTarget)
+      setView('题目网络')
+    } else if (graph.nodes.some(item => item.id === focusTarget.nodeId)) {
       setSelected(focusTarget.nodeId)
     }
     onFocusConsumed?.()
@@ -193,18 +206,34 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
   // 150#3：path_not_found 用同一对起终点重跑必定再失败——横幅改为只给关闭
   // 与改选指引，不再提供注定失败的重试入口
   const pathUnreachable = errorSource === 'path' && errorCode === 'path_not_found'
+  const openNetwork = (planId: string, nodeKey: string) => {
+    setNetworkTarget({ planId, nodeId: nodeKey, nonce: Date.now() })
+    setView('题目网络')
+  }
+  const refine = async () => {
+    if (!plan || refineBusy) return
+    setRefineBusy(true)
+    try { await backend.refineKnowledgeTaxonomy(plan.id); await refreshOverview(); notify('已按真实来源更新分类；低置信节点保留待关注标记') }
+    catch (cause) { setError(backendErrorMessage(cause)); setErrorSource('overview') }
+    finally { setRefineBusy(false) }
+  }
+  const adjustNode = async (nodeKey: string, title: string) => { if (!plan) return; await backend.adjustKnowledgeNode(plan.id, nodeKey, { title }); await refreshOverview() }
+  const undoAdjustment = async (adjustmentId: number) => { if (!plan) return; await backend.undoKnowledgeAdjustment(plan.id, adjustmentId); await refreshOverview() }
+  const rollbackTree = async (snapshotId: number) => { if (!plan) return; await backend.rollbackKnowledgeTree(plan.id, snapshotId); await refreshOverview() }
 
   // P-136：加载态与空态分离——方案列表未回来前不显示「尚未采用学习方案」
   if (!plan || !graph) return <div className="page map-page"><div className="page-heading"><div><h1>知识地图</h1><p>地图来自你实际采用的学习方案，不展示预设成绩。</p></div></div>{!plansLoaded ? <div className="provider-empty" role="status"><LoaderCircle size={26} className="spin" /><h2>正在读取知识地图</h2><p>正在拉取已采用的学习方案与知识依赖，稍候即可看到真实图谱。</p></div> : error ? <div className="provider-empty"><MapIcon size={26} /><h2>知识地图读取失败</h2><p role="alert">{error}</p><Button variant="secondary" onClick={retry}>重新读取</Button></div> : <div className="provider-empty"><MapIcon size={26} /><h2>尚未采用学习方案</h2><p>先根据目标生成并采用方案，辅助资料可选；知识节点、依赖和阅读记录会出现在这里。</p><Button onClick={() => onNavigate('generator')}>前往 AI 方案生成<ArrowRight size={16} /></Button></div>}</div>
 
   return <div className="page map-page">
-    <div className="page-heading"><div><h1>知识地图</h1><p>{plan.goal} · 每个掌握度都有证据，每条路径都来自真实依赖。</p></div><div className="heading-actions"><select aria-label="选择已采用方案" value={plan.id} onChange={event => { setPlan(plans.find(item => item.id === event.target.value) || null); setError(''); setErrorCode('') }}>{plans.map(item => <option value={item.id} key={item.id}>{item.goal} · v{item.version}</option>)}</select><div className="segmented">{['图谱', '列表'].map(item => <button className={view === item ? 'active' : ''} aria-pressed={view === item} key={item} onClick={() => setView(item)}>{item === '图谱' ? <MapIcon size={16} /> : <List size={16} />}{item}</button>)}</div></div></div>
+    <div className="page-heading"><div><h1>知识地图</h1><p>{plan.goal} · 每个掌握度都有证据，每条路径都来自真实依赖。</p></div><div className="heading-actions"><Button size="sm" disabled={refineBusy} onClick={() => void refine()}>{refineBusy ? '正在细化…' : '联网细化分类'}</Button><select aria-label="选择已采用方案" value={plan.id} onChange={event => { setPlan(plans.find(item => item.id === event.target.value) || null); setError(''); setErrorCode('') }}>{plans.map(item => <option value={item.id} key={item.id}>{item.goal} · v{item.version}</option>)}</select><div className="segmented">{['图谱', '分类树', '题目网络', '列表'].map(item => <button className={view === item ? 'active' : ''} aria-pressed={view === item} key={item} onClick={() => setView(item)}>{item === '图谱' ? <MapIcon size={16} /> : <List size={16} />}{item}</button>)}</div></div></div>
     {/* 120#10：错误横幅补 role=alert 与重试——选区视图下原先只能等下一个
         证据事件自愈 */}
     {/* 150#3：横幅补关闭入口；path_not_found 不再给注定失败的重试 */}
     {error && <div className="form-error" role="alert"><CircleDashed size={16} />{error}{pathUnreachable && <span>请更换「补学目标」或另选起点节点后再生成路径。</span>}<Button variant="ghost" size="sm" onClick={() => { setError(''); setErrorCode('') }}>关闭</Button>{!pathUnreachable && <Button variant="ghost" size="sm" onClick={retry}>重试</Button>}</div>}
     <div className="map-summary"><div><strong>{graph.nodes.length}</strong><span>方案知识节点</span></div><div><strong>{overview?.overallMastery === null || !overview ? '待评估' : `${overview.overallMastery}%`}</strong><span>测评掌握度</span></div><div><strong>{overview?.missingEvidence ?? graph.nodes.length}</strong><span>待收集证据</span></div><div className="map-legend"><span><i className="legend-mastered" />已测评达标</span><span><i className="legend-learning" />进行中（已阅读或测评未达标）</span><span><i className="legend-locked" />待评估</span></div></div>
-    <div className="map-layout">
+    {view === '分类树' && taxonomy && mastery && <KnowledgeTree taxonomy={taxonomy} mastery={mastery} focusTarget={focusTarget} onFocusConsumed={onFocusConsumed} onOpenNetwork={openNetwork} onAdjust={adjustNode} onUndo={undoAdjustment} onRollback={rollbackTree} />}
+    {view === '题目网络' && <QuestionNetworkView target={networkTarget} onTargetConsumed={() => setNetworkTarget(null)} />}
+    <div className="map-layout" style={{ display: view === '分类树' || view === '题目网络' ? 'none' : undefined }}>
       <section className="surface map-surface">
         <SectionHeader title="真实知识网络" description={path ? `最短补学路径：${path.map(id => graph.nodes.find(item => item.id === id)?.title || id).join(' → ')}` : '点击节点查看证据，或选择目标计算真实有向最短路径。'} action={<div className="heading-actions"><select aria-label="补学目标" value={target} onChange={event => { setTarget(event.target.value); setPath(null); setError(''); setErrorCode('') }}>{graph.nodes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><Button variant={path ? 'primary' : 'secondary'} size="sm" onClick={() => path ? setPath(null) : void generatePath()} disabled={busy}><Route size={16} />{path ? '退出路径' : '生成补学路径'}</Button></div>} />
         {/* 146#10：show-path 死类已删（无 CSS 规则、无脚本消费）；路径高亮由 path-edge/on-path 类承载 */}

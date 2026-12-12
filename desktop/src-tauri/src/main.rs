@@ -430,6 +430,7 @@ fn main() {
             practice::commands::remap_bank_difficulty,
             practice::commands::retire_bank_source,
             practice::commands::get_learning_mastery,
+            practice::commands::get_question_knowledge_network,
             practice::commands::generate_practice,
             practice::commands::get_practice_set,
             practice::commands::start_practice_exam_timer,

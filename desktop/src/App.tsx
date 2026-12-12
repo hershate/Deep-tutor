@@ -109,7 +109,7 @@ export default function App() {
   const [planTarget, setPlanTarget] = useState<string | null>(null)
   const [reportTarget, setReportTarget] = useState<{ planId: string; stageId: string } | null>(null)
   // 120#5：全局搜索节点结果的地图定位目标（nonce 支持同一节点重复点击）
-  const [mapNodeTarget, setMapNodeTarget] = useState<{ planId: string; nodeId: string; nonce: number } | null>(null)
+  const [mapNodeTarget, setMapNodeTarget] = useState<{ planId: string; nodeId: string; nonce: number; view?: 'tree' | 'network'; questionId?: number; bankItemId?: number } | null>(null)
   // 150#7：方案生成页的输入草稿槽——「前往方舟智核」会离页，
   // 组件本地 state 随之丢失（目标/基础/日期/里程碑与资料勾选全清）。
   // 用 ref 承载：逐字输入不触发 App 重渲染，离页再回来时按草稿恢复
@@ -583,7 +583,7 @@ export default function App() {
       // 120#5：节点结果按标注落知识地图并定位选中——原先被 planId+stageId
       // 分支抢先跳学习空间，与结果的「知识节点」图标/副标题割裂
       setMapPlanId(result.planId)
-      setMapNodeTarget({ planId: result.planId, nodeId: result.id, nonce: Date.now() })
+      setMapNodeTarget({ planId: result.planId, nodeId: result.id, nonce: Date.now(), view: 'network' })
       navigate('map')
     } else if (result.planId && result.stageId) {
       setStudyTarget({ planId: result.planId, stageId: result.stageId, nonce: Date.now() })
@@ -641,7 +641,7 @@ export default function App() {
       // focus_active，且先按默认 25:00 渲染（91#6 要消除的场景）
       case 'study': return <StudyRoom target={studyTarget} onFocus={() => openFocus()} onNavigate={navigate} notify={notify} onTargetConsumed={() => setStudyTarget(null)} />
       case 'map': return <KnowledgeMap onNavigate={navigate} notify={notify} initialPlanId={mapPlanId} focusTarget={mapNodeTarget} onFocusConsumed={() => setMapNodeTarget(null)} onStudy={(planId, stageId) => { setStudyTarget({ planId, stageId, nonce: Date.now() }); navigate('study') }} onPractice={(planId, stageId, nodeId) => { setPracticeTarget({ planId, stageId, nodeId, nonce: Date.now() }); navigate('practice') }} />
-      case 'practice': return <Practice notify={notify} target={practiceTarget} onTargetConsumed={() => setPracticeTarget(null)} onNavigate={navigate} />
+      case 'practice': return <Practice notify={notify} target={practiceTarget} onTargetConsumed={() => setPracticeTarget(null)} onNavigate={navigate} onOpenNetwork={(questionId, planId) => { setMapPlanId(planId); setMapNodeTarget({ planId, nodeId: '', nonce: Date.now(), view: 'network', questionId }); navigate('map') }} />
       case 'review': return <Review notify={notify} />
       case 'dungeon': return <Dungeon notify={notify} />
       case 'gacha': return <GachaShop notify={notify} />

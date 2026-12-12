@@ -444,7 +444,7 @@ export const backend = {
   deleteDraft: (id: string) => invoke<WriteReceipt>('delete_draft', { id }),
   resetApplication: () => invoke<AppSnapshot>('reset_application'),
   openMaterialFiles: () => invokeDialog<string[]>('plugin:dialog|open', {
-    options: { title: '导入学习资料', multiple: true, filters: [{ name: '学习资料', extensions: ['pdf', 'docx', 'pptx', 'epub', 'txt', 'md', 'mp4', 'mov', 'm4v', 'webm', 'mp3', 'wav', 'ogg', 'm4a', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'zip'] }] },
+    options: { title: '导入学习资料', multiple: true, filters: [{ name: '学习资料', extensions: ['pdf', 'docx', 'pptx', 'epub', 'txt', 'md', 'mp4', 'mov', 'm4v', 'webm', 'mp3', 'wav', 'ogg', 'm4a', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'zip', 'json'] }] },
   }),
   // 42#1/42#2：defaultPath 统一清洗——Windows 文件名非法字符（\ / : * ? " < > |）
   // 与尾部点/空格会使 IFileDialog::SetFileName 返回 E_INVALIDARG，保存对话框

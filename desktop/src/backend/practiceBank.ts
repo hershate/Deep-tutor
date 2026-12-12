@@ -6,6 +6,9 @@ export type BankItem = { id: number; planId: string; subject: string; stage: str
 export type BankPage = { items: BankItem[]; nextCursor: number | null }
 
 export type MasteryOverview = { planId: string; modelVersion: string; threshold: number; nodes: { nodeKey: string; parentKey: string; title: string; mastery: number | null; rawMastery: number | null; evidenceCount: number; status: 'untested' | 'learning' | 'mastered'; pending: boolean }[]; sections: { nodeKey: string; title: string; masteryPercent: number | null; measuredCount: number; totalCount: number; pendingCount: number }[] }
+export type QuestionNetworkNode = { id: string; planId: string; nodeKey: string; level: number; title: string; summary?: string; mastery?: number | null; rawMastery?: number | null; evidenceCount?: number; status: string; archived?: boolean; path?: string[] }
+export type QuestionNetworkEdge = { from: string; to: string; kind: 'contains' | 'assesses' | 'related' | 'prerequisite'; weight: number; weightBasis?: string; role?: string; provisional?: boolean; relationSource?: string; confidence?: number | null; verified?: boolean }
+export type QuestionNetwork = { center: { id: string; questionId?: number; bankItemId?: number; prompt: string; kind: string; difficultyStar?: number; snapshot: boolean }; nodes: QuestionNetworkNode[]; edges: QuestionNetworkEdge[]; totalRelations: number; nextCursor: number | null; truncated: boolean }
 export const practiceBankBackend = {
   list: (filters: { subject?: string; stage?: string; difficulty?: number; targetPlanId?: string; nodeKey?: string; cursor?: number; limit?: number }) => invoke<BankPage>('list_bank_items', filters),
   registerSource: (input: { name: string; url?: string; license: string; licenseUrl?: string; allowedUse: string; notes?: string }) => invoke<{ id: number }>('register_bank_source', { input }),
@@ -22,4 +25,5 @@ export const practiceBankBackend = {
   remapDifficulty: (sourceId: number, mapping: Record<string, { star: number; p?: number }>, reason: string) => invoke<{ changed: number }>('remap_bank_difficulty', { sourceId, mapping, reason }),
   retireSource: (sourceId: number) => invoke<{ rejected: number }>('retire_bank_source', { sourceId }),
   mastery: (planId: string) => invoke<MasteryOverview>('get_learning_mastery', { planId }),
+  questionNetwork: (target: { questionId?: number; bankItemId?: number; focusPlanId?: string; focusNodeKey?: string; cursor?: number; limit?: number }) => invoke<QuestionNetwork>('get_question_knowledge_network', target),
 }

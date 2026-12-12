@@ -247,3 +247,6 @@ pub async fn retire_bank_source<R:Runtime+'static>(app:AppHandle<R>,state:State<
 
 #[tauri::command(async)]
 pub async fn get_learning_mastery<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,planId:String)->Result<Value>{let practice=state.practice.shared();background(app,move||super::mastery::overview(&practice,&planId)).await}
+
+#[tauri::command(async)]
+pub async fn get_question_knowledge_network<R:Runtime+'static>(app:AppHandle<R>,state:State<'_,BackendState>,questionId:Option<i64>,bankItemId:Option<i64>,focusPlanId:Option<String>,focusNodeKey:Option<String>,cursor:Option<i64>,limit:Option<i64>)->Result<Value>{let practice=state.practice.shared();background(app,move||super::network::question_network(&practice,questionId,bankItemId,focusPlanId,focusNodeKey,cursor,limit)).await}

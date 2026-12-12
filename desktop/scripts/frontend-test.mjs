@@ -35,6 +35,7 @@ import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate
 import { qingqueModelScale, qingqueViewMetrics } from '../src/game/qingqueScene.ts'
 import { normalizeModelMetadata } from '../src/game/modelLoader.ts'
 import { containsSecret, detectProviderPreset, parseOnboardingFields, redactSecrets, resolveOnboardingProvider } from '../src/backend/onboarding.ts'
+import { layout } from '../src/components/questionNetworkLayout.ts'
 import { changedSnapshotNamespaces, sameSnapshotVersions } from '../src/backend/snapshotChanges.ts'
 import { snapshotStore } from '../src/backend/snapshotStore.ts'
 
@@ -50,6 +51,61 @@ function stripLineComments(source) {
     .map(line => line.replace(/\/\/.*$/, ''))
     .join('\n')
 }
+
+test('分类调整与题库管理均使用真实后端命令', () => {
+  const map = stripLineComments(readSource('../src/pages/KnowledgeMap.tsx'))
+  const tree = stripLineComments(readSource('../src/components/KnowledgeTree.tsx'))
+  const bank = stripLineComments(readSource('../src/components/BankPanel.tsx'))
+  const practice = stripLineComments(readSource('../src/pages/Practice.tsx'))
+  assert.ok(map.includes('backend.refineKnowledgeTaxonomy'))
+  assert.ok(map.includes('backend.adjustKnowledgeNode'))
+  assert.ok(map.includes('backend.undoKnowledgeAdjustment'))
+  assert.ok(map.includes('backend.rollbackKnowledgeTree'))
+  assert.ok(tree.includes('ConfirmDialog'))
+  assert.ok(bank.includes('practiceBankBackend.registerSource'))
+  assert.ok(bank.includes('practiceBankBackend.importFile'))
+  assert.ok(bank.includes('practiceBankBackend.resolveDedup'))
+  assert.ok(bank.includes('practiceBankBackend.retireSource'))
+  assert.ok(practice.includes('practiceBankBackend.createSet'))
+  assert.ok(practice.includes('practiceBankBackend.promoteSet'))
+})
+
+test('三维题目网络布局稳定且全部坐标有限', () => {
+  const network = {
+    center: { id: 'q:1' },
+    nodes: [
+      { id: '1:subject', level: 1, title: '数学' },
+      { id: '1:section', level: 2, title: '代数' },
+      { id: '1:node', level: 3, title: '方程' },
+      { id: '2:node', level: 3, title: '函数' },
+    ],
+    edges: [
+      { from: '1:subject', to: '1:section', kind: 'contains' },
+      { from: '1:section', to: '1:node', kind: 'contains' },
+    ],
+  }
+  const first = layout(network)
+  const second = layout(network)
+  for (const [id, position] of first) {
+    assert.deepEqual(position.toArray(), second.get(id).toArray())
+    assert.ok(position.toArray().every(Number.isFinite), `${id} 坐标必须有限`)
+  }
+  assert.notDeepEqual(first.get('1:section').toArray(), first.get('1:node').toArray())
+})
+
+test('搜索展开祖先与一层子级，二维树保留未测/未掌握区分', () => {
+  const network = stripLineComments(readSource('../src/components/QuestionNetwork.tsx'))
+  const tree = stripLineComments(readSource('../src/components/KnowledgeTree.tsx'))
+  assert.ok(network.includes("while (current)"))
+  assert.ok(network.includes("edge.kind === 'contains' && edge.from === selectedId"))
+  assert.ok(network.includes('entry.mesh.visible = expandedIds.has(id)'))
+  assert.ok(network.includes('new THREE.WebGLRenderer'))
+  assert.ok(network.includes('network-fallback-list'))
+  assert.ok(tree.includes('node-dot mastered'))
+  assert.ok(tree.includes('node-dot learning'))
+  assert.ok(tree.includes('node-dot untested'))
+  assert.ok(tree.includes('summary.masteryPercent'))
+})
 
 test('增量快照只选择 revision 变化的集合，并单独检测 drafts', () => {
   const current = { tasks: 1, notes: 2, resources: 3, projects: 4, preferences: 5, drafts: 6 }
