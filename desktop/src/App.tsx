@@ -646,10 +646,10 @@ export default function App() {
       // 104#1：学习空间「专注模式」入口原先绕过 openFocus（不拉取后端
       // 会话、不置 loading）——存在运行中会话时点「开始专注」撞
       // focus_active，且先按默认 25:00 渲染（91#6 要消除的场景）
-      case 'study': return <StudyRoom target={studyTarget} onFocus={() => openFocus()} onNavigate={navigate} notify={notify} onTargetConsumed={() => setStudyTarget(null)} />
+      case 'study': return <StudyRoom target={studyTarget} onFocus={() => openFocus()} onNavigate={navigate} onPractice={(planId, stageId, nodeId) => { setPracticeTarget({ planId, stageId, nodeId, nonce: Date.now(), autoStart: true }); navigate('practice') }} notify={notify} onTargetConsumed={() => setStudyTarget(null)} />
       case 'map': return <KnowledgeMap onNavigate={navigate} notify={notify} initialPlanId={mapPlanId} focusTarget={mapNodeTarget} onFocusConsumed={() => setMapNodeTarget(null)} onStudy={(planId, stageId) => { setStudyTarget({ planId, stageId, nonce: Date.now() }); navigate('study') }} onPractice={(planId, stageId, nodeId) => { setPracticeTarget({ planId, stageId, nodeId, nonce: Date.now() }); navigate('practice') }} />
-      case 'practice': return <Practice notify={notify} target={practiceTarget} onTargetConsumed={() => setPracticeTarget(null)} onNavigate={navigate} onOpenNetwork={(questionId, planId) => { setMapPlanId(planId); setMapNodeTarget({ planId, nodeId: '', nonce: Date.now(), view: 'network', questionId }); navigate('map') }} />
-      case 'review': return <Review notify={notify} />
+      case 'practice': return <Practice notify={notify} target={practiceTarget} onTargetConsumed={() => setPracticeTarget(null)} onNavigate={navigate} onStudy={(planId, stageId) => { setStudyTarget({ planId, stageId, nonce: Date.now() }); navigate('study') }} onOpenNetwork={(questionId, planId) => { setMapPlanId(planId); setMapNodeTarget({ planId, nodeId: '', nonce: Date.now(), view: 'network', questionId }); navigate('map') }} />
+      case 'review': return <Review notify={notify} onNavigate={navigate} />
       case 'dungeon': return <Dungeon notify={notify} />
       case 'gacha': return <GachaShop notify={notify} />
       case 'collection': return <Collection notify={notify} onNavigate={navigate} />

@@ -7,7 +7,7 @@ import rehypeKatex from 'rehype-katex'
 import rehypeKatexError from '../markdown/rehypeKatexError'
 import { prepareMarkdown } from '../markdown/prepare'
 import type { PageId } from '../data'
-import { Badge, Button, ConfirmDialog, IconButton, MarkdownLink, Modal, ProgressBar } from '../components/UI'
+import { Badge, Button, ConfirmDialog, IconButton, LearningPath, MarkdownLink, Modal, ProgressBar } from '../components/UI'
 import { backend, backendErrorMessage, onBackendEvent, reportBackendError, isCancelRace, deltaThrottle } from '../backend/client'
 import type { Lecture, LearningPlan, Material, ProviderRequest, ReadingProgress } from '../backend/client'
 import { mediaBackend } from '../backend/media'
@@ -29,7 +29,7 @@ const MemoMarkdown = memo(function MemoMarkdown({ text }: { text: string }) {
   return <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex, rehypeKatexError]} components={{ a: MarkdownLink }}>{prepareMarkdown(text)}</ReactMarkdown>
 })
 
-export default function StudyRoom({ target, onFocus, onNavigate, notify, onTargetConsumed }: { target?: { planId: string; stageId: string; nonce: number; autoStart?: boolean } | null; onFocus: () => void; onNavigate: (page: PageId) => void; notify: (message: string) => void; onTargetConsumed?: () => void }) {
+export default function StudyRoom({ target, onFocus, onNavigate, onPractice, notify, onTargetConsumed }: { target?: { planId: string; stageId: string; nonce: number; autoStart?: boolean } | null; onFocus: () => void; onNavigate: (page: PageId) => void; onPractice: (planId: string, stageId: string, nodeId: string) => void; notify: (message: string) => void; onTargetConsumed?: () => void }) {
   const [plans, setPlans] = useState<LearningPlan[]>([])
   const [plan, setPlan] = useState<LearningPlan | null>(null)
   const [stageId, setStageId] = useState('')
@@ -273,6 +273,11 @@ export default function StudyRoom({ target, onFocus, onNavigate, notify, onTarge
     if (next) setStageId(next.id)
     notify('本阶段阅读完成状态已保存')
   }
+  const practiceCurrentStage = async (markComplete: boolean) => {
+    if (!plan || !currentNode) return
+    if (markComplete && !currentReading.completed && !(await saveReading(true))) return
+    onPractice(plan.id, stageId, currentNode.id)
+  }
   const generate = async () => {
     if (!plan || !stageId) return
     setBusy('generate')
@@ -346,6 +351,7 @@ export default function StudyRoom({ target, onFocus, onNavigate, notify, onTarge
   return <div className="study-page">
     <div className="study-topbar"><div><button className="back-course" onClick={() => onNavigate('plan')}><ArrowLeft size={17} />{plan.goal}</button><span>/</span><strong>{stage.title}</strong></div><div className="study-progress"><span>课程进度 {completion}%</span><ProgressBar value={completion} srLabel={`课程进度 ${Math.round(completion)}%`} /></div><div className="study-actions"><IconButton label={currentReading.bookmarked ? '取消收藏' : '收藏本阶段'} className={currentReading.bookmarked ? 'is-active' : ''} onClick={() => void saveReading(currentReading.completed, !currentReading.bookmarked)} disabled={busy === 'reading'}><BookMarked size={18} fill={currentReading.bookmarked ? 'currentColor' : 'none'} /></IconButton><Button variant="secondary" size="sm" onClick={onFocus}><Maximize2 size={16} />专注模式</Button></div></div>
     {error && <div className="form-error" role="alert">{error}<Button variant="ghost" size="sm" onClick={() => setError('')}>关闭</Button></div>}
+    <LearningPath current="学习" onNavigate={step => { if (step === '练习') void practiceCurrentStage(false); else if (step === '复习') onNavigate('review') }} />
     <div className="study-layout">
       {/* 146#10：is-collapsed 死类已删（无 CSS 规则、无脚本消费）；courseOpen 仍控制目录内容渲染 */}
       <aside className="course-rail">
@@ -370,7 +376,7 @@ export default function StudyRoom({ target, onFocus, onNavigate, notify, onTarge
             {lecture?.error && <div className="form-error">{lecture.error.code}：{lecture.error.message}</div>}
           </>}
           <div className="article-footer"><Button variant="secondary" disabled={unitIndex === 0} onClick={() => setUnitIndex(Math.max(0, unitIndex - 1))}><ArrowLeft size={16} />上一单元</Button><span>{lecture ? `讲义 v${lecture.version} · ${lectureStatus[lecture.status]}${readingOldVersion ? ` · 当前版本 v${lecture.currentVersion}` : ''}` : '尚未读取讲义'}</span><Button disabled={unitIndex >= nodes.length - 1} onClick={() => setUnitIndex(Math.min(nodes.length - 1, unitIndex + 1))}>下一单元<ArrowRight size={16} /></Button></div>
-          <div className="article-footer"><Button variant="secondary" disabled={plan.result.stages[0]?.id === stageId} onClick={() => { const index = plan.result!.stages.findIndex(item => item.id === stageId); setStageId(plan.result!.stages[Math.max(0, index - 1)].id) }}><ArrowLeft size={16} />上一阶段</Button>{/* 48#3：状态归 Badge、按钮恒为动作语义——原先完成后文案变「已完成阅读」但 onClick 仍是重新保存并跳下一阶段，状态文案放在动作钮上双重误导 */}{progress[stageId]?.completed && <Badge tone="green"><Check size={13} />本阶段已完成</Badge>}<Button onClick={() => void completeAndContinue()} disabled={busy === 'reading'}>完成并继续<ArrowRight size={16} /></Button></div>
+          <div className="article-footer"><Button variant="secondary" disabled={plan.result.stages[0]?.id === stageId} onClick={() => { const index = plan.result!.stages.findIndex(item => item.id === stageId); setStageId(plan.result!.stages[Math.max(0, index - 1)].id) }}><ArrowLeft size={16} />上一阶段</Button>{/* 48#3：状态归 Badge、按钮恒为动作语义——原先完成后文案变「已完成阅读」但 onClick 仍是重新保存并跳下一阶段，状态文案放在动作钮上双重误导 */}{progress[stageId]?.completed && <Badge tone="green"><Check size={13} />本阶段已完成</Badge>}<Button variant="secondary" onClick={() => void completeAndContinue()} disabled={busy === 'reading'}>完成并下一阶段</Button><Button onClick={() => void practiceCurrentStage(true)} disabled={busy === 'reading' || !currentNode}>{currentReading.completed ? '针对本阶段练习' : '完成阅读并练习'}<ArrowRight size={16} /></Button></div>
         </article>}
         {tab === '资料' && <div className="chapter-resources"><h1>本方案关联资料</h1>{plan.result.resources.items.length ? plan.result.resources.items.map(item => <button key={item.materialId} disabled={busy === 'export'} onClick={() => void exportMaterial(item.materialId, item.title)}><FileText size={21} /><div><strong>{item.title}</strong><span>资料 #{item.materialId} · SHA-256 {item.sha256.slice(0, 16)}… · {busy === 'export' ? '正在等待选择保存位置…' : '点击导出原件'}</span></div><ArrowRight size={17} /></button>) : <div className="provider-empty"><FileText size={26} /><h2>本方案没有关联资料</h2><p>该方案生成时未附加辅助资料，讲义为通用讲解且不引用任何资料原文；需要按资料讲解时，在方案生成中勾选资料后重新生成。</p><Button onClick={() => onNavigate('generator')}>前往方案生成</Button></div>}</div>}
         {tab === '视频' && <div className="chapter-resources"><h1>本地音视频原件</h1><p>只显示当前用户实际导入的媒体，不展示演示视频或虚构课程关联。</p>{selectedMedia ? <><label>选择媒体原件<select value={selectedMedia.id} onChange={event => setMediaId(Number(event.target.value))}>{mediaMaterials.map(item => <option key={item.id} value={item.id}>{item.title} · {item.kind}</option>)}</select></label><MediaPlayer material={selectedMedia} /></> : <div className="provider-empty"><Video size={26} /><h2>尚未导入音视频</h2><p>请在资料库导入真实 MP4、WebM、MP3、WAV 等原件，再在这里预览。</p><Button onClick={() => onNavigate('library')}>前往资料库</Button></div>}</div>}

@@ -1788,6 +1788,21 @@ test('学习主线 M0：激励层默认隐藏且所有页面入口共用一个�
   assert.ok(defaults.includes('gameUIEnabled: false'))
 })
 
+test('学习路径：学后练习先保存阅读状态，结果页保留学习与复习出口', () => {
+  const app = stripLineComments(readSource('../src/App.tsx'))
+  const study = stripLineComments(readSource('../src/pages/StudyRoom.tsx'))
+  const practice = stripLineComments(readSource('../src/pages/Practice.tsx'))
+  const review = stripLineComments(readSource('../src/pages/Review.tsx'))
+  assert.ok(study.includes('if (markComplete && !currentReading.completed && !(await saveReading(true))) return'))
+  assert.ok(study.includes('onPractice(plan.id, stageId, currentNode.id)'))
+  assert.ok(app.includes("setPracticeTarget({ planId, stageId, nodeId, nonce: Date.now(), autoStart: true })"))
+  assert.ok(practice.includes('返回学习'))
+  assert.ok(practice.includes("onNavigate?.('review')"))
+  assert.ok(practice.includes('主观专项'))
+  assert.ok(practice.includes("setTab('subjective')"))
+  assert.ok(review.includes('LearningPath'))
+})
+
 test('学习主线 M2：自动目标跳过配置并复用真实讲义与练习生成链', () => {
   const app = stripLineComments(readSource('../src/App.tsx'))
   const practice = stripLineComments(readSource('../src/pages/Practice.tsx'))

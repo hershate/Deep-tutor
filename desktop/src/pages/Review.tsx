@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, Brain, CalendarClock, Check, ChevronRight, CircleAlert, CircleHelp, Clock3, Layers3, Plus, RotateCcw, Sparkles } from '../components/icons'
-import { Badge, Button, ConfirmDialog, EmptyState, hasOpenModal, Modal, ProgressBar, SectionHeader } from '../components/UI'
+import { Badge, Button, ConfirmDialog, EmptyState, hasOpenModal, LearningPath, Modal, ProgressBar, SectionHeader } from '../components/UI'
 import { backend, onBackendEvent, reportBackendError, type LearningPlan, backendErrorMessage } from '../backend/client'
 import { reviewBackend, type ReviewCard, type ReviewCardInput, type ReviewGrade, type ReviewHistoryEntry, type ReviewStats } from '../backend/review'
 import { clampToBytes } from '../limits'
+import type { PageId } from '../data'
 
 const emptyStats: ReviewStats = { dueToday: 0, retention: null, estimatedMinutes: 0, tomorrow: 0, calendar: [] }
 const emptyInput: ReviewCardInput = { front: '', back: '', tag: '', planId: null, nodeId: null }
@@ -19,7 +20,7 @@ const gradeHint = (card: ReviewCard | null, grade: ReviewGrade): string => {
   return `${Math.max(1, Math.round(days))} 天后`
 }
 
-export default function Review({ notify }: { notify: (message: string) => void }) {
+export default function Review({ notify, onNavigate }: { notify: (message: string) => void; onNavigate: (page: PageId) => void }) {
   const [card, setCard] = useState<ReviewCard | null>(null)
   const [loadError, setLoadError] = useState('')
   // P-038：统计是否真的读到过——首次读取失败时 stats 仍是 emptyStats
@@ -185,6 +186,7 @@ export default function Review({ notify }: { notify: (message: string) => void }
   return <div className="page review-page">
     {loadError && <div className="form-error" role="alert"><span>复习数据读取失败：{loadError}</span><Button variant="secondary" size="sm" onClick={() => { setLoadError(''); void refresh().catch(error => { setLoadError(backendErrorMessage(error)); reportBackendError(error) }) }}>重试</Button></div>}
     <div className="page-heading"><div><h1>记忆复习</h1><p>先努力回忆，再查看答案；每次反馈都会持久化并计算下次到期时间。</p></div><div className="heading-actions"><Button variant="secondary" onClick={() => setManageOpen(true)}>管理记忆卡</Button><Button onClick={() => edit()}><Plus size={17} />创建记忆卡</Button></div></div>
+    <LearningPath current="复习" onNavigate={step => { if (step !== '复习') onNavigate(step === '学习' ? 'study' : 'practice') }} />
     <div className="review-stats"><div><Layers3 size={20} /><span>今日待复习</span><strong>{statsLoaded ? stats.dueToday : '—'}<small>{statsLoaded ? '张' : ''}</small></strong></div><div><Brain size={20} /><span>历史反馈保持率</span><strong>{statsLoaded ? (stats.retention ?? '—') : '—'}<small>{statsLoaded && stats.retention !== null ? '%' : ''}</small></strong></div><div><Clock3 size={20} /><span>预计用时</span><strong>{statsLoaded ? stats.estimatedMinutes : '—'}<small>{statsLoaded ? '分钟' : ''}</small></strong></div><div><CalendarClock size={20} /><span>明日到期</span><strong>{statsLoaded ? stats.tomorrow : '—'}<small>{statsLoaded ? '张' : ''}</small></strong></div></div>
     <div className="review-layout">
       <section className="review-workspace">

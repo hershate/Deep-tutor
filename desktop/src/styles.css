@@ -195,6 +195,14 @@ kbd { padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; bac
 .page-heading p { margin: 0; max-width: 72ch; font-size: 14px; color: var(--text-secondary); }
 .page-heading .date-line { color: var(--accent); font-size: 12px; letter-spacing: .13em; font-weight: 750; margin-bottom: 8px; text-transform: uppercase; }
 .heading-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.learning-path { display: flex; align-items: center; gap: 4px; width: fit-content; margin: -8px 0 20px; padding: 4px 6px; border-radius: 10px; background: var(--surface-soft); }
+.learning-path > span { display: inline-flex; align-items: center; gap: 4px; }
+.learning-path i { color: var(--muted); font-style: normal; }
+.learning-path button { min-height: 36px; padding: 5px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; }
+.learning-path button:hover { color: var(--accent); }
+.learning-path button.active { background: var(--surface); color: var(--accent); font-weight: 700; }
+.question-type-presets { display: flex; justify-content: flex-end; gap: 6px; }
+.study-page > .learning-path { margin: 10px 16px 0; }
 .demo-note { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 24px; color: var(--muted); font-size: 12px; }
 
 .btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid transparent; border-radius: 9px; padding: 0 17px; font-weight: 680; font-size: 14px; white-space: nowrap; transition: transform .16s ease, background .16s ease, border-color .16s ease, color .16s ease; }

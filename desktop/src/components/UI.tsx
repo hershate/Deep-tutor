@@ -116,6 +116,10 @@ export function SectionHeader({ title, description, action }: { title: string; d
   return <div className="section-header"><div><h2>{title}</h2>{description && <p>{description}</p>}</div>{action}</div>
 }
 
+export function LearningPath({ current, onNavigate }: { current: '学习' | '练习' | '复习'; onNavigate: (step: '学习' | '练习' | '复习') => void }) {
+  return <nav className="learning-path" aria-label="学习路径">{(["学习", "练习", "复习"] as const).map((step, index) => <span key={step}>{index > 0 && <i aria-hidden="true">›</i>}<button className={current === step ? 'active' : ''} aria-current={current === step ? 'step' : undefined} onClick={() => onNavigate(step)}>{step}</button></span>)}</nav>
+}
+
 export function Toggle({ checked, onChange, label, description, disabled }: { checked: boolean; onChange: (value: boolean) => void; label: string; description?: string; disabled?: boolean }) {
   const id = useId()
   // 43#8：disabled 透传——IPC 写入进行中开关可点但被 busy 守卫静默吞掉，
