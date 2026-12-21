@@ -36,8 +36,8 @@ import { applyAccountTheme, cacheTheme } from './theme'
 import { reportsBackend } from './backend/reports'
 import type { FocusSession } from './backend/reports'
 import type { PracticeTarget } from './backend/practice'
-import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage, workspaceLandingPage } from './navigation'
-import type { PrimaryNavigationId } from './navigation'
+import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage, workspaceLandingPage, createNavigationContext, navigationContextForWorkspace } from './navigation'
+import type { PrimaryNavigationId, StudyTarget, MapFocus, ReportTarget } from './navigation'
 import { useProviderGate } from './backend/useProviderGate'
 
 const StudyRoom = lazy(() => import('./pages/StudyRoom'))
@@ -106,15 +106,18 @@ export default function App() {
   const setProjects = (value: Project[] | ((current: Project[]) => Project[])) => replaceCollection('projects', value)
   const setPreferences = (value: AppSnapshot['preferences'] | ((current: AppSnapshot['preferences']) => AppSnapshot['preferences'])) => replaceCollection('preferences', value)
   const [mobileNav, setMobileNav] = useState(false)
-  const [studyTarget, setStudyTarget] = useState<{ planId: string; stageId: string; nonce: number; autoStart?: boolean } | null>(null)
-  const [practiceTarget, setPracticeTarget] = useState<PracticeTarget | null>(null)
-  const [mapPlanId, setMapPlanId] = useState<string | null>(null)
-  // P-138：学习报告按方案打开时的查看目标——计划页据此显示所点方案，
-  // 而不是 adopted-first 的当前采用方案
-  const [planTarget, setPlanTarget] = useState<string | null>(null)
-  const [reportTarget, setReportTarget] = useState<{ planId: string; stageId: string } | null>(null)
-  // 120#5：全局搜索节点结果的地图定位目标（nonce 支持同一节点重复点击）
-  const [mapNodeTarget, setMapNodeTarget] = useState<{ planId: string; nodeId: string; nonce: number; view?: 'tree' | 'network'; questionId?: number; bankItemId?: number } | null>(null)
+  const [navigationContext, setNavigationContext] = useState(() => createNavigationContext(workspaceId))
+  const currentNavigation = navigationContextForWorkspace(workspaceId, navigationContext)
+  const { studyTarget, practiceTarget, mapPlanId, mapNodeTarget, planTarget, reportTarget } = currentNavigation
+  const setStudyTarget = (studyTarget: StudyTarget | null) => setNavigationContext(current => ({ ...current, studyTarget }))
+  const setPracticeTarget = (practiceTarget: PracticeTarget | null) => setNavigationContext(current => ({ ...current, practiceTarget }))
+  const setMapPlanId = (mapPlanId: string | null) => setNavigationContext(current => ({ ...current, mapPlanId }))
+  const setMapNodeTarget = (mapNodeTarget: MapFocus | null) => setNavigationContext(current => ({ ...current, mapNodeTarget }))
+  const setPlanTarget = (planTarget: string | null) => setNavigationContext(current => ({ ...current, planTarget }))
+  const setReportTarget = (reportTarget: ReportTarget | null) => setNavigationContext(current => ({ ...current, reportTarget }))
+  useEffect(() => {
+    setNavigationContext(current => navigationContextForWorkspace(workspaceId, current))
+  }, [workspaceId])
   // 150#7：方案生成页的输入草稿槽——「前往方舟智核」会离页，
   // 组件本地 state 随之丢失（目标/基础/日期/里程碑与资料勾选全清）。
   // 用 ref 承载：逐字输入不触发 App 重渲染，离页再回来时按草稿恢复
@@ -623,6 +626,12 @@ export default function App() {
     }
     navigate(target.page)
   }
+  const runCommandAction = (command: 'review' | 'continue') => {
+    setModal(null)
+    if (command === 'review') navigate('review')
+    else if (homeNextAction && homeNextAction.action !== 'free') openNextAction(homeNextAction)
+    else navigate('study')
+  }
   const renderTeacher = (target: PageId) => <TeacherSnapshotPage page={target} gate={providerGate} onNavigate={navigate} notify={notify} setNotes={setNotes} onImportNotes={importNotes} onboarding={homeNextAction?.state === 'provider_missing' || homeNextAction?.state === 'plan_missing'} onProactiveGenerationChange={enabled => setPreferences(current => ({ ...current, proactiveGeneration: enabled }))} />
   const renderSettings = (advancedTab?: 'providers' | 'integrations') => <SettingsSnapshotPage preferences={preferences} setPreferences={setPreferences} onImport={importAll} onReset={resetAll} notify={notify} advancedTab={advancedTab} />
   const renderPage = () => {
@@ -708,7 +717,7 @@ export default function App() {
     </aside>
 
     <div className="app-main">
-      <header className="topbar"><div className="topbar-left"><IconButton label="打开导航" className="mobile-menu" onClick={() => setMobileNav(true)}><Menu size={20} /></IconButton><button className="global-search" onClick={() => openAppModal('search')}><Search size={17} /><span>搜索课程、笔记或知识节点…</span><kbd>Ctrl + K</kbd></button></div><div className="topbar-actions"><button className="quick-add" onClick={() => openAppModal('quick')}><Plus size={18} /><span>快速记录</span></button><IconButton label={preferences.theme === 'light' ? '切换深色模式' : '切换明亮模式'} onClick={() => setPreferences(current => ({ ...current, theme: current.theme === 'light' ? 'dark' : 'light' }))}  /* 35#5：updater 形态——渲染闭包整对象会被排队写入整体覆盖（32#13 同型） */>{preferences.theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</IconButton><IconButton label="活动中心" className="notification-button" onClick={() => { setActivityTab('notifications'); openAppModal('activity') }}><Bell size={18} />{notifications && notifications.unreadCount > 0 && <i>{notifications.unreadCount}</i>}</IconButton><Button variant="secondary" size="sm" className="ask-agent" onClick={() => providerGate.ready ? navigate('agent') : navigate('providers')} title={modelTasks > 0 ? `${modelTasks} 个模型请求进行中（Agent 每步模型调用同时计数），点击打开方舟老师；运行中的任务可在 Agent 任务中心查看或取消` : undefined}>{modelTasks > 0 && <span className="live-dot" aria-hidden="true" />}<Sparkles size={16} />问知舟</Button></div></header>
+      <header className="topbar"><div className="topbar-left"><IconButton label="打开导航" className="mobile-menu" onClick={() => setMobileNav(true)}><Menu size={20} /></IconButton><button className="global-search" onClick={() => openAppModal('search')}><Search size={17} /><span>搜索、新建或继续…</span><kbd>Ctrl + K</kbd></button></div><div className="topbar-actions"><button className="quick-add" onClick={() => openAppModal('quick')}><Plus size={18} /><span>快速记录</span></button><IconButton label={preferences.theme === 'light' ? '切换深色模式' : '切换明亮模式'} onClick={() => setPreferences(current => ({ ...current, theme: current.theme === 'light' ? 'dark' : 'light' }))}  /* 35#5：updater 形态——渲染闭包整对象会被排队写入整体覆盖（32#13 同型） */>{preferences.theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</IconButton><IconButton label="活动中心" className="notification-button" onClick={() => { setActivityTab('notifications'); openAppModal('activity') }}><Bell size={18} />{notifications && notifications.unreadCount > 0 && <i>{notifications.unreadCount}</i>}</IconButton><Button variant="secondary" size="sm" className="ask-agent" onClick={() => providerGate.ready ? navigate('agent') : navigate('providers')} title={modelTasks > 0 ? `${modelTasks} 个模型请求进行中（Agent 每步模型调用同时计数），点击打开方舟老师；运行中的任务可在 Agent 任务中心查看或取消` : undefined}>{modelTasks > 0 && <span className="live-dot" aria-hidden="true" />}<Sparkles size={16} />问知舟</Button></div></header>
       {/* P-001：数据目录缺失提示的全局横幅——启动错误页与设置页之外的
           正常运行路径也要能看到，否则用户只见到一个空工作区 */}
       <DataDirectoryNotice onOpenSettings={() => navigate('settings')} />
@@ -720,11 +729,13 @@ export default function App() {
     <nav className="mobile-bottom-nav" aria-label="移动端快捷导航"><button className={page === 'today' ? 'active' : ''} aria-current={page === 'today' ? 'page' : undefined} onClick={() => navigate('today')}><Home size={20} /><span>今日</span></button><button className={primaryForPage(page) === 'learning' ? 'active' : ''} onClick={() => activatePrimary('learning')}><BookOpen size={20} /><span>学习</span></button><button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar"><Menu size={20} /><span>全部</span></button></nav>
 
 
-    <SearchLayer open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} gameUIEnabled={gameUIEnabled} />
-    <Modal open={modal === 'quick'} onClose={() => setModal(null)} title="快速记录">
+    <SearchLayer open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} onOpenQuick={(type = '任务') => { setQuickType(type); setModal('quick') }} onCommand={runCommandAction} gameUIEnabled={gameUIEnabled} />
+    <Modal open={modal === 'quick'} onClose={() => setModal(null)} title="搜索与快速记录">
+      <div className="command-mode" aria-label="操作模式"><button onClick={() => setModal('search')}>搜索</button><button className="active" aria-pressed="true">快速记录</button></div>
       <div className="form-stack"><div className="segmented">{['任务', '笔记'].map(item => <button className={quickType === item ? 'active' : ''} aria-pressed={quickType === item} key={item} onClick={() => setQuickType(item)}>{item}</button>)}</div><label>{quickType === '任务' ? '要做什么？' : '想记下什么？'}<input autoFocus value={quickTitle} onChange={e => setQuickTitle(clampToBytes(e.target.value, 500))} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void addQuick() }} placeholder={quickType === '任务' ? '例如：复习递归错题' : '例如：先验概率决定判断的起点'} /></label><p className="form-help">{quickType === '任务' ? '将加入今日任务，之后可在共育航线中调整。' : '将保存到共学笔记，标签为「复盘」。'}</p><Button onClick={() => void addQuick()} disabled={quickBusy || !quickTitle.trim()}>{quickBusy ? '正在保存…' : `保存${quickType}`}</Button></div>
     </Modal>
     <Modal open={modal === 'activity'} onClose={() => setModal(null)} title="活动中心">
+      {importProgress && <div className="activity-inline-progress" role="status"><LoaderCircle size={16} className="spin" /><span>{importProgress}</span><small>离开本页不会取消导入</small></div>}
       <div className="segmented activity-tabs"><button className={activityTab === 'notifications' ? 'active' : ''} aria-pressed={activityTab === 'notifications'} onClick={() => setActivityTab('notifications')}>通知与提醒</button><button className={activityTab === 'tasks' ? 'active' : ''} aria-pressed={activityTab === 'tasks'} onClick={() => setActivityTab('tasks')}>Agent 任务{modelTasks > 0 ? `（${modelTasks}）` : ''}</button></div>
       {activityTab === 'notifications' ? <>
         {notificationsError && <div className="form-error" role="alert"><span>{notificationsError}</span><Button variant="ghost" size="sm" onClick={() => { setNotificationsError(''); void loadNotifications() }}>重新读取</Button></div>}
@@ -754,7 +765,7 @@ export default function App() {
     {/* P-122：导入进度胶囊与 toast 栈原共用同一固定锚点，同时出现时完全重叠；
         两者同放入底部固定容器纵向排列（胶囊在下、toast 在上） */}
     <div className="bottom-overlay">
-      {importProgress && <div className="import-progress" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" />{importProgress}</div>}
+      {importProgress && modal !== 'activity' && <div className="import-progress" role="status" aria-live="polite"><LoaderCircle size={15} className="spin" />{importProgress}</div>}
       <ToastStack toasts={toasts} onClose={dismissToast} />
     </div>
   </div>
@@ -885,10 +896,12 @@ function FocusLayer({ session, tasks, busy, loading = false, onToggle, onFinish,
 
 // 全局搜索独立组件（14#11）：输入 state 只重渲染弹层，
 // 击键不再整页 reconcile
-function SearchLayer({ open, onClose, onOpenResult, gameUIEnabled }: {
+function SearchLayer({ open, onClose, onOpenResult, onOpenQuick, onCommand, gameUIEnabled }: {
   open: boolean
   onClose: () => void
   onOpenResult: (result: SearchResult) => void
+  onOpenQuick: (type?: '任务' | '笔记') => void
+  onCommand: (command: 'review' | 'continue') => void
   gameUIEnabled: boolean
 }) {
   const [query, setQuery] = useState('')
@@ -927,9 +940,10 @@ function SearchLayer({ open, onClose, onOpenResult, gameUIEnabled }: {
     else if (event.key === 'ArrowUp') { event.preventDefault(); setActiveIndex(index => (index - 1 + results.length) % results.length) }
     else if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); openResult(results[activeIndex] ?? results[0]) }
   }
-  return <Modal open={open} onClose={() => { onClose(); setQuery('') }} title="全局搜索">
+  return <Modal open={open} onClose={() => { onClose(); setQuery('') }} title="搜索与快速记录">
+    <div className="command-mode" aria-label="操作模式"><button className="active" aria-pressed="true">搜索</button><button onClick={() => onOpenQuick()}>快速记录</button></div>
     <div className="command-search"><Search size={20} /><input autoFocus role="combobox" aria-label="全局搜索" aria-expanded={results.length > 0} aria-controls="global-search-results" aria-autocomplete="list" aria-activedescendant={activeResult ? `global-search-option-${activeIndex}` : undefined} value={query} onChange={e => setQuery(clampToBytes(e.target.value, 200))} onKeyDown={onKeyDown} placeholder="输入页面、笔记、任务或知识节点…" /></div>{/* 120#12：结果数变化对读屏可见（焦点留在输入框，↑↓/Enter 键盘导航可发现）。121#10：live region 常驻只变文本——region 与内容同挂载的首播（0→N）常被读屏静默；空查询（quickPages 快捷入口）不播计数。P-161：补播当前选中项——aria-activedescendant 并非所有读屏都播报 */}
     <span className="visually-hidden" aria-live="polite">{query.trim() ? `${results.length} 条结果，↑↓ 选择，Enter 打开${activeResult ? `，当前选中「${activeResult.title}」` : ''}` : ''}</span>
-    <div className="command-results" id="global-search-results" role={results.length ? 'listbox' : undefined} aria-label="搜索结果">{results.length ? results.map((result, index) => <button key={`${result.kind}-${result.id}`} id={`global-search-option-${index}`} role="option" aria-selected={index === activeIndex} className={index === activeIndex ? 'active' : ''} onMouseEnter={() => setActiveIndex(index)} onClick={() => openResult(result)}><SearchResultIcon kind={result.kind} /><div><strong><Highlight text={result.title} query={query} /></strong><span>{result.subtitle}</span></div><span aria-hidden="true">↵</span></button>) : <div className="search-empty" role={error ? 'alert' : undefined}>{searching ? '正在检索真实工作区…' : error || '没有找到匹配结果，请尝试其他关键词。'}</div>}</div><div className="command-hint"><Command size={14} />支持搜索功能、笔记、资料、方案、任务、项目与知识节点；↑↓ 选择、Enter 打开、Esc 关闭</div>
+    <div className="command-results" id="global-search-results" role={results.length ? 'listbox' : undefined} aria-label="搜索结果">{results.length ? results.map((result, index) => <button key={`${result.kind}-${result.id}`} id={`global-search-option-${index}`} role="option" aria-selected={index === activeIndex} className={index === activeIndex ? 'active' : ''} onMouseEnter={() => setActiveIndex(index)} onClick={() => openResult(result)}><SearchResultIcon kind={result.kind} /><div><strong><Highlight text={result.title} query={query} /></strong><span>{result.subtitle}</span></div><span aria-hidden="true">↵</span></button>) : <div className="search-empty" role={error ? 'alert' : undefined}>{searching ? '正在检索真实工作区…' : error || '没有找到匹配结果，请尝试其他关键词。'}</div>}</div>{!query.trim() && <div className="command-quick-actions" aria-label="快捷操作"><button onClick={() => onOpenQuick('任务')}><Plus size={15} />新建任务</button><button onClick={() => onOpenQuick('笔记')}><FileText size={15} />新建笔记</button><button onClick={() => onCommand('review')}><BookOpen size={15} />开始复习</button><button onClick={() => onCommand('continue')}><Play size={15} />继续学习</button></div>}<div className="command-hint"><Command size={14} />搜索全部真实内容，也可直接新建或继续学习。↑↓ 选择、Enter 打开、Esc 关闭</div>
   </Modal>
 }

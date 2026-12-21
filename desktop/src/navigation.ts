@@ -1,4 +1,26 @@
 import type { PageId } from './data'
+import type { PracticeTarget } from './backend/practice'
+
+export type StudyTarget = { planId: string; stageId: string; nonce: number; autoStart?: boolean }
+export type MapFocus = { planId: string; nodeId: string; nonce: number; view?: 'tree' | 'network'; questionId?: number; bankItemId?: number }
+export type ReportTarget = { planId: string; stageId: string }
+export type LearningNavigationContext = {
+  workspaceId: number
+  studyTarget: StudyTarget | null
+  practiceTarget: PracticeTarget | null
+  mapPlanId: string | null
+  mapNodeTarget: MapFocus | null
+  planTarget: string | null
+  reportTarget: ReportTarget | null
+}
+
+export function createNavigationContext(workspaceId: number): LearningNavigationContext {
+  return { workspaceId, studyTarget: null, practiceTarget: null, mapPlanId: null, mapNodeTarget: null, planTarget: null, reportTarget: null }
+}
+
+export function navigationContextForWorkspace(workspaceId: number, current: LearningNavigationContext): LearningNavigationContext {
+  return current.workspaceId === workspaceId ? current : createNavigationContext(workspaceId)
+}
 
 export type PrimaryNavigationId = 'mentor' | 'today' | 'learning' | 'growth' | 'forum'
 export type NavigationItem = { page: PageId; label: string }

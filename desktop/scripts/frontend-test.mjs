@@ -28,7 +28,7 @@ import { EMPTY_RATE_VALUES, editRateDraft, hasSavedRate, rateDisplayValues, rate
 import { deliversTo, pluginSetShrunk, subscriptionTargetsInternalNamespace } from '../src/pluginEventScope.ts'
 import { guardAppSnapshot, SNAPSHOT_INCOMPATIBLE_MESSAGE } from '../src/backend/appSnapshot.ts'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES, TRANSIENT_RETRY_DELAY_MS } from '../src/backend/transientRetry.ts'
-import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage, primaryNavigation, tutorSessionTitles, workspaceLandingPage } from '../src/navigation.ts'
+import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage, primaryNavigation, tutorSessionTitles, workspaceLandingPage, createNavigationContext, navigationContextForWorkspace } from '../src/navigation.ts'
 import { achievementSummary, buildAchievements } from '../src/game/achievements.ts'
 import { characterCatalog, characterLoreSource, characterSkillCounts, loreChapters, parseCharacterLore, realmRules } from '../src/game/characterCatalog.ts'
 import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
@@ -1341,6 +1341,16 @@ test('分层导航：主入口直接恢复工作区，并避开已隐藏的激�
   assert.equal(workspaceLandingPage(mentor, 'wiki'), 'wiki')
 })
 
+test('学习导航上下文按工作区隔离，同工作区保留引用', () => {
+  const initial = createNavigationContext(1)
+  const targeted = { ...initial, studyTarget: { planId: 'plan-1', stageId: 'stage-1', nonce: 1 }, mapPlanId: 'plan-1' }
+  assert.strictEqual(navigationContextForWorkspace(1, targeted), targeted)
+  const switched = navigationContextForWorkspace(2, targeted)
+  assert.deepEqual(switched, createNavigationContext(2))
+  assert.equal(switched.studyTarget, null)
+  assert.equal(switched.mapPlanId, null)
+})
+
 test('界面整理：重复入口合并，模型扩展收进设置，今日统计迁入报告', () => {
   const app = stripLineComments(readSource('../src/App.tsx'))
   const settings = stripLineComments(readSource('../src/pages/Settings.tsx'))
@@ -1350,6 +1360,10 @@ test('界面整理：重复入口合并，模型扩展收进设置，今日统�
   assert.ok(app.includes("providerGate.ready ? navigate('agent') : navigate('providers')"))
   assert.ok(app.includes('title="活动中心"'))
   assert.ok(app.includes('<AgentTaskCenter notify={notify} />'))
+  assert.ok(app.includes('搜索与快速记录'))
+  assert.ok(app.includes('onCommand={runCommandAction}'))
+  assert.ok(app.includes('activity-inline-progress'))
+  assert.ok(app.includes('navigationContextForWorkspace'))
   assert.ok(!app.includes('goal-switch'))
   assert.ok(app.includes('mobile-bottom-nav'))
   assert.ok(!app.includes('openMobilePrimary'))

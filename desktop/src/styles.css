@@ -1050,9 +1050,17 @@ td strong { color: var(--text); }
 .maintenance-confirm > p { font-size: 14px; }
 
 /* Global search, tasks, focus */
+.command-mode { display: inline-flex; gap: 3px; margin-bottom: 14px; padding: 3px; border-radius: 10px; background: var(--surface-soft); }
+.command-mode button { min-height: 36px; padding: 6px 13px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
+.command-mode button.active { background: var(--surface-raised); color: var(--accent); font-weight: 650; }
+.command-quick-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.command-quick-actions button { min-height: 40px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-secondary); font-size: 12px; }
+.command-quick-actions button:hover { border-color: var(--accent); color: var(--accent); }
+.activity-inline-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; padding: 11px 12px; border-radius: 9px; background: var(--surface-soft); color: var(--text-secondary); font-size: 13px; }
+.activity-inline-progress small { margin-left: auto; color: var(--muted); }
 .command-search { display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-raised); color: var(--muted); }
 .command-search input { min-height: 50px; padding: 0; border: 0; background: transparent; box-shadow: none; }
-.command-results { display: grid; margin-top: 12px; }
+.command-results { display: grid; max-height: min(48dvh, 480px); margin-top: 12px; overflow-y: auto; }
 .command-results > button { display: flex; align-items: center; gap: 11px; min-height: 58px; padding: 9px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
 .command-results > button:hover { background: var(--surface-soft); }
 /* 121#4：键盘导航高亮——.active 类自 20#9 引入起无规则，↑↓ 移动的
