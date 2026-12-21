@@ -650,10 +650,10 @@ export default function App() {
       case 'map': return <KnowledgeMap onNavigate={navigate} notify={notify} initialPlanId={mapPlanId} focusTarget={mapNodeTarget} onFocusConsumed={() => setMapNodeTarget(null)} onStudy={(planId, stageId) => { setStudyTarget({ planId, stageId, nonce: Date.now() }); navigate('study') }} onPractice={(planId, stageId, nodeId) => { setPracticeTarget({ planId, stageId, nodeId, nonce: Date.now() }); navigate('practice') }} />
       case 'practice': return <Practice notify={notify} target={practiceTarget} onTargetConsumed={() => setPracticeTarget(null)} onNavigate={navigate} onStudy={(planId, stageId) => { setStudyTarget({ planId, stageId, nonce: Date.now() }); navigate('study') }} onOpenNetwork={(questionId, planId) => { setMapPlanId(planId); setMapNodeTarget({ planId, nodeId: '', nonce: Date.now(), view: 'network', questionId }); navigate('map') }} />
       case 'review': return <Review notify={notify} onNavigate={navigate} />
-      case 'dungeon': return <Dungeon notify={notify} />
-      case 'gacha': return <GachaShop notify={notify} />
+      case 'dungeon': return <Dungeon notify={notify} onNavigate={navigate} />
+      case 'gacha': return <GachaShop notify={notify} onNavigate={navigate} />
       case 'collection': return <Collection notify={notify} onNavigate={navigate} />
-      case 'nursery': return <Nursery notify={notify} />
+      case 'nursery': return <Nursery notify={notify} onNavigate={navigate} />
       case 'projects': return <Projects projects={projects} setProjects={setProjects} onNavigateMap={planId => { setMapPlanId(planId); navigate('map') }} notify={notify} />
       case 'reports': return <Reports notify={notify} target={reportTarget} onTargetConsumed={() => setReportTarget(null)} onOpenPlan={planId => { setPlanTarget(planId); navigate('plan') }} activity={homeSummary} />
       case 'community': return <Community notify={notify} onNavigate={navigate} gameUIEnabled={gameUIEnabled} />

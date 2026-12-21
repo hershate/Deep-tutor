@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, CircleAlert, LoaderCircle, RefreshCw } from '../components/icons'
-import { Badge, Button, ConfirmDialog, EmptyState, ProgressBar, SectionHeader } from '../components/UI'
+import { Badge, Button, ConfirmDialog, EmptyState, GameWorkspaceNav, ProgressBar, SectionHeader } from '../components/UI'
+import type { PageId } from '../data'
 import { backendErrorMessage, deltaThrottle, expectedOutcomeHint, onBackendEvent, reportBackendError } from '../backend/client'
 import { localId } from '../ids'
 import type { QuestionSubject } from '../backend/practice'
@@ -19,7 +20,7 @@ const layerKindNames: Record<string, string> = {
   normal: '普通层', reward: '奖励关', punish: '挑战关', absolute: '绝对限定',
 }
 
-export default function Dungeon({ notify }: { notify: (message: string) => void }) {
+export default function Dungeon({ notify, onNavigate }: { notify: (message: string) => void; onNavigate: (page: PageId) => void }) {
   const [dungeon, setDungeon] = useState<DungeonState | null>(null)
   const [overview, setOverview] = useState<GameOverview | null>(null)
   const [detail, setDetail] = useState<PracticeDetail | null>(null)
@@ -231,7 +232,7 @@ export default function Dungeon({ notify }: { notify: (message: string) => void 
       : `第 ${Math.min(run.currentLayer, run.totalLayers)}/${run.totalLayers} 层 · ${layerKindNames[run.layerKind] ?? run.layerKind}`
     : ''
 
-  return <div className="page dungeon-page">
+  return <div className="page dungeon-page"><GameWorkspaceNav current="dungeon" onNavigate={onNavigate} />
     <GamePageHeading title="秘境闯关" description="3 层随机题组检验真实掌握；答错扣生命，通关获得能量，错题自动回到学习闭环。" currencies={overview?.currencies} actions={<div className="heading-actions"><Badge tone="blue">{petLineNames[run?.line ?? startLine] ?? run?.line ?? startLine}线</Badge><Button variant="secondary" size="sm" onClick={refresh}><RefreshCw size={15} />刷新</Button></div>} />
     {loadError && <div className="form-error" role="alert"><CircleAlert size={16} />{loadError}<Button variant="ghost" size="sm" onClick={refresh}><RefreshCw size={14} />重试</Button></div>}
     {!dungeon && !loadError && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取秘境状态…</div>}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, CircleAlert, Download, LoaderCircle, RefreshCw, Search, ShieldCheck, Sparkles, X } from '../components/icons'
-import { Badge, Button, ConfirmDialog, EmptyState, Modal, RevealExport, SectionHeader } from '../components/UI'
+import { Badge, Button, ConfirmDialog, EmptyState, GameWorkspaceNav, Modal, RevealExport, SectionHeader } from '../components/UI'
+import type { PageId } from '../data'
 import { GamePageHeading, GameTabs, acquiredViaName, starLabel } from '../components/GameUI'
 import { backendErrorMessage, expectedOutcomeHint, reportBackendError } from '../backend/client'
 import { localId } from '../ids'
@@ -10,7 +11,7 @@ import type { GachaHistoryEntry, GachaPoolView, GameCurrencies, InventoryItem, S
 const tabs = ['祈愿', '商店', '装备背包', '抽取历史']
 type Confirmation = { kind: 'pull'; pool: 'standard' | 'banner'; pulls: 1 | 10 } | { kind: 'buy'; entry: ShopEntry }
 
-export default function GachaShop({ notify }: { notify: (message: string) => void }) {
+export default function GachaShop({ notify, onNavigate }: { notify: (message: string) => void; onNavigate: (page: PageId) => void }) {
   const [inventory, setInventory] = useState<InventoryItem[] | null>(null)
   const [history, setHistory] = useState<GachaHistoryEntry[]>([])
   const [shop, setShop] = useState<ShopView | null>(null)
@@ -128,7 +129,7 @@ export default function GachaShop({ notify }: { notify: (message: string) => voi
     ? `将从${confirmation.pool === 'banner' ? '限定池' : '常驻池'}抽取 ${confirmation.pulls} 次，消耗 ${confirmation.pulls === 10 ? 900 : 100} 能量；结果按本地种子生成并逐抽落库。`
     : confirmation?.kind === 'buy' ? `购买 ${confirmation.entry.name}（${starLabel(confirmation.entry.stars)}），消耗 ${confirmation.entry.cost} 能量；${confirmation.entry.effectText}。` : ''
 
-  return <div className="page gacha-page">
+  return <div className="page gacha-page"><GameWorkspaceNav current="gacha" onNavigate={onNavigate} />
     <GamePageHeading title="祈愿与商店" description="能量只能来自真实学习、复习、专注与秘境。概率公开、结果可复现，无任何充值入口。" currencies={currencies ?? undefined} actions={<Button variant="secondary" size="sm" onClick={() => void loadAll()}><RefreshCw size={15} />刷新</Button>} />
     {loadError && <div className="form-error" role="alert"><CircleAlert size={16} /><span>{loadError}</span><Button variant="ghost" size="sm" onClick={() => void loadAll()}>重新读取</Button></div>}
     {!inventory && !loadError && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取祈愿、装备与历史…</div>}

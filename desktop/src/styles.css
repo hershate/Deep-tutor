@@ -195,6 +195,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; bac
 .page-heading p { margin: 0; max-width: 72ch; font-size: 14px; color: var(--text-secondary); }
 .page-heading .date-line { color: var(--accent); font-size: 12px; letter-spacing: .13em; font-weight: 750; margin-bottom: 8px; text-transform: uppercase; }
 .heading-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.game-workspace-nav { display: flex; gap: 4px; width: fit-content; max-width: 100%; margin-bottom: 20px; padding: 4px; overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+.game-workspace-nav button { min-height: 40px; flex: 0 0 auto; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px; }
+.game-workspace-nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 .learning-path { display: flex; align-items: center; gap: 4px; width: fit-content; margin: -8px 0 20px; padding: 4px 6px; border-radius: 10px; background: var(--surface-soft); }
 .learning-path > span { display: inline-flex; align-items: center; gap: 4px; }
 .learning-path i { color: var(--muted); font-style: normal; }
@@ -595,6 +598,11 @@ kind 如需专属色须在此显式定义，否则回落默认边框 */
 .note-quick button { min-height: 32px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--accent); font-size: 12px; }
 
 /* Knowledge map */
+.settings-content[data-active-group="0"] > [data-settings-group]:not([data-settings-group="0"]),
+.settings-content[data-active-group="1"] > [data-settings-group]:not([data-settings-group="1"]),
+.settings-content[data-active-group="2"] > [data-settings-group]:not([data-settings-group="2"]),
+.settings-content[data-active-group="3"] > [data-settings-group]:not([data-settings-group="3"]) { display: none; }
+.settings-nav > button.active { background: var(--accent-soft); color: var(--accent); }
 .report-method summary { cursor: pointer; color: var(--text-secondary); }
 .report-method > span { display: block; margin-top: 8px; }
 .project-journey { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: -6px 0 18px; color: var(--muted); font-size: 12px; }
@@ -817,6 +825,9 @@ kind 如需专属色须在此显式定义，否则回落默认边框 */
 .review-grade .grade-hard { color: var(--warning-strong); }
 .review-grade .grade-good, .review-grade .grade-easy { color: var(--accent); }
 .review-side { display: grid; gap: 20px; align-content: start; }
+.review-history-summary { padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text-secondary); font-size: 12px; }
+.review-history-summary summary { cursor: pointer; color: var(--accent); }
+.review-history-summary p { margin: 8px 0 0; }
 .review-side > .surface { padding: 22px; }
 .review-calendar { height: 145px; display: flex; align-items: flex-end; gap: 7px; }
 .review-calendar > div { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; }

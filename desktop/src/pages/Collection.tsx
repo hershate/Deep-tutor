@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, CheckCircle2, CircleAlert, LoaderCircle, RefreshCw, Sparkles, Trophy, Zap } from '../components/icons'
-import { Badge, Button, EmptyState, Modal, ProgressBar, SectionHeader } from '../components/UI'
+import { Badge, Button, EmptyState, GameWorkspaceNav, Modal, ProgressBar, SectionHeader } from '../components/UI'
 import { CurrencyBar, GamePageHeading, GameTabs, LoreMarkdown, levelCap, petLineNames, petStatusName, sourceName } from '../components/GameUI'
 import { PetStage, derivePetMood } from '../game/presentation'
 import { achievementSummary, buildAchievements } from '../game/achievements'
@@ -106,7 +106,7 @@ export default function Collection({ notify, onNavigate }: { notify: (message: s
       .finally(() => setLoadingMore(false))
   }
 
-  return <div className="page collection-page">
+  return <div className="page collection-page"><GameWorkspaceNav current="collection" onNavigate={onNavigate} />
     <GamePageHeading title="图鉴与成就" description="每一次收集都对应真实学习与挑战记录；成就按当前存档即时推导。" currencies={overview?.currencies} actions={<Button variant="secondary" size="sm" onClick={() => { void load(); notify('已重新读取当前存档') }}><RefreshCw size={15} />刷新存档</Button>} />
     {error && <div className="form-error" role="alert"><CircleAlert size={16} /><span>{error}</span><Button variant="ghost" size="sm" onClick={() => void load()}>重新读取</Button></div>}
     {!overview && !error && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在打开伙伴图鉴与真实账本…</div>}

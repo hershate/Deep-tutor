@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, RefreshCw, Sparkles } from '../components/icons'
-import { Badge, Button, ConfirmDialog, EmptyState, SectionHeader } from '../components/UI'
+import { Badge, Button, ConfirmDialog, EmptyState, GameWorkspaceNav, SectionHeader } from '../components/UI'
+import type { PageId } from '../data'
 import { GamePageHeading, GameTabs, PetStatusMeters, levelCap, levelUpCost, petLineNames, petStatusName } from '../components/GameUI'
 import { PetStage, derivePetMood } from '../game/presentation'
 import { backendErrorMessage, reportBackendError, expectedOutcomeHint, onBackendEvent, deltaThrottle } from '../backend/client'
@@ -11,7 +12,7 @@ import type { CareerEntry, GameOverview, PetSkill } from '../backend/game'
 
 const tabs = ['伙伴养成', '技能携带', '转职与形象']
 
-export default function Nursery({ notify }: { notify: (message: string) => void }) {
+export default function Nursery({ notify, onNavigate }: { notify: (message: string) => void; onNavigate: (page: PageId) => void }) {
   const [overview, setOverview] = useState<GameOverview | null>(null)
   const [careers, setCareers] = useState<CareerEntry[] | null>(null)
   const [selectedLine, setSelectedLine] = useState<QuestionSubject>('chinese')
@@ -170,7 +171,7 @@ export default function Nursery({ notify }: { notify: (message: string) => void 
     setAppearanceDraft(Object.fromEntries((overview?.appearanceRules ?? []).map(rule => [rule.key, rule.values[Math.floor(Math.random() * rule.values.length)]?.id].filter(Boolean))) as Record<string, string>)
   }
 
-  return <div className="page nursery-page">
+  return <div className="page nursery-page"><GameWorkspaceNav current="nursery" onNavigate={onNavigate} />
     <GamePageHeading title="方舟培育舱" description="学习让伙伴成长，照看让陪伴持续。技能与装备只作用于游戏世界，不影响判分。" currencies={overview?.currencies} actions={<Button variant="secondary" size="sm" onClick={() => void loadPage()}><RefreshCw size={15} />刷新</Button>} />
     {loadError && <div className="form-error" role="alert"><CircleAlert size={16} />{loadError}<Button variant="ghost" size="sm" onClick={() => void loadPage()}>重试</Button></div>}
     {!overview && !loadError && <div className="page-loading" role="status"><LoaderCircle size={22} className="spin" />正在读取养成数据…</div>}

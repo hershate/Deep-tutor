@@ -3,6 +3,7 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, RefObject }
 import { X, Inbox, FolderOpen } from './icons'
 import { openExternalUrl, revealInFileManager } from '../backend/shell'
 import { reportBackendError } from '../backend/client'
+import type { PageId } from '../data'
 
 export function Button({ children, variant = 'primary', size = 'md', className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'light'; size?: 'sm' | 'md' | 'lg' }) {
   return <button className={`btn btn-${variant} btn-${size} ${className}`} {...props}>{children}</button>
@@ -118,6 +119,11 @@ export function SectionHeader({ title, description, action }: { title: string; d
 
 export function LearningPath({ current, onNavigate }: { current: '学习' | '练习' | '复习'; onNavigate: (step: '学习' | '练习' | '复习') => void }) {
   return <nav className="learning-path" aria-label="学习路径">{(["学习", "练习", "复习"] as const).map((step, index) => <span key={step}>{index > 0 && <i aria-hidden="true">›</i>}<button className={current === step ? 'active' : ''} aria-current={current === step ? 'step' : undefined} onClick={() => onNavigate(step)}>{step}</button></span>)}</nav>
+}
+
+export function GameWorkspaceNav({ current, onNavigate }: { current: PageId; onNavigate: (page: PageId) => void }) {
+  const items = [['nursery', '伙伴'], ['dungeon', '秘境'], ['gacha', '祈愿与商店'], ['collection', '图鉴']] as const
+  return <nav className="game-workspace-nav" aria-label="激励工作区">{items.map(([page, label]) => <button key={page} className={current === page ? 'active' : ''} aria-current={current === page ? 'page' : undefined} onClick={() => onNavigate(page)}>{label}</button>)}</nav>
 }
 
 export function Toggle({ checked, onChange, label, description, disabled }: { checked: boolean; onChange: (value: boolean) => void; label: string; description?: string; disabled?: boolean }) {

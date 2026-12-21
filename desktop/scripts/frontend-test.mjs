@@ -1792,6 +1792,19 @@ test('学习主线 M1：今日页唯一动作携带完整上下文并持久化�
   assert.ok(dashboard.includes('开始到期复习'))
 })
 
+test('管理与激励：设置四分组保留八个功能区，激励页共享工作区导航', () => {
+  const settings = stripLineComments(readSource('../src/pages/Settings.tsx'))
+  const ui = stripLineComments(readSource('../src/components/UI.tsx'))
+  const app = stripLineComments(readSource('../src/App.tsx'))
+  const review = stripLineComments(readSource('../src/pages/Review.tsx'))
+  assert.equal((settings.match(/data-settings-group=/g) ?? []).length, 8)
+  for (const label of ['学习偏好', '模型与工具', '数据与备份', '账户与安全']) assert.ok(settings.includes(label))
+  assert.ok(settings.includes('data-active-group={settingsGroup}'))
+  assert.ok(ui.includes('GameWorkspaceNav'))
+  for (const page of ['Dungeon', 'GachaShop', 'Collection', 'Nursery']) assert.ok(app.includes(`<${page} notify={notify} onNavigate={navigate}`))
+  assert.ok(review.includes('review-history-summary'))
+})
+
 test('学习主线 M0：激励层默认隐藏且所有页面入口共用一个开关', () => {
   assert.deepEqual([...gamePageIds].sort(), ['collection', 'dungeon', 'gacha', 'nursery'])
   const hiddenItems = navigationForGameUI(false).flatMap(section => section.groups.flatMap(group => group.items))
