@@ -1361,6 +1361,11 @@ test('学习导航上下文按工作区隔离，同工作区保留引用', () =>
   assert.ok(app.includes('generatorDraftRef.current = null'))
   assert.ok(app.includes('setNotifications(null)'))
   assert.ok(app.includes('setQuickTitle(\'\')'))
+  assert.ok(app.includes('focusWorkspaceRef.current = workspaceId'))
+  assert.ok(app.includes('setFocusSession(null)'))
+  assert.ok(app.includes('setHomeSummary(null)'))
+  assert.ok(app.includes('focusWorkspaceRef.current !== requestedWorkspace'))
+  assert.ok(app.includes('[ready, loginRequired, summaryReload, workspaceId]'))
   const initial = createNavigationContext(1)
   const targeted = { ...initial, studyTarget: { planId: 'plan-1', stageId: 'stage-1', nonce: 1 }, mapPlanId: 'plan-1' }
   assert.strictEqual(navigationContextForWorkspace(1, targeted), targeted)

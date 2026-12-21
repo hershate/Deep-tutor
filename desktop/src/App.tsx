@@ -163,6 +163,7 @@ export default function App() {
   const [focusSession, setFocusSession] = useState<FocusSession | null>(null)
   // A-19：从任务行进入专注时携带的任务 id（无关联专注为 null）
   const focusTaskRef = useRef<number | null>(null)
+  const focusWorkspaceRef = useRef(workspaceId)
   const [focusBusy, setFocusBusy] = useState(false)
   // 91#6：进入专注时 focus() 概要返回前的恢复期——层内先按默认 25:00 与
   //「开始专注」渲染，运行中会话会在响应到达后跳变；恢复期显示占位而非默认值
@@ -184,19 +185,34 @@ export default function App() {
   // 在途期间连点会发出多余的 mark_all_read/mark_read 与重复页面跳转
   const [notificationBusy, setNotificationBusy] = useState(false)
   useEffect(() => {
+    focusWorkspaceRef.current = workspaceId
+    focusTaskRef.current = null
     generatorDraftRef.current = null
     setWorkspacePages({})
     setQuickTitle('')
     setQuickType('任务')
+    setQuickBusy(false)
     setModal(null)
     setMobileNav(false)
     setToasts([])
     setNotifications(null)
     setNotificationsError('')
+    setNotificationBusy(false)
     setProactiveActivity(null)
     setSyncActivity(null)
     setBackgroundError('')
+    setBackgroundBusy('')
     setImportProgress('')
+    setFocusOpen(false)
+    setFocusSession(null)
+    setFocusBusy(false)
+    setFocusLoading(false)
+    setFocusResetOpen(false)
+    setHomeSummary(null)
+    setHomeNextAction(null)
+    setHomeSummaryError('')
+    setRewardToasts([])
+    setRewardMissed(false)
   }, [workspaceId])
   // 91#10：全局模型任务角标——导师抽屉/供应商真实请求在关闭入口或离开
   // 页面后无可感知的运行标识，取消入口分散；按 agent run 与 provider
@@ -221,7 +237,7 @@ export default function App() {
       else if (/^agent\.run_(completed|failed|cancelled|degraded)$/.test(event.kind) || /^provider\.chat_(completed|failed|cancelled|interrupted)$/.test(event.kind)) setModelTasks(current => Math.max(0, current - 1))
     }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(() => { /* 角标尽力而为：订阅失败仅失去指示，不影响任务本身 */ })
     return () => { active = false; stop?.() }
-  }, [ready, loginRequired])
+  }, [ready, loginRequired, workspaceId])
 
   // 43#11：useCallback 稳定化——拖放监听等 effect 依赖 notify，原先每次渲染
   // 新建函数导致监听被反复注销/重挂，渲染间隙的拖入会被 WebView2 吞掉
@@ -311,7 +327,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibility)
     function onVisibility() { document.hidden ? hidden() : visible() }
     return () => { notificationsLive.current = false; stop?.(); document.removeEventListener('visibilitychange', onVisibility); window.clearInterval(timer) }
-  }, [ready, loginRequired, loadNotifications])
+  }, [ready, loginRequired, loadNotifications, workspaceId])
   const [homeSummaryError, setHomeSummaryError] = useState('')
   const [summaryReload, setSummaryReload] = useState(0)
   // G-10（S2）：右下角奖励条——来源相同且间隔 1 秒内的入账合并累加；
@@ -345,7 +361,7 @@ export default function App() {
       if (active && changed) void load().catch(error => { if (active) { setHomeSummaryError(backendErrorMessage(error)); reportBackendError(error) } })
     }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(reportBackendError)
     return () => { active = false; stop?.() }
-  }, [ready, loginRequired, summaryReload])
+  }, [ready, loginRequired, summaryReload, workspaceId])
   useEffect(() => {
     if (!ready || loginRequired || !preferences.proactiveGeneration) return
     let active = true
@@ -390,7 +406,7 @@ export default function App() {
       }
     }).then(unlisten => { if (active) stop = unlisten; else unlisten() }).catch(reportBackendError)
     return () => { active = false; stop?.() }
-  }, [ready, loginRequired])
+  }, [ready, loginRequired, workspaceId])
   // 4 秒后清理已过期的奖励条（数量上限 4，见上）
   useEffect(() => {
     if (!rewardToasts.length) return
@@ -442,7 +458,7 @@ export default function App() {
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => { active = false; document.removeEventListener('visibilitychange', onVisibility); window.clearInterval(timer) }
-  }, [ready, loginRequired, loadNotifications])
+  }, [ready, loginRequired, loadNotifications, workspaceId])
   useEffect(() => {
     // 37#3：dragDropEnabled 早已开启但全仓无处理器——拖入被 WebView2 静默
     // 吞掉。现在全窗口接收 OS 拖放：文件经共享导入通道暂存进资料库，
@@ -536,33 +552,46 @@ export default function App() {
   const openFocus = (taskId?: number) => {
     // A-19：从任务行进入时可携带任务 id，专注秒计入任务桶参与取大——
     // 否则「自由专注 + 勾选任务」双来源双计（03#20 原场景）
+    const requestedWorkspace = workspaceId
     focusTaskRef.current = taskId ?? null
     setFocusOpen(true)
     setFocusLoading(true)
     void reportsBackend.focus().then(overview => {
-      setFocusSession(overview.active)
-    }).catch(reportBackendError).finally(() => setFocusLoading(false))
+      if (focusWorkspaceRef.current === requestedWorkspace) setFocusSession(overview.active)
+    }).catch(error => {
+      if (focusWorkspaceRef.current === requestedWorkspace) reportBackendError(error)
+    }).finally(() => {
+      if (focusWorkspaceRef.current === requestedWorkspace) setFocusLoading(false)
+    })
   }
   const toggleFocus = async () => {
     if (focusBusy) return
+    const requestedWorkspace = focusWorkspaceRef.current
     setFocusBusy(true)
     try {
       const next = focusSession?.status === 'running' ? await reportsBackend.pauseFocus() : focusSession?.status === 'paused' ? await reportsBackend.resumeFocus() : await reportsBackend.startFocus(focusTaskRef.current, 25 * 60)
-      setFocusSession(next)
+      if (focusWorkspaceRef.current === requestedWorkspace) setFocusSession(next)
     // P-093：同型缺口——恢复分支的 no_paused_focus/focus_active 是竞态码
     // （专注已在别处收尾或已恢复），按 isCancelRace 口径静默，不弹红色错误
-    } catch (error) { if (!isCancelRace(error)) reportBackendError(error, 'write') } finally { setFocusBusy(false) }
+    } catch (error) {
+      if (focusWorkspaceRef.current === requestedWorkspace && !isCancelRace(error)) reportBackendError(error, 'write')
+    } finally {
+      if (focusWorkspaceRef.current === requestedWorkspace) setFocusBusy(false)
+    }
   }
   const finishFocus = async (cancelled: boolean): Promise<FocusSession | null> => {
     if (!focusSession || focusBusy) return null
+    const requestedWorkspace = focusWorkspaceRef.current
     setFocusBusy(true)
     try {
       const done = cancelled ? await reportsBackend.cancelFocus() : await reportsBackend.completeFocus()
+      if (focusWorkspaceRef.current !== requestedWorkspace) return done
       setFocusSession(done)
       focusTaskRef.current = null
       notify(`${cancelled ? '已取消并保存' : '已完成'} ${done.actualSeconds} 秒真实专注`)
       return done
     } catch (error) {
+      if (focusWorkspaceRef.current !== requestedWorkspace) return null
       // 19#2：会话已在别处收尾（并发完成/重启恢复）——本地作废，避免
       // 计时层每秒重试造成 1Hz 错误风暴
       const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : ''
@@ -574,10 +603,14 @@ export default function App() {
       }
       reportBackendError(error, 'write')
       return null
-    } finally { setFocusBusy(false) }
+    } finally {
+      if (focusWorkspaceRef.current === requestedWorkspace) setFocusBusy(false)
+    }
   }
   const resetFocus = async () => {
+    const requestedWorkspace = focusWorkspaceRef.current
     if (focusSession && ['running', 'paused'].includes(focusSession.status) && !(await finishFocus(true))) return
+    if (focusWorkspaceRef.current !== requestedWorkspace) return
     focusTaskRef.current = null
     setFocusSession(null)
   }
