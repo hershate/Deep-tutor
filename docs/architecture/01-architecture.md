@@ -233,7 +233,9 @@ graph TD
 
 ## 6. 前端结构
 
-- `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 22 个页面。一级导航由 `navigation.ts` 统一登记，老师／学习／成长先展开左侧，细节入口再替换右侧。
+- `main.tsx` 挂载 `App.tsx`。无路由库，使用 `page` 状态和 hash 同步；`renderPage()` 分发 22 个页面。一级导航由 `navigation.ts` 统一登记，老师／学习／成长的入口直接恢复各自最近访问页，独立展开按钮浏览细节入口；搜索、快速记录与活动中心共用全局层。
+- 学习、练习、地图、计划和报告的定位上下文以 `workspaceId` 为边界。工作区切换重建搜索层与页面错误边界并清理临时草稿，不迁移上一账户的页面状态；真实业务记录仍由后端快照提供。
+- 高频主线优先呈现，老师的模型／插件工具、知识分类管理、报告方法、项目迭代、计划工具和复习统计按需展开。设置四组导航复用原八个功能区，仅切换可见性，不因整理界面拆出第二套业务实现。
 - StudyRoom、ArkTeacher、PlanGenerator、Forum、QuestionNetwork 以及老师内部的 Library、AgentCenter、Integrations、ProviderHub 通过 `React.lazy` 按需加载。题目网络仅在交互、相机动画或数据变化时绘制，隐藏时暂停，WebGL 失败时回退到关系列表。
 - 页面守卫顺序为只读分享、启动错误、重新登录、初始化加载、正常工作区。
 - `useBackendState` 保存快照、`lastEventId`、`workspaceId` 和工作区代际。事件经 120ms 去抖后先取版本回执，再增量读取变化集合；旧代际或较旧快照不得覆盖新状态。草稿保存事件不触发集合校准。`snapshotStore` 通过 `useSyncExternalStore` 提供集合切片订阅，未变化集合保持引用稳定。
