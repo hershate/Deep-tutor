@@ -632,7 +632,7 @@ export default function App() {
     else if (homeNextAction && homeNextAction.action !== 'free') openNextAction(homeNextAction)
     else navigate('study')
   }
-  const renderTeacher = (target: PageId) => <TeacherSnapshotPage page={target} gate={providerGate} onNavigate={navigate} notify={notify} setNotes={setNotes} onImportNotes={importNotes} onboarding={homeNextAction?.state === 'provider_missing' || homeNextAction?.state === 'plan_missing'} onProactiveGenerationChange={enabled => setPreferences(current => ({ ...current, proactiveGeneration: enabled }))} />
+  const renderTeacher = (target: PageId) => <TeacherSnapshotPage page={target} workspaceId={workspaceId} gate={providerGate} onNavigate={navigate} notify={notify} setNotes={setNotes} onImportNotes={importNotes} onboarding={homeNextAction?.state === 'provider_missing' || homeNextAction?.state === 'plan_missing'} onProactiveGenerationChange={enabled => setPreferences(current => ({ ...current, proactiveGeneration: enabled }))} />
   const renderSettings = (advancedTab?: 'providers' | 'integrations') => <SettingsSnapshotPage preferences={preferences} setPreferences={setPreferences} onImport={importAll} onReset={resetAll} notify={notify} advancedTab={advancedTab} />
   const renderPage = () => {
     if (!gameUIEnabled && gamePageIds.has(page)) return <div className="page"><EmptyState title="激励层已隐藏" description="当前只显示学习主线。开启激励层入口后，可继续使用既有宠物、图鉴、秘境与祈愿存档。" action={<Button onClick={() => navigate('settings')}>前往设置开启</Button>} /></div>

@@ -1837,6 +1837,19 @@ test('学习主线 M4：完成方案自动采用且不侵入输入或失败状�
   assert.ok(generator.includes('await backend.adoptLearningPlan(plan.id)'))
 })
 
+test('老师工作区：高级工具渐进展开，资料范围跨页保留且按工作区隔离', () => {
+  const teacher = stripLineComments(readSource('../src/pages/ArkTeacher.tsx'))
+  const library = stripLineComments(readSource('../src/pages/Library.tsx'))
+  const app = stripLineComments(readSource('../src/App.tsx'))
+  assert.ok(teacher.includes('teacher-utility-details'))
+  assert.ok(teacher.includes('wikiScope={wikiScope}'))
+  assert.ok(teacher.includes('key={workspaceId}'))
+  assert.ok(teacher.includes('setWikiScope(null)'))
+  assert.ok(library.includes('onWikiScopeChange?.(value)'))
+  assert.ok(library.includes("tab === '资料库' ? '资料库'"))
+  assert.ok(app.includes('workspaceId={workspaceId}'))
+})
+
 test('学习主线 M5：首次配置剔除密钥并复用供应商预设与真实目标结构', () => {
   const secret = 'sk-test-1234567890abcdef1234567890abcdef'
   const redacted = redactSecrets(`DeepSeek ${secret}，我想掌握贝叶斯定理`)

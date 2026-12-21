@@ -1317,7 +1317,12 @@ html.reduce-motion, html.reduce-motion *, html.reduce-motion *::before, html.red
 .teacher-main > .page { padding: 0; }
 .teacher-main .agent-workspace-page { border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
 .teacher-utilities { order: -1; display: grid; gap: 12px; }
-.teacher-utility { padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.teacher-utility { overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.teacher-utility-details summary { min-height: 54px; display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; }
+.teacher-utility-details summary > span { flex: 1; font-weight: 700; }
+.teacher-utility-details .teacher-utility-body, .teacher-utility-details .teacher-plugin-list { margin: 0 16px; }
+.teacher-utility-details > .form-help, .teacher-utility-details > .form-error { margin: 0 16px 12px; }
+.teacher-utility-details .teacher-utility-links { margin: 10px 16px 16px; }
 .teacher-utility-title { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .teacher-utility-title h2 { flex: 1; margin: 0; font-size: 16px; }
 .teacher-utility-body { display: grid; gap: 12px; }

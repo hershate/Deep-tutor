@@ -59,14 +59,18 @@ function formatUpdated(value: string) {
   return new Date(time).toLocaleDateString()
 }
 
-export default function Library({ notes, setNotes, resources, onImportNotes, notify, initialTab = '笔记', aiEnabled = true, onAskTeacher }: { notes: Note[]; setNotes: (notes: Note[] | ((current: Note[]) => Note[])) => Promise<WriteReceipt>; resources: Resource[]; onImportNotes: (path: string) => Promise<number>; notify: (message: string) => void; initialTab?: string; aiEnabled?: boolean; onAskTeacher?: (content: string) => void }) {
+export default function Library({ notes, setNotes, resources, onImportNotes, notify, initialTab = '笔记', wikiScope, onWikiScopeChange, aiEnabled = true, onAskTeacher }: { notes: Note[]; setNotes: (notes: Note[] | ((current: Note[]) => Note[])) => Promise<WriteReceipt>; resources: Resource[]; onImportNotes: (path: string) => Promise<number>; notify: (message: string) => void; initialTab?: string; wikiScope?: number[] | null; onWikiScopeChange?: (value: number[] | null) => void; aiEnabled?: boolean; onAskTeacher?: (content: string) => void }) {
   const [tab, setTab] = useState(initialTab)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部')
-  // 150#4：Wiki 引用范围由本页持有——WikiPanel 随「Wiki 问答」页签条件
-  // 渲染，组件内选择会随卸载丢失并静默重置为最老两份已解析资料。
+  // 150#4：Wiki 引用范围默认由本页持有；老师工作区可上提保存，跨对话/资料切换不丢。
   // null 表示用户尚未显式选择（沿用默认范围），显式选择后跨页签保留
-  const [wikiSelection, setWikiSelection] = useState<number[] | null>(null)
+  const [internalWikiSelection, setInternalWikiSelection] = useState<number[] | null>(null)
+  const wikiSelection = wikiScope === undefined ? internalWikiSelection : wikiScope
+  const setWikiSelection = (value: number[] | null) => {
+    if (wikiScope === undefined) setInternalWikiSelection(value)
+    onWikiScopeChange?.(value)
+  }
   // REVIEW：默认范围在「Wiki 问答」页签打开时取一次并固定——原先随
   // resources 变化重算，资料顺序一变，用户未做选择也会被静默换范围
   // （原为 WikiPanel 挂载时固定一次）。资料被删除时按原口径剔除
@@ -475,7 +479,7 @@ export default function Library({ notes, setNotes, resources, onImportNotes, not
     } catch (error) { reportBackendError(error, 'write') } finally { setImporting(false) }
   }
   return <div className="page library-page">
-    <div className="page-heading"><div><h1>共学笔记</h1><p>笔记、原始资料与 Wiki 都由方舟老师按你的选择读取和引用。</p></div><div className="heading-actions">{tab === '笔记' && <Button variant="secondary" disabled={importing} onClick={() => { void importNotes() }}><FileArchive size={17} />{importing ? '正在导入…' : '批量导入'}</Button>}{tab === '笔记' ? <Button disabled={openingNoteId === 'new'} onClick={() => openNote()}><NotebookPen size={18} />{openingNoteId === 'new' ? '正在打开…' : '新建笔记'}</Button> : <Button disabled={importing} onClick={() => { void importMaterials() }}><Upload size={18} />{importing ? `正在导入${importCount ? ` ${importCount}` : ''}…` : '导入资料'}</Button>}</div></div>
+    <div className="page-heading"><div><h1>{tab === '笔记' ? '共学笔记' : tab === '资料库' ? '资料库' : '资料与 Wiki'}</h1><p>选择真实资料后提问，回答经你确认再保存为笔记；原始资料与引用保持可追溯。</p></div><div className="heading-actions">{tab === '笔记' && <Button variant="secondary" disabled={importing} onClick={() => { void importNotes() }}><FileArchive size={17} />{importing ? '正在导入…' : '批量导入'}</Button>}{tab === '笔记' ? <Button disabled={openingNoteId === 'new'} onClick={() => openNote()}><NotebookPen size={18} />{openingNoteId === 'new' ? '正在打开…' : '新建笔记'}</Button> : <Button disabled={importing} onClick={() => { void importMaterials() }}><Upload size={18} />{importing ? `正在导入${importCount ? ` ${importCount}` : ''}…` : '导入资料'}</Button>}</div></div>
     <div className="library-toolbar"><div className="library-tabs">{['笔记', '资料库', 'Wiki 问答'].map(item => <button key={item} className={tab === item ? 'active' : ''} aria-pressed={tab === item} onClick={() => { setTab(item); setFilter('全部'); if (item === 'Wiki 问答') seedWikiScope() }}>{item === '笔记' ? <NotebookPen size={17} /> : item === '资料库' ? <Folder size={17} /> : <BookOpen size={17} />}{item === 'Wiki 问答' ? '资料与 Wiki' : item}<span>{item === '笔记' ? notes.length : item === '资料库' ? resources.length : ''}</span></button>)}</div>{tab !== 'Wiki 问答' && <div className="search-field"><Search size={17} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder={`搜索${tab}…`} aria-label={`搜索${tab}`} />{query && <button aria-label="清除搜索" onClick={() => setQuery('')}><X size={15} /></button>}</div>}</div>
     {tab !== 'Wiki 问答' && <div className="filter-row">{(tab === '笔记' ? ['全部', ...noteTags] : ['全部', 'PDF', '视频', '网页', '音频', '文件']).map(item => <button className={filter === item ? 'active' : ''} aria-pressed={filter === item} key={item} onClick={() => setFilter(item)}>{item}</button>)}<span />{tab === '笔记' && <Button variant="ghost" size="sm" disabled={exportBusy !== ''} onClick={() => { void exportNotes() }}>{exportBusy === 'notes' ? '正在等待选择保存位置…' : <><Download size={16} />ZIP 导出</>}</Button>}</div>}
     {tab === '笔记' && <>{filteredNotes.length ? <><div className="notes-grid">{filteredNotes.slice(0, visibleNotesLimit).map(note => { const links = overviewLinks.get(note.id) ?? 0; return <button className="note-card" key={note.id} disabled={openingNoteId === note.id} onClick={() => openNote(note)}><div className="note-card-top"><Badge tone="neutral">{note.tag}</Badge><span>{formatUpdated(note.updated)}</span></div><h2>{note.title}</h2><p>{note.excerpt}</p><div className="note-card-bottom"><span><Link2 size={14} />{openingNoteId === note.id ? '正在打开…' : links ? `关联 ${links} 个知识节点` : '未关联知识节点'}</span>{openingNoteId === note.id ? <LoaderCircle size={16} className="spin" /> : <ChevronRight size={17} />}</div></button> })}</div>{filteredNotes.length > visibleNotesLimit && <div className="notes-more"><p className="form-help">已显示前 {visibleNotesLimit} 条（共 {filteredNotes.length} 条匹配）。</p><Button variant="secondary" size="sm" onClick={() => setVisibleNotesLimit(current => current + VISIBLE_NOTES_LIMIT)}>显示更多笔记</Button></div>}</> : <EmptyState title="没有找到匹配的笔记" description="尝试清除搜索词或切换标签，也可以现在创建一条新笔记。" action={<Button disabled={openingNoteId === 'new'} onClick={() => openNote()}>{openingNoteId === 'new' ? '正在打开…' : '新建笔记'}</Button>} />}</>}
