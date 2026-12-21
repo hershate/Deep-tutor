@@ -595,6 +595,18 @@ kind 如需专属色须在此显式定义，否则回落默认边框 */
 .note-quick button { min-height: 32px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--accent); font-size: 12px; }
 
 /* Knowledge map */
+.report-method summary { cursor: pointer; color: var(--text-secondary); }
+.report-method > span { display: block; margin-top: 8px; }
+.project-journey { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: -6px 0 18px; color: var(--muted); font-size: 12px; }
+.project-journey > span { padding: 5px 9px; border-radius: 7px; }
+.project-journey > span.active { background: var(--surface-soft); color: var(--accent); font-weight: 700; }
+.project-journey i { font-style: normal; }
+.project-journey small { margin-left: auto; }
+.plan-tools { margin-bottom: 16px; }
+.plan-tools > summary { width: fit-content; min-height: 40px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text-secondary); cursor: pointer; }
+.plan-tools[open] > summary { margin-bottom: 12px; color: var(--accent); }
+.day-head > button { width: 44px; height: 44px; margin-left: auto; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
+.day-head > button:hover { background: var(--surface-soft); color: var(--accent); }
 .map-display-bar, .map-manage-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
 .map-manage-panel { padding: 13px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); color: var(--text-secondary); font-size: 13px; }
 .map-summary { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; padding: 16px 22px; margin-bottom: 20px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); }

@@ -1757,6 +1757,18 @@ test('1.2.3：伙伴卡片默认静态封面，选中详情不显示 LOD 工具�
   assert.ok(!collection.includes('enableModel='))
 })
 
+test('深入分析与管理：报告口径、项目阶段和计划工具渐进呈现', () => {
+  const reports = stripLineComments(readSource('../src/pages/Reports.tsx'))
+  const projects = stripLineComments(readSource('../src/pages/Projects.tsx'))
+  const plan = stripLineComments(readSource('../src/pages/Plan.tsx'))
+  assert.ok(reports.includes('<details className="report-method">'))
+  assert.ok(projects.includes('project-journey'))
+  assert.ok(projects.includes('反馈与迭代'))
+  assert.ok(plan.includes('plan-tools'))
+  assert.ok(plan.includes('setNewTaskDate(day.date)'))
+  assert.ok(plan.includes('setAddOpen(true)'))
+})
+
 test('学习主线 M1：今日页唯一动作携带完整上下文并持久化报告已读', () => {
   const app = stripLineComments(readSource('../src/App.tsx'))
   const dashboard = stripLineComments(readSource('../src/pages/Dashboard.tsx'))
