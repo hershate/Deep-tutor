@@ -1,23 +1,23 @@
 {
   "scenario": "真实 Rust DTO + 派生 200/400 压力夹具 + 实际 QuestionNetwork 组件 + 无界面 Edge/SwiftShader",
-  "focusMs": 20,
+  "focusMs": 28,
   "nodes": 3,
   "edges": 3,
   "largeScene": {
     "nodes": 200,
     "edges": 400,
-    "focusMs": 19,
+    "focusMs": 17,
     "initialFrames": {
       "samples": 3,
-      "medianMs": 8.200000002980232,
-      "p95Ms": 8.200000002980232,
-      "maxMs": 59.1000000089407
+      "medianMs": 9.199999995529652,
+      "p95Ms": 9.199999995529652,
+      "maxMs": 91.30000000447035
     },
     "focusFrames": {
       "samples": 46,
-      "medianMs": 1.1000000089406967,
-      "p95Ms": 1.7000000029802322,
-      "maxMs": 1.7999999970197678
+      "medianMs": 0.7000000029802322,
+      "p95Ms": 1,
+      "maxMs": 1.5
     },
     "restoredDisposals": {
       "geometry": 605,
@@ -25,9 +25,9 @@
       "texture": 4
     }
   },
-  "initialDraws": 15,
+  "initialDraws": 10,
   "idleRaf": 0,
-  "hiddenDraws": 1183,
+  "hiddenDraws": 1178,
   "hiddenRaf": 0,
   "fallbackButtons": 3,
   "unmountedRaf": 0,
