@@ -1377,6 +1377,9 @@ test('界面整理：重复入口合并，模型扩展收进设置，今日统�
   assert.ok(app.includes('搜索与快速记录'))
   assert.ok(app.includes('onCommand={runCommandAction}'))
   assert.ok(app.includes('activity-inline-progress'))
+  assert.ok(app.includes('activity-background'))
+  assert.ok(app.includes('syncBackend.overview()'))
+  assert.ok(app.includes('syncBackend.cancel(id)'))
   assert.ok(app.includes('navigationContextForWorkspace'))
   assert.ok(!app.includes('goal-switch'))
   assert.ok(app.includes('mobile-bottom-nav'))
@@ -1842,6 +1845,7 @@ test('学习路径：学后练习先保存阅读状态，结果页保留学习�
   assert.ok(practice.includes("onNavigate?.('review')"))
   assert.ok(practice.includes('主观专项'))
   assert.ok(practice.includes("setTab('subjective')"))
+  assert.ok(practice.includes('practice-kind-switch'))
   assert.ok(review.includes('LearningPath'))
 })
 

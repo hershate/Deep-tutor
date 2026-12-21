@@ -18,15 +18,17 @@ import SharedPlan from './pages/SharedPlan'
 import AgentTaskCenter from './components/AgentTaskCenter'
 import DataDirectoryPanel, { DataDirectoryNotice } from './components/DataDirectoryPanel'
 import SecurityPanel from './components/SecurityPanel'
-import { Button, ConfirmDialog, EmptyState, hasOpenModal, IconButton, Modal, useFocusContainment } from './components/UI'
+import { Badge, Button, ConfirmDialog, EmptyState, hasOpenModal, IconButton, Modal, useFocusContainment } from './components/UI'
 import type { PageId, Project, Task, GeneratorDraft } from './data'
 import { backendErrorMessage, isCancelRace, onBackendEvent, reportBackendError } from './backend/client'
 import type { AppSnapshot } from './backend/client'
 import { useBackendState } from './backend/useBackendState'
 import { useSnapshotSlice } from './backend/snapshotStore'
 import { engagementBackend } from './backend/engagement'
+import { syncBackend } from './backend/sync'
+import type { SyncOverview } from './backend/sync'
 import { quickPages } from './backend/engagement'
-import type { DashboardOverview, NextAction, NotificationOverview, SearchResult } from './backend/engagement'
+import type { DashboardOverview, NextAction, NotificationOverview, ProactiveOverview, SearchResult } from './backend/engagement'
 import { communityBackend } from './backend/community'
 import { importMaterialPaths, summarizeMaterialImport } from './backend/materialImport'
 import { clampToBytes } from './limits'
@@ -56,6 +58,9 @@ const primaryIcons: Record<PrimaryNavigationId, LucideIcon> = {
   growth: TrendingUp,
   forum: Users,
 }
+
+const activityStatusNames: Record<string, string> = { queued: '等待执行', running: '进行中', cancelling: '正在取消', done: '已完成', failed: '失败', cancelled: '已取消', interrupted: '已中断' }
+const syncKindNames: Record<string, string> = { check: '连接检测', upload: '上传', download: '下载', import: '导入', restore: '恢复' }
 
 function isAppPage(value: string): value is PageId {
   return isNavigationPage(value) || value === 'settings' || value === 'shared'
@@ -122,13 +127,34 @@ export default function App() {
   // 组件本地 state 随之丢失（目标/基础/日期/里程碑与资料勾选全清）。
   // 用 ref 承载：逐字输入不触发 App 重渲染，离页再回来时按草稿恢复
   const generatorDraftRef = useRef<GeneratorDraft | null>(null)
-  const [activityTab, setActivityTab] = useState<'notifications' | 'tasks'>('notifications')
+  const [activityTab, setActivityTab] = useState<'notifications' | 'tasks' | 'background'>('notifications')
+  const [proactiveActivity, setProactiveActivity] = useState<ProactiveOverview | null>(null)
+  const [syncActivity, setSyncActivity] = useState<SyncOverview | null>(null)
+  const [backgroundError, setBackgroundError] = useState('')
+  const [backgroundReload, setBackgroundReload] = useState(0)
+  const [backgroundBusy, setBackgroundBusy] = useState('')
+  const backgroundSeq = useRef(0)
   const [modal, setModal] = useState<'search' | 'quick' | 'activity' | null>(null)
   // A-10：多槽 toast——两个并发后端错误后到不再覆盖先到
   const [toasts, setToasts] = useState<{ id: number; message: string; tone: 'info' | 'error' }[]>([])
   // 133#8：拖放大批量导入的进行中反馈——原先只在终态 toast 一次，数百文件
   // 分钟级静默；chip 常驻显示「正在导入资料 N/M」
   const [importProgress, setImportProgress] = useState('')
+  useEffect(() => {
+    if (modal !== 'activity' || activityTab !== 'background') return
+    const ticket = ++backgroundSeq.current
+    setBackgroundError('')
+    void Promise.allSettled([engagementBackend.proactiveOverview(), syncBackend.overview()]).then(([proactive, sync]) => {
+      if (ticket !== backgroundSeq.current) return
+      const errors: string[] = []
+      if (proactive.status === 'fulfilled') setProactiveActivity(proactive.value)
+      else errors.push(backendErrorMessage(proactive.reason))
+      if (sync.status === 'fulfilled') setSyncActivity(sync.value)
+      else errors.push(backendErrorMessage(sync.reason))
+      setBackgroundError(errors.join('；'))
+    })
+    return () => { backgroundSeq.current += 1 }
+  }, [modal, activityTab, backgroundReload])
   const [quickType, setQuickType] = useState('任务')
   const [quickTitle, setQuickTitle] = useState('')
   // 43#1：快速记录保存中的防抖态
@@ -632,6 +658,16 @@ export default function App() {
     else if (homeNextAction && homeNextAction.action !== 'free') openNextAction(homeNextAction)
     else navigate('study')
   }
+  const cancelBackgroundSync = async (id: string) => {
+    if (backgroundBusy) return
+    setBackgroundBusy(id)
+    try {
+      await syncBackend.cancel(id)
+      notify('已请求取消同步，最终状态由后端保存')
+      setBackgroundReload(current => current + 1)
+    } catch (error) { reportBackendError(error, 'write') }
+    finally { setBackgroundBusy('') }
+  }
   const renderTeacher = (target: PageId) => <TeacherSnapshotPage page={target} workspaceId={workspaceId} gate={providerGate} onNavigate={navigate} notify={notify} setNotes={setNotes} onImportNotes={importNotes} onboarding={homeNextAction?.state === 'provider_missing' || homeNextAction?.state === 'plan_missing'} onProactiveGenerationChange={enabled => setPreferences(current => ({ ...current, proactiveGeneration: enabled }))} />
   const renderSettings = (advancedTab?: 'providers' | 'integrations') => <SettingsSnapshotPage preferences={preferences} setPreferences={setPreferences} onImport={importAll} onReset={resetAll} notify={notify} advancedTab={advancedTab} />
   const renderPage = () => {
@@ -736,12 +772,12 @@ export default function App() {
     </Modal>
     <Modal open={modal === 'activity'} onClose={() => setModal(null)} title="活动中心">
       {importProgress && <div className="activity-inline-progress" role="status"><LoaderCircle size={16} className="spin" /><span>{importProgress}</span><small>离开本页不会取消导入</small></div>}
-      <div className="segmented activity-tabs"><button className={activityTab === 'notifications' ? 'active' : ''} aria-pressed={activityTab === 'notifications'} onClick={() => setActivityTab('notifications')}>通知与提醒</button><button className={activityTab === 'tasks' ? 'active' : ''} aria-pressed={activityTab === 'tasks'} onClick={() => setActivityTab('tasks')}>Agent 任务{modelTasks > 0 ? `（${modelTasks}）` : ''}</button></div>
+      <div className="segmented activity-tabs"><button className={activityTab === 'notifications' ? 'active' : ''} aria-pressed={activityTab === 'notifications'} onClick={() => setActivityTab('notifications')}>通知与提醒</button><button className={activityTab === 'tasks' ? 'active' : ''} aria-pressed={activityTab === 'tasks'} onClick={() => setActivityTab('tasks')}>Agent 任务{modelTasks > 0 ? `（${modelTasks}）` : ''}</button><button className={activityTab === 'background' ? 'active' : ''} aria-pressed={activityTab === 'background'} onClick={() => setActivityTab('background')}>后台任务</button></div>
       {activityTab === 'notifications' ? <>
         {notificationsError && <div className="form-error" role="alert"><span>{notificationsError}</span><Button variant="ghost" size="sm" onClick={() => { setNotificationsError(''); void loadNotifications() }}>重新读取</Button></div>}
         {notifications?.suppressed && <p className="form-help">当前处于免打扰时段；通知仍保留在中心，不主动弹出提醒。</p>}
         <div className="notification-list">{notifications?.items.map(item => <button key={item.id} disabled={notificationBusy} onClick={() => void readNotification(item.id, item.page)}><span className="notification-icon"><Bell size={18} /></span><div><strong>{item.title}</strong><p>{item.body}</p><small>{new Date(item.createdAt).toLocaleString()} · {item.readAt ? '已读' : '未读'}</small></div></button>)}{notifications && !notifications.items.length && <div className="search-empty">当前没有真实通知。到期复习、计划和预约会在这里出现。</div>}{!notifications && !notificationsError && <div className="search-empty">正在读取真实通知…</div>}</div><Button variant="ghost" disabled={!notifications || notifications.unreadCount === 0 || notificationBusy} onClick={() => void markAllRead()}><Check size={16} />全部标为已读</Button>
-      </> : <AgentTaskCenter notify={notify} />}
+      </> : activityTab === 'tasks' ? <AgentTaskCenter notify={notify} /> : <div className="activity-background"><div className="activity-background-head"><strong>真实后台状态</strong><Button variant="ghost" size="sm" onClick={() => setBackgroundReload(current => current + 1)}>刷新</Button></div>{backgroundError && <div className="form-error" role="alert">{backgroundError}</div>}<section><h3>资料导入</h3><p>{importProgress || '当前没有进行中的批量导入；已有资料不受影响。'}</p></section><section><h3>提前生成</h3>{proactiveActivity ? <><p>今日已生成 {proactiveActivity.usedLectureUnits} 个讲义单元、{proactiveActivity.usedPracticeQuestions} 道练习题。</p>{proactiveActivity.jobs.map(job => <div className="activity-job" key={`${job.kind}-${job.planId}-${job.stageId}`}><span>{job.kind === 'lecture' ? '讲义' : '练习'} · {job.planId} / {job.stageId}</span><Badge tone={job.status === 'failed' ? 'amber' : 'neutral'}>{activityStatusNames[job.status] ?? job.status}</Badge>{job.error && <small>{job.error}</small>}</div>)}{!proactiveActivity.jobs.length && <p className="form-help">当前没有待处理的提前生成任务。</p>}</> : <p>正在读取提前生成状态…</p>}</section><section><h3>同步</h3>{syncActivity ? <>{!syncActivity.config && <p>尚未配置同步；本地学习不受影响。</p>}{syncActivity.nextAutoSyncAt && <p>下次自动同步：{new Date(syncActivity.nextAutoSyncAt).toLocaleString()}</p>}{syncActivity.jobs.slice(0, 5).map(job => <div className="activity-job" key={job.id}><span>{syncKindNames[job.kind] ?? job.kind} · {new Date(job.updatedAt).toLocaleString()}</span><Badge tone={job.status === 'failed' ? 'amber' : 'neutral'}>{activityStatusNames[job.status] ?? job.status}</Badge>{job.error && <small>{job.error.code}：{job.error.message}</small>}{['running', 'cancelling'].includes(job.status) && <Button variant="ghost" size="sm" disabled={backgroundBusy === job.id || job.status === 'cancelling'} onClick={() => void cancelBackgroundSync(job.id)}>请求取消</Button>}</div>)}{!syncActivity.jobs.length && syncActivity.config && <p className="form-help">尚无同步任务。</p>}</> : <p>正在读取同步状态…</p>}</section></div>}
     </Modal>
 
     {focusOpen && <FocusLayer

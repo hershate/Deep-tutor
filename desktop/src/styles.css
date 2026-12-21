@@ -1092,6 +1092,17 @@ td strong { color: var(--text); }
 .command-quick-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .command-quick-actions button { min-height: 40px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-secondary); font-size: 12px; }
 .command-quick-actions button:hover { border-color: var(--accent); color: var(--accent); }
+.activity-background { display: grid; gap: 12px; }
+.activity-background-head { display: flex; align-items: center; justify-content: space-between; }
+.activity-background section { padding: 12px 0; border-top: 1px solid var(--border); }
+.activity-background h3 { margin: 0 0 8px; font-size: 14px; }
+.activity-background p { margin: 5px 0; color: var(--text-secondary); font-size: 12px; }
+.activity-job { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.activity-job > span { flex: 1; min-width: 180px; overflow-wrap: anywhere; }
+.activity-job small { width: 100%; color: var(--muted); }
+.practice-kind-switch { display: flex; gap: 4px; width: fit-content; margin: -10px 0 16px; padding: 3px; border-radius: 9px; background: var(--surface-soft); }
+.practice-kind-switch button { min-height: 36px; padding: 5px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
+.practice-kind-switch button.active { background: var(--surface); color: var(--accent); font-weight: 700; }
 .activity-inline-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; padding: 11px 12px; border-radius: 9px; background: var(--surface-soft); color: var(--text-secondary); font-size: 13px; }
 .activity-inline-progress small { margin-left: auto; color: var(--muted); }
 .command-search { display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-raised); color: var(--muted); }
