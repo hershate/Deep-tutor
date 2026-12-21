@@ -73,6 +73,12 @@ export const primaryNavigation: PrimaryNavigation[] = [
 
 export const gamePageIds: ReadonlySet<PageId> = new Set(['nursery', 'collection', 'dungeon', 'gacha'])
 
+export function workspaceLandingPage(section: PrimaryNavigation, lastVisited?: PageId | null): PageId {
+  if (section.page) return section.page
+  const items = section.groups.flatMap(group => group.items)
+  return items.find(item => item.page === lastVisited)?.page ?? items[0]?.page ?? 'today'
+}
+
 export function navigationForGameUI(gameUIEnabled: boolean): PrimaryNavigation[] {
   if (gameUIEnabled) return primaryNavigation
   return primaryNavigation.map(section => ({

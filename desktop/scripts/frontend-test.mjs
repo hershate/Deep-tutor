@@ -28,7 +28,7 @@ import { EMPTY_RATE_VALUES, editRateDraft, hasSavedRate, rateDisplayValues, rate
 import { deliversTo, pluginSetShrunk, subscriptionTargetsInternalNamespace } from '../src/pluginEventScope.ts'
 import { guardAppSnapshot, SNAPSHOT_INCOMPATIBLE_MESSAGE } from '../src/backend/appSnapshot.ts'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES, TRANSIENT_RETRY_DELAY_MS } from '../src/backend/transientRetry.ts'
-import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage, primaryNavigation, tutorSessionTitles } from '../src/navigation.ts'
+import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage, primaryNavigation, tutorSessionTitles, workspaceLandingPage } from '../src/navigation.ts'
 import { achievementSummary, buildAchievements } from '../src/game/achievements.ts'
 import { characterCatalog, characterLoreSource, characterSkillCounts, loreChapters, parseCharacterLore, realmRules } from '../src/game/characterCatalog.ts'
 import { hasUsableProvider, isUsableProvider } from '../src/backend/providerGate.ts'
@@ -1327,6 +1327,18 @@ test('1.2.0：一级导航顺序、功能归属与旧入口兼容使用同一映
   const items = primaryNavigation.flatMap(section => section.groups.flatMap(group => group.items))
   assert.equal(new Set(items.map(item => item.page)).size, items.length, '主导航不得重复挂载同一页面')
   assert.deepEqual(tutorSessionTitles, ['方舟老师', '知舟导师'])
+})
+
+test('分层导航：主入口直接恢复工作区，并避开已隐藏的激励页', () => {
+  const learning = primaryNavigation.find(section => section.id === 'learning')
+  assert.equal(workspaceLandingPage(learning, 'practice'), 'practice')
+  assert.equal(workspaceLandingPage(learning, 'review'), 'review')
+  assert.equal(workspaceLandingPage(learning, 'study'), 'study')
+  const growth = navigationForGameUI(false).find(section => section.id === 'growth')
+  assert.equal(workspaceLandingPage(growth, 'dungeon'), 'plan')
+  assert.equal(workspaceLandingPage(growth, 'reports'), 'reports')
+  const mentor = primaryNavigation.find(section => section.id === 'mentor')
+  assert.equal(workspaceLandingPage(mentor, 'wiki'), 'wiki')
 })
 
 test('界面整理：重复入口合并，模型扩展收进设置，今日统计迁入报告', () => {

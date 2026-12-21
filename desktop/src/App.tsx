@@ -36,7 +36,7 @@ import { applyAccountTheme, cacheTheme } from './theme'
 import { reportsBackend } from './backend/reports'
 import type { FocusSession } from './backend/reports'
 import type { PracticeTarget } from './backend/practice'
-import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage } from './navigation'
+import { gamePageIds, isNavigationPage, navigationForGameUI, primaryForPage, workspaceLandingPage } from './navigation'
 import type { PrimaryNavigationId } from './navigation'
 import { useProviderGate } from './backend/useProviderGate'
 
@@ -74,6 +74,7 @@ export default function App() {
   const initialPage = isAppPage(window.location.hash.slice(1)) ? window.location.hash.slice(1) as PageId : 'today'
   const [page, setPage] = useState<PageId>(initialPage)
   const [expandedNav, setExpandedNav] = useState<PrimaryNavigationId | null>(() => expandedParentFor(initialPage))
+  const [workspacePages, setWorkspacePages] = useState<Partial<Record<PrimaryNavigationId, PageId>>>({})
   const providerGate = useProviderGate(page !== 'shared')
   // P-040：拖放导入监听跨页常驻（原先依赖数组含 page，切页即卸载监听并
   // 冻结进度胶囊），shared 页的跳过改在 drop 回调里按当前页判定
@@ -95,6 +96,10 @@ export default function App() {
   const workspaceId = useSnapshotSlice('workspaceId')
   const gameUIEnabled = preferences.gameUIEnabled === true
   const visibleNavigation = navigationForGameUI(gameUIEnabled)
+  useEffect(() => {
+    const owner = visibleNavigation.find(section => section.groups.some(group => group.items.some(item => item.page === page)))
+    if (owner) setWorkspacePages(current => current[owner.id] === page ? current : { ...current, [owner.id]: page })
+  }, [page, gameUIEnabled])
   // 24#5：集合 setter 支持更新函数（以最新集合为基准），消除一帧双写的静默丢失
   const setTasks = (value: Task[] | ((current: Task[]) => Task[])) => replaceCollection('tasks', value)
   const setNotes = (value: AppSnapshot['notes'] | ((current: AppSnapshot['notes']) => AppSnapshot['notes'])) => replaceCollection('notes', value)
@@ -549,15 +554,8 @@ export default function App() {
   const activatePrimary = (id: PrimaryNavigationId) => {
     const section = visibleNavigation.find(item => item.id === id)
     if (!section) return
-    if (id === 'mentor' && !providerGate.ready) {
-      navigate('providers')
-      return
-    }
-    if (section.page) {
-      navigate(section.page)
-      return
-    }
-    setExpandedNav(current => current === id ? null : id)
+    setExpandedNav(id)
+    navigate(workspaceLandingPage(section, workspacePages[id]))
   }
   const addQuick = async () => {
     // 43#1：busy 防抖——清空发生在 await 之后，双击/回车连击会经 inflight
@@ -685,17 +683,17 @@ export default function App() {
         const expandable = section.groups.length > 0
         const expanded = expandedNav === section.id
         return <section className={`nav-primary ${active ? 'is-active' : ''}`} key={section.id}>
-          <button
-            className={`nav-primary-button ${active ? 'active' : ''}`}
-            aria-current={section.page && page === section.page ? 'page' : undefined}
-            aria-expanded={expandable ? expanded : undefined}
-            aria-controls={expandable ? `nav-children-${section.id}` : undefined}
-            onClick={() => activatePrimary(section.id)}
-          >
-            <Icon size={19} /><span>{section.label}</span>
-            {section.id === 'learning' && reviewUnread > 0 && <i>{reviewUnread}</i>}
-            {expandable && <ChevronDown size={15} className={expanded ? 'nav-chevron is-open' : 'nav-chevron'} />}
-          </button>
+          <div className={`nav-primary-row ${expandable ? 'has-expand' : ''}`}>
+            <button
+              className={`nav-primary-button ${active ? 'active' : ''}`}
+              aria-current={section.page && page === section.page ? 'page' : undefined}
+              onClick={() => activatePrimary(section.id)}
+            >
+              <Icon size={19} /><span>{section.label}</span>
+              {section.id === 'learning' && reviewUnread > 0 && <i>{reviewUnread}</i>}
+            </button>
+            {expandable && <button className="nav-expand-button" aria-label={`${expanded ? '收起' : '展开'}${section.label}栏目`} aria-expanded={expanded} aria-controls={`nav-children-${section.id}`} onClick={() => setExpandedNav(current => current === section.id ? null : section.id)}><ChevronDown size={15} className={expanded ? 'nav-chevron is-open' : 'nav-chevron'} /></button>}
+          </div>
           {expanded && <div className="nav-children" id={`nav-children-${section.id}`}>
             {section.groups.map(group => <div className="nav-group" key={group.label}>
               <span className="nav-label">{group.label}</span>
@@ -719,7 +717,7 @@ export default function App() {
       {gameUIEnabled && rewardMissed && <div className="reward-missed" role="status">有奖励未能入账，已记录；学习记录不受影响。<button onClick={() => setRewardMissed(false)}>知道了</button></div>}
     </div>
 
-    <nav className="mobile-bottom-nav" aria-label="移动端快捷导航"><button className={page === 'today' ? 'active' : ''} aria-current={page === 'today' ? 'page' : undefined} onClick={() => navigate('today')}><Home size={20} /><span>今日</span></button><button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar"><Menu size={20} /><span>全部</span></button></nav>
+    <nav className="mobile-bottom-nav" aria-label="移动端快捷导航"><button className={page === 'today' ? 'active' : ''} aria-current={page === 'today' ? 'page' : undefined} onClick={() => navigate('today')}><Home size={20} /><span>今日</span></button><button className={primaryForPage(page) === 'learning' ? 'active' : ''} onClick={() => activatePrimary('learning')}><BookOpen size={20} /><span>学习</span></button><button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar"><Menu size={20} /><span>全部</span></button></nav>
 
 
     <SearchLayer open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} gameUIEnabled={gameUIEnabled} />
