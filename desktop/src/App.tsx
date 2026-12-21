@@ -183,6 +183,21 @@ export default function App() {
   // 91#8：通知中心两条写路径的 busy 防重——角标要等 IPC 返回才清零，
   // 在途期间连点会发出多余的 mark_all_read/mark_read 与重复页面跳转
   const [notificationBusy, setNotificationBusy] = useState(false)
+  useEffect(() => {
+    generatorDraftRef.current = null
+    setWorkspacePages({})
+    setQuickTitle('')
+    setQuickType('任务')
+    setModal(null)
+    setMobileNav(false)
+    setToasts([])
+    setNotifications(null)
+    setNotificationsError('')
+    setProactiveActivity(null)
+    setSyncActivity(null)
+    setBackgroundError('')
+    setImportProgress('')
+  }, [workspaceId])
   // 91#10：全局模型任务角标——导师抽屉/供应商真实请求在关闭入口或离开
   // 页面后无可感知的运行标识，取消入口分散；按 agent run 与 provider
   // chat 的开始/终态事件计数
@@ -757,7 +772,7 @@ export default function App() {
       {/* P-001：数据目录缺失提示的全局横幅——启动错误页与设置页之外的
           正常运行路径也要能看到，否则用户只见到一个空工作区 */}
       <DataDirectoryNotice onOpenSettings={() => navigate('settings')} />
-      <main id="main-content" className="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" role="status"><LoaderMark />正在加载学习工作区…</div>}><PageErrorBoundary key={primaryForPage(page) === 'mentor' ? 'mentor' : page}>{renderPage()}</PageErrorBoundary></Suspense></main>
+      <main id="main-content" className="main-content" tabIndex={-1}><Suspense fallback={<div className="page-loading" role="status"><LoaderMark />正在加载学习工作区…</div>}><PageErrorBoundary key={`${workspaceId}:${primaryForPage(page) === 'mentor' ? 'mentor' : page}`}>{renderPage()}</PageErrorBoundary></Suspense></main>
       {gameUIEnabled && rewardToasts.length > 0 && <div className="reward-stack" aria-live="polite">{rewardToasts.map(item => <button key={item.id} className={`reward-toast reward-${item.kind}`} onClick={() => navigate('nursery')}><strong>{item.kind === 'essence' ? '源能' : item.kind === 'vitality' ? '能量' : item.kind} +{item.amount}</strong><small>点击前往方舟培育舱</small></button>)}</div>}
       {gameUIEnabled && rewardMissed && <div className="reward-missed" role="status">有奖励未能入账，已记录；学习记录不受影响。<button onClick={() => setRewardMissed(false)}>知道了</button></div>}
     </div>
@@ -765,7 +780,7 @@ export default function App() {
     <nav className="mobile-bottom-nav" aria-label="移动端快捷导航"><button className={page === 'today' ? 'active' : ''} aria-current={page === 'today' ? 'page' : undefined} onClick={() => navigate('today')}><Home size={20} /><span>今日</span></button><button className={primaryForPage(page) === 'learning' ? 'active' : ''} onClick={() => activatePrimary('learning')}><BookOpen size={20} /><span>学习</span></button><button className="bottom-search" onClick={() => openAppModal('search')}><Search size={20} /><span>搜索</span></button><button onClick={() => setMobileNav(true)} aria-expanded={mobileNav} aria-controls="app-sidebar"><Menu size={20} /><span>全部</span></button></nav>
 
 
-    <SearchLayer open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} onOpenQuick={(type = '任务') => { setQuickType(type); setModal('quick') }} onCommand={runCommandAction} gameUIEnabled={gameUIEnabled} />
+    <SearchLayer key={workspaceId} open={modal === 'search'} onClose={() => setModal(null)} onOpenResult={openSearchResult} onOpenQuick={(type = '任务') => { setQuickType(type); setModal('quick') }} onCommand={runCommandAction} gameUIEnabled={gameUIEnabled} />
     <Modal open={modal === 'quick'} onClose={() => setModal(null)} title="搜索与快速记录">
       <div className="command-mode" aria-label="操作模式"><button onClick={() => setModal('search')}>搜索</button><button className="active" aria-pressed="true">快速记录</button></div>
       <div className="form-stack"><div className="segmented">{['任务', '笔记'].map(item => <button className={quickType === item ? 'active' : ''} aria-pressed={quickType === item} key={item} onClick={() => setQuickType(item)}>{item}</button>)}</div><label>{quickType === '任务' ? '要做什么？' : '想记下什么？'}<input autoFocus value={quickTitle} onChange={e => setQuickTitle(clampToBytes(e.target.value, 500))} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void addQuick() }} placeholder={quickType === '任务' ? '例如：复习递归错题' : '例如：先验概率决定判断的起点'} /></label><p className="form-help">{quickType === '任务' ? '将加入今日任务，之后可在共育航线中调整。' : '将保存到共学笔记，标签为「复盘」。'}</p><Button onClick={() => void addQuick()} disabled={quickBusy || !quickTitle.trim()}>{quickBusy ? '正在保存…' : `保存${quickType}`}</Button></div>

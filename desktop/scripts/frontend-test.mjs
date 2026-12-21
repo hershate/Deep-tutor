@@ -1356,6 +1356,11 @@ test('分层导航：主入口直接恢复工作区，并避开已隐藏的激�
 })
 
 test('学习导航上下文按工作区隔离，同工作区保留引用', () => {
+  const app = stripLineComments(readSource('../src/App.tsx'))
+  assert.ok(app.includes('key={`${workspaceId}:'))
+  assert.ok(app.includes('generatorDraftRef.current = null'))
+  assert.ok(app.includes('setNotifications(null)'))
+  assert.ok(app.includes('setQuickTitle(\'\')'))
   const initial = createNavigationContext(1)
   const targeted = { ...initial, studyTarget: { planId: 'plan-1', stageId: 'stage-1', nonce: 1 }, mapPlanId: 'plan-1' }
   assert.strictEqual(navigationContextForWorkspace(1, targeted), targeted)
@@ -1783,6 +1788,7 @@ test('学习主线 M1：今日页唯一动作携带完整上下文并持久化�
   assert.ok(app.includes('setPracticeTarget({ planId: target.planId, stageId: target.stageId, nodeId: target.nodeId'))
   assert.ok(app.includes('setReportTarget({ planId: target.planId, stageId: target.stageId })'))
   assert.ok(dashboard.includes('onNextAction(nextAction)'))
+  assert.ok(dashboard.includes("nextAction?.action === 'study'"))
   assert.ok(dashboard.includes('nextAction.reason'))
   assert.ok(!dashboard.includes('const nextPage'))
   assert.ok(!dashboard.includes('pet-actions'))

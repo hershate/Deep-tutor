@@ -35,7 +35,7 @@ export default function Dashboard({ tasks, setTasks, onNavigate, overview, nextA
     finally { setTaskBusy(null) }
   }
   const startTask = (task: Task) => {
-    if (task.kind === '学习' && nextAction && nextAction.action !== 'free') onNextAction(nextAction)
+    if (task.kind === '学习' && nextAction?.action === 'study') onNextAction(nextAction)
     else onNavigate(task.kind === '复习' ? 'review' : task.kind === '练习' ? 'practice' : task.kind === '项目' ? 'projects' : 'study')
   }
   if ((!overview || !nextAction) && summaryError) return <div className="page-loading" role="alert"><CircleAlert size={25} /><h2>学习摘要读取失败</h2><p>{summaryError}</p><Button onClick={onRetrySummary}>重新读取</Button></div>
