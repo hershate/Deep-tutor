@@ -595,6 +595,8 @@ kind 如需专属色须在此显式定义，否则回落默认边框 */
 .note-quick button { min-height: 32px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--accent); font-size: 12px; }
 
 /* Knowledge map */
+.map-display-bar, .map-manage-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.map-manage-panel { padding: 13px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); color: var(--text-secondary); font-size: 13px; }
 .map-summary { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; padding: 16px 22px; margin-bottom: 20px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); }
 .map-summary > div:not(.map-legend) { display: grid; }
 .map-summary strong { font-size: 23px; }

@@ -35,7 +35,7 @@ function label(text: string) {
   return sprite
 }
 
-export default function QuestionNetworkView({ target, onTargetConsumed }: { target?: Target | null; onTargetConsumed?: () => void }) {
+export default function QuestionNetworkView({ target, onTargetConsumed, onOpenTree }: { target?: Target | null; onTargetConsumed?: () => void; onOpenTree?: () => void }) {
   const host = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<{
     scene: THREE.Scene; camera: THREE.PerspectiveCamera; renderer: THREE.WebGLRenderer; controls: OrbitControls; nodes: Map<string, SceneNode>; positions: Map<string, THREE.Vector3>; network: QuestionNetwork; invalidate: () => void; goal: { position: THREE.Vector3; lookAt: THREE.Vector3 } | null; focusLabel?: THREE.Sprite
@@ -271,7 +271,7 @@ export default function QuestionNetworkView({ target, onTargetConsumed }: { targ
   }
 
   return <section className="surface question-network-surface">
-    <div className="knowledge-tree-toolbar"><div><h2>题目知识网络</h2><p>{network?.totalRelations ?? 0} 条关联 · 题目只显示题干与关系，不公开答案或解析。</p></div><div className="heading-actions"><label className="graph-search">搜索节点<input value={query} onChange={event => setQuery(event.target.value)} placeholder="标题或节点标识" /></label><Button variant="secondary" size="sm" onClick={resetCamera}>复位视角</Button><Button variant="ghost" size="sm" onClick={() => setListMode(current => !current)}>{listMode ? '尝试三维' : '关系列表'}</Button></div></div>
+    <div className="knowledge-tree-toolbar"><div><h2>题目知识网络</h2><p>{network?.totalRelations ?? 0} 条关联 · 题目只显示题干与关系，不公开答案或解析。</p></div><div className="heading-actions">{onOpenTree && <Button variant="ghost" size="sm" onClick={onOpenTree}>返回分类树</Button>}<label className="graph-search">搜索节点<input value={query} onChange={event => setQuery(event.target.value)} placeholder="标题或节点标识" /></label><Button variant="secondary" size="sm" onClick={resetCamera}>复位视角</Button><Button variant="ghost" size="sm" onClick={() => setListMode(current => !current)}>{listMode ? '尝试三维' : '关系列表'}</Button></div></div>
     {query && <div className="graph-search-results">{matches.length ? matches.map(node => <button key={node.id} onClick={() => setSelectedId(node.id)}><span>{node.level === 1 ? '学科' : node.level === 2 ? '板块' : '知识点'}</span><strong>{node.title}</strong><small>{node.path?.join(' / ') || node.id}</small></button>) : <p>没有匹配节点，当前视角未改变。</p>}</div>}
     {error && <div className="form-error" role="alert">{error}<Button variant="ghost" size="sm" onClick={() => setError('')}>关闭</Button></div>}
     {notice && <p className="form-help" role="status">{notice}</p>}

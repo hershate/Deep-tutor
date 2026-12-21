@@ -73,7 +73,9 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
   const [selected, setSelected] = useState('')
   const [target, setTarget] = useState('')
   const [path, setPath] = useState<string[] | null>(null)
-  const [view, setView] = useState('图谱')
+  const [view, setView] = useState<'overview' | 'network'>('overview')
+  const [overviewMode, setOverviewMode] = useState<'tree' | 'graph' | 'list'>('tree')
+  const [manageMode, setManageMode] = useState(false)
   const [error, setError] = useState('')
   // 121#6：错误来源标记——重试按钮按源分流，原先一律 refreshOverview，
   // 路径计算/加任务失败点重试只清了横幅、目标动作未被重试
@@ -159,9 +161,11 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
     if (focusTarget.planId !== plan.id) return
     if (focusTarget.view === 'network' || focusTarget.questionId || focusTarget.bankItemId) {
       setNetworkTarget(focusTarget)
-      setView('题目网络')
+      setView('network')
     } else if (graph.nodes.some(item => item.id === focusTarget.nodeId)) {
       setSelected(focusTarget.nodeId)
+      setOverviewMode('tree')
+      setView('overview')
     }
     onFocusConsumed?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随定位目标与图谱数据驱动
@@ -209,7 +213,19 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
   const pathUnreachable = errorSource === 'path' && errorCode === 'path_not_found'
   const openNetwork = (planId: string, nodeKey: string) => {
     setNetworkTarget({ planId, nodeId: nodeKey, nonce: Date.now() })
-    setView('题目网络')
+    setView('network')
+  }
+  const studyNode = (nodeKey: string) => {
+    const targetStage = plan?.result?.stages.find(item => item.nodeIds.includes(nodeKey))
+    if (!targetStage || !plan) { notify('该知识点尚未安排学习阶段'); return }
+    if (onStudy) onStudy(plan.id, targetStage.id)
+    else onNavigate('study')
+  }
+  const practiceNode = (nodeKey: string) => {
+    const targetStage = plan?.result?.stages.find(item => item.nodeIds.includes(nodeKey))
+    if (!targetStage || !plan) { notify('该知识点尚未安排学习阶段'); return }
+    if (onPractice) onPractice(plan.id, targetStage.id, nodeKey)
+    else onNavigate('practice')
   }
   const refine = async () => {
     if (!plan || refineBusy) return
@@ -226,28 +242,34 @@ export default function KnowledgeMap({ onNavigate, notify, onStudy, onPractice, 
   const copyTree = async (targetPlanId: string) => { if (!plan) return; await backend.copyKnowledgeTree(plan.id, targetPlanId); await refreshOverview(); notify('已复制为独立知识树，题目与历史报告未复制') }
 
   // P-136：加载态与空态分离——方案列表未回来前不显示「尚未采用学习方案」
+  const measuredCount = mastery?.sections.reduce((sum, item) => sum + item.measuredCount, 0) ?? 0
+  const totalCount = mastery?.sections.reduce((sum, item) => sum + item.totalCount, 0) ?? 0
+  const pendingCount = mastery?.sections.reduce((sum, item) => sum + item.pendingCount, 0) ?? 0
+
   if (!plan || !graph) return <div className="page map-page"><div className="page-heading"><div><h1>知识地图</h1><p>地图来自你实际采用的学习方案，不展示预设成绩。</p></div></div>{!plansLoaded ? <div className="provider-empty" role="status"><LoaderCircle size={26} className="spin" /><h2>正在读取知识地图</h2><p>正在拉取已采用的学习方案与知识依赖，稍候即可看到真实图谱。</p></div> : error ? <div className="provider-empty"><MapIcon size={26} /><h2>知识地图读取失败</h2><p role="alert">{error}</p><Button variant="secondary" onClick={retry}>重新读取</Button></div> : <div className="provider-empty"><MapIcon size={26} /><h2>尚未采用学习方案</h2><p>先根据目标生成并采用方案，辅助资料可选；知识节点、依赖和阅读记录会出现在这里。</p><Button onClick={() => onNavigate('generator')}>前往 AI 方案生成<ArrowRight size={16} /></Button></div>}</div>
 
   return <div className="page map-page">
-    <div className="page-heading"><div><h1>知识地图</h1><p>{plan.goal} · 每个掌握度都有证据，每条路径都来自真实依赖。</p></div><div className="heading-actions"><Button size="sm" disabled={refineBusy} onClick={() => void refine()}>{refineBusy ? '正在细化…' : '联网细化分类'}</Button><select aria-label="选择已采用方案" value={plan.id} onChange={event => { setPlan(plans.find(item => item.id === event.target.value) || null); setError(''); setErrorCode('') }}>{plans.map(item => <option value={item.id} key={item.id}>{item.goal} · v{item.version}</option>)}</select><div className="segmented">{['图谱', '分类树', '题目网络', '列表'].map(item => <button className={view === item ? 'active' : ''} aria-pressed={view === item} key={item} onClick={() => setView(item)}>{item === '图谱' ? <MapIcon size={16} /> : <List size={16} />}{item}</button>)}</div></div></div>
+    <div className="page-heading"><div><h1>知识地图</h1><p>{plan.goal} · 从分类总览逐级进入知识点、题目与真实证据。</p></div><div className="heading-actions"><select aria-label="选择已采用方案" value={plan.id} onChange={event => { setPlan(plans.find(item => item.id === event.target.value) || null); setError(''); setErrorCode('') }}>{plans.map(item => <option value={item.id} key={item.id}>{item.goal} · v{item.version}</option>)}</select><div className="segmented"><button className={view === 'overview' ? 'active' : ''} aria-pressed={view === 'overview'} onClick={() => setView('overview')}><MapIcon size={16} />学习总览</button><button className={view === 'network' ? 'active' : ''} aria-pressed={view === 'network'} onClick={() => setView('network')}><List size={16} />题目网络</button></div></div></div>
     {/* 120#10：错误横幅补 role=alert 与重试——选区视图下原先只能等下一个
         证据事件自愈 */}
     {/* 150#3：横幅补关闭入口；path_not_found 不再给注定失败的重试 */}
     {error && <div className="form-error" role="alert"><CircleDashed size={16} />{error}{pathUnreachable && <span>请更换「补学目标」或另选起点节点后再生成路径。</span>}<Button variant="ghost" size="sm" onClick={() => { setError(''); setErrorCode('') }}>关闭</Button>{!pathUnreachable && <Button variant="ghost" size="sm" onClick={retry}>重试</Button>}</div>}
-    <div className="map-summary"><div><strong>{graph.nodes.length}</strong><span>方案知识节点</span></div><div><strong>{overview?.overallMastery === null || !overview ? '待评估' : `${overview.overallMastery}%`}</strong><span>测评掌握度</span></div><div><strong>{overview?.missingEvidence ?? graph.nodes.length}</strong><span>待收集证据</span></div><div className="map-legend"><span><i className="legend-mastered" />已测评达标</span><span><i className="legend-learning" />进行中（已阅读或测评未达标）</span><span><i className="legend-locked" />待评估</span></div></div>
-    {view === '分类树' && taxonomy && mastery && <KnowledgeTree taxonomy={taxonomy} mastery={mastery} plans={plans} focusTarget={focusTarget} onFocusConsumed={onFocusConsumed} onOpenNetwork={openNetwork} onAdjust={adjustNode} onUndo={undoAdjustment} onRollback={rollbackTree} onMerge={mergeNodes} onSplit={splitNode} onCopy={copyTree} />}
-    <div style={{ display: view === '题目网络' ? undefined : 'none' }}><Suspense fallback={<section className="surface" role="status">正在加载三维网络组件…</section>}><QuestionNetworkView target={networkTarget} /></Suspense></div>
-    <div className="map-layout" style={{ display: view === '分类树' || view === '题目网络' ? 'none' : undefined }}>
+    {view === 'overview' && <div className="map-display-bar"><div className="segmented" aria-label="总览显示方式">{([['tree', '分类树'], ['graph', '依赖图谱'], ['list', '列表']] as const).map(([mode, label]) => <button key={mode} className={overviewMode === mode ? 'active' : ''} aria-pressed={overviewMode === mode} onClick={() => setOverviewMode(mode)}>{label}</button>)}</div>{overviewMode === 'tree' && <Button variant={manageMode ? 'secondary' : 'ghost'} size="sm" onClick={() => setManageMode(current => !current)}>{manageMode ? '退出管理' : '管理分类'}</Button>}</div>}
+    {view === 'overview' && overviewMode === 'tree' && manageMode && <div className="map-manage-panel"><span>选择节点后可调整、合并、拆分、撤销或回滚；原始证据不会被改写。</span><Button size="sm" disabled={refineBusy} onClick={() => void refine()}>{refineBusy ? '正在细化…' : '联网细化分类'}</Button></div>}
+    {view === 'overview' && <div className="map-summary"><div><strong>{graph.nodes.length}</strong><span>方案知识节点</span></div>{overviewMode === 'tree' ? <><div><strong>{measuredCount} / {totalCount}</strong><span>已测覆盖</span></div><div><strong>{pendingCount}</strong><span>待归位知识点</span></div><div className="map-legend"><span><i className="legend-mastered" />已掌握</span><span><i className="legend-learning" />已测未掌握</span><span><i className="legend-locked" />未测 / 待归位</span></div></> : <><div><strong>{overview?.overallMastery === null || !overview ? '待评估' : `${overview.overallMastery}%`}</strong><span>历史测评掌握度</span></div><div><strong>{overview?.missingEvidence ?? graph.nodes.length}</strong><span>待收集证据</span></div><div className="map-legend"><span><i className="legend-mastered" />历史测评达标</span><span><i className="legend-learning" />进行中</span><span><i className="legend-locked" />待评估</span></div></>}</div>}
+    {taxonomy && mastery && <div style={{ display: view === 'overview' && overviewMode === 'tree' ? undefined : 'none' }}><KnowledgeTree taxonomy={taxonomy} mastery={mastery} plans={plans} management={manageMode} focusTarget={focusTarget?.view === 'network' || focusTarget?.questionId || focusTarget?.bankItemId ? null : focusTarget} onFocusConsumed={onFocusConsumed} onOpenNetwork={openNetwork} onStudyNode={studyNode} onPracticeNode={practiceNode} onAdjust={adjustNode} onUndo={undoAdjustment} onRollback={rollbackTree} onMerge={mergeNodes} onSplit={splitNode} onCopy={copyTree} /></div>}
+    <div style={{ display: view === 'network' ? undefined : 'none' }}><Suspense fallback={<section className="surface" role="status">正在加载三维网络组件…</section>}><QuestionNetworkView target={networkTarget} onOpenTree={() => { setOverviewMode('tree'); setView('overview') }} /></Suspense></div>
+    <div className="map-layout" style={{ display: view === 'network' || overviewMode === 'tree' ? 'none' : undefined }}>
       <section className="surface map-surface">
         <SectionHeader title="真实知识网络" description={path ? `最短补学路径：${path.map(id => graph.nodes.find(item => item.id === id)?.title || id).join(' → ')}` : '点击节点查看证据，或选择目标计算真实有向最短路径。'} action={<div className="heading-actions"><select aria-label="补学目标" value={target} onChange={event => { setTarget(event.target.value); setPath(null); setError(''); setErrorCode('') }}>{graph.nodes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><Button variant={path ? 'primary' : 'secondary'} size="sm" onClick={() => path ? setPath(null) : void generatePath()} disabled={busy}><Route size={16} />{path ? '退出路径' : '生成补学路径'}</Button></div>} />
         {/* 146#10：show-path 死类已删（无 CSS 规则、无脚本消费）；路径高亮由 path-edge/on-path 类承载 */}
-        {view === '图谱' ? <div className="knowledge-canvas" style={{ width: mapWidth, height: mapHeight }}>
+        {overviewMode === 'graph' ? <div className="knowledge-canvas" style={{ width: mapWidth, height: mapHeight }}>
           <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} preserveAspectRatio="none" aria-hidden="true">{graph.edges.map(edge => { const a = positions.get(edge.from); const b = positions.get(edge.to); const onPath = path?.some((id, index) => index < path.length - 1 && id === edge.from && path[index + 1] === edge.to); return a && b ? <line key={`${edge.from}-${edge.to}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={onPath ? 'path-edge' : ''} /> : null })}</svg>
           {graph.nodes.map(item => { const nodeProgress = overview?.nodes.find(progress => progress.nodeId === item.id); const mastery = nodeProgress?.mastery; const position = positions.get(item.id); if (!position) return null; const hasEvidence = mastery !== null && mastery !== undefined; const middle = hasEvidence || nodeProgress?.readingCompleted; return <button key={item.id} className={`map-node ${hasEvidence ? ((mastery ?? 0) >= 80 ? 'node-mastered' : 'node-learning') : middle ? 'node-learning' : 'node-locked'} ${selected === item.id ? 'selected' : ''} ${path?.includes(item.id) ? 'on-path' : ''}`} aria-current={selected === item.id ? 'true' : undefined} title={item.title} style={{ left: position.x, top: position.y }} onClick={() => { setSelected(item.id); setPath(null); setError(''); setErrorCode('') }}><span className="node-status">{hasEvidence && (mastery ?? 0) >= 80 ? <Check size={15} /> : middle ? <GitBranch size={15} /> : <CircleDashed size={15} />}</span><strong>{item.title}</strong><small>{!hasEvidence ? (nodeProgress?.readingCompleted ? '已阅读' : '待评估') : `${mastery}%`}</small></button> })}
         </div> : <div className="knowledge-list">{graph.nodes.map(item => { const mastery = overview?.nodes.find(progress => progress.nodeId === item.id)?.mastery; return <button key={item.id} onClick={() => { setSelected(item.id); setError(''); setErrorCode('') }} className={selected === item.id ? 'active' : ''} aria-current={selected === item.id ? 'true' : undefined}><div><strong>{item.title}</strong><span>{item.summary}</span></div><div><span>{mastery === null || mastery === undefined ? '待评估' : `${mastery}%`}</span><ProgressBar value={mastery || 0} srLabel={`节点掌握度 ${mastery ?? 0}%`} /></div><ArrowRight size={17} /></button> })}</div>}
       </section>
       {node && <aside className="surface node-detail">
-        <div className="node-detail-top"><Badge tone={progress?.mastery != null ? 'green' : progress?.readingCompleted ? 'amber' : 'neutral'}>{progress?.mastery != null ? '已有测评' : progress?.readingCompleted ? '阅读完成' : '待评估'}</Badge><span>知识节点详情</span></div><h2>{node.title}</h2><p>{node.summary}</p>
+        <div className="node-detail-top"><Badge tone={progress?.mastery != null ? 'green' : progress?.readingCompleted ? 'amber' : 'neutral'}>{progress?.mastery != null ? '历史测评' : progress?.readingCompleted ? '阅读完成' : '待评估'}</Badge><span>知识节点详情</span></div><h2>{node.title}</h2><p>{node.summary}</p>
         <div className="mastery-evidence"><div><strong>{progress?.mastery == null ? '待评估' : `${progress.mastery}%`}</strong><span>测评掌握度</span></div><ProgressBar value={progress?.mastery || 0} srLabel={`测评掌握度 ${progress?.mastery ?? 0}%`} /><small><Target size={14} />{progress?.evidence || '尚无测评证据'}</small></div>
         <div className="node-relations"><h3>知识关系</h3><div><span>前置知识</span><strong>{prerequisites.length ? prerequisites.join('、') : '无'}</strong></div><div><span>后续应用</span><strong>{successors.length ? successors.join('、') : '无直接后续节点'}</strong></div></div>
         <div className="node-actions"><Button disabled={!stage} onClick={() => { if (stage) { if (onStudy) onStudy(plan.id, stage.id); else onNavigate('study') } }}>{stage ? <BookOpen size={17} /> : <CircleDashed size={17} />}{stage ? '开始学习' : '尚未安排阶段'}</Button><Button variant="secondary" disabled={!stage || !node} onClick={() => { if (stage && node) { if (onPractice) onPractice(plan.id, stage.id, node.id); else onNavigate('practice') } }}><Target size={17} />针对「{node?.title}」练习</Button><Button variant="secondary" onClick={() => void addTask()} disabled={busy}><Play size={17} />加入方案</Button></div>

@@ -76,6 +76,20 @@ test('分类调整与题库管理均使用真实后端命令', () => {
   assert.ok(practice.includes('practiceBankBackend.promoteSet'))
 })
 
+test('知识地图：总览与网络双向恢复，分类管理按需开放且数据口径分轨', () => {
+  const map = stripLineComments(readSource('../src/pages/KnowledgeMap.tsx'))
+  const tree = stripLineComments(readSource('../src/components/KnowledgeTree.tsx'))
+  const network = stripLineComments(readSource('../src/components/QuestionNetwork.tsx'))
+  assert.ok(map.includes("useState<'overview' | 'network'>('overview')"))
+  assert.ok(map.includes("overviewMode === 'tree' ? undefined : 'none'"))
+  assert.ok(map.includes('management={manageMode}'))
+  assert.ok(map.includes('历史测评掌握度'))
+  assert.ok(map.includes('已测覆盖'))
+  assert.ok(tree.includes('management &&'))
+  assert.ok(tree.includes('onPracticeNode'))
+  assert.ok(network.includes('返回分类树'))
+})
+
 test('三维题目网络布局稳定且全部坐标有限', () => {
   const network = {
     center: { id: 'q:1' },
