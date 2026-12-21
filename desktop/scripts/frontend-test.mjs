@@ -1761,6 +1761,9 @@ test('学习主线 M1：今日页唯一动作携带完整上下文并持久化�
   assert.ok(!dashboard.includes('onFocus'))
   assert.ok(reports.includes('engagementBackend.markRead(id)'))
   assert.ok(reports.includes('stage-report:'))
+  assert.ok(dashboard.includes('setTasks(current => current.map'))
+  assert.ok(dashboard.includes('completedAt:'))
+  assert.ok(dashboard.includes('开始到期复习'))
 })
 
 test('学习主线 M0：激励层默认隐藏且所有页面入口共用一个开关', () => {

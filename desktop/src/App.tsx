@@ -637,7 +637,7 @@ export default function App() {
   const renderPage = () => {
     if (!gameUIEnabled && gamePageIds.has(page)) return <div className="page"><EmptyState title="激励层已隐藏" description="当前只显示学习主线。开启激励层入口后，可继续使用既有宠物、图鉴、秘境与祈愿存档。" action={<Button onClick={() => navigate('settings')}>前往设置开启</Button>} /></div>
     switch (page) {
-      case 'today': return <Dashboard tasks={tasks} onNavigate={navigate} overview={homeSummary} nextAction={homeNextAction} onNextAction={openNextAction} summaryError={homeSummaryError} onRetrySummary={() => setSummaryReload(current => current + 1)} gameUIEnabled={gameUIEnabled} />
+      case 'today': return <Dashboard tasks={tasks} setTasks={setTasks} onNavigate={navigate} overview={homeSummary} nextAction={homeNextAction} onNextAction={openNextAction} summaryError={homeSummaryError} onRetrySummary={() => setSummaryReload(current => current + 1)} gameUIEnabled={gameUIEnabled} />
       case 'generator': return <PlanGenerator onNavigate={navigate} notify={notify} draftRef={generatorDraftRef} aiEnabled={providerGate.ready} />
       case 'plan': return <Plan setTasks={setTasks} onNavigate={navigate} notify={notify} focusPlanId={planTarget} onFocusConsumed={() => setPlanTarget(null)} growth={homeSummary} gameUIEnabled={gameUIEnabled} />
       case 'agent':

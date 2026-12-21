@@ -332,6 +332,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; bac
 .task-row.is-done .task-copy strong, .task-row.is-done .task-copy span, .task-row.is-done .task-time { color: var(--muted); }
 .task-row.is-done .task-check { background: var(--accent); color: var(--surface); border-color: var(--accent); }
 .task-row.is-done .task-copy strong { text-decoration: line-through; }
+.task-row > .btn { min-height: 44px; flex-shrink: 0; }
+.review-return { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.review-return small { color: var(--muted); }
 .dashboard-side { display: grid; gap: 20px; align-content: start; }
 .review-callout { padding: 22px; background: oklch(0.96 0.026 90); }
 :root[data-theme="dark"] .review-callout { background: var(--surface); }
